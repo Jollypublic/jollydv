@@ -152,6 +152,26 @@ fn log_allowed(groups: Option<&[String]>) {
     }
 }
 
+/// What a trusted source skips, on this host.
+#[cfg(unix)]
+const TRUSTED_SKIPS: &str = "the failure budget and the per-source limits";
+#[cfg(not(unix))]
+const TRUSTED_SKIPS: &str = "the per-source limits";
+
+/// A start-up warning for each `--trusted-source` range wider than a /8 or a /32. The range is
+/// kept: the operator may mean it.
+fn wide_lines(trusted: &Trusted) -> Vec<String> {
+    trusted
+        .wide()
+        .map(|r| {
+            format!(
+                "--trusted-source {r} is wider than a /8 (IPv4) or a /32 (IPv6): every address in it \
+                 skips {TRUSTED_SKIPS}"
+            )
+        })
+        .collect()
+}
+
 /// The start-up line on `--trusted-source`.
 fn trusted_line(trusted: &Trusted) -> String {
     match trusted.len() {
@@ -683,6 +703,9 @@ async fn serve_with<P: Platform>(
         log::warn!("--allow-root is set: root may sign in");
     }
     log::info!("{}", trusted_line(&cfg.trusted));
+    for line in wide_lines(&cfg.trusted) {
+        log::warn!("{line}");
+    }
     #[cfg(unix)]
     log_allowed(cfg.allow_groups.as_deref());
     // 256 unauthenticated connections in all with a trusted source, else 64.
@@ -2510,6 +2533,26 @@ pub(crate) mod tests {
         let a = format!("{}/24", std::net::Ipv4Addr::new(192, 0, 2, 0));
         let two = Trusted::parse([a, std::net::Ipv6Addr::LOCALHOST.to_string()]).unwrap();
         assert_eq!(trusted_line(&two), "trusted sources: 2 ranges");
+    }
+
+    /// A range wider than a /8 or a /32 gets its own warning at start, naming it and what its sources skip.
+    #[test]
+    fn a_wide_trusted_range_is_warned_about() {
+        let wide = format!("{}/7", std::net::Ipv4Addr::new(192, 0, 0, 0));
+        let narrow = format!("{}/24", std::net::Ipv4Addr::new(192, 0, 2, 0));
+        let lines = wide_lines(&Trusted::parse([wide.clone(), narrow]).unwrap());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains(&wide), "{}", lines[0]);
+        assert!(lines[0].contains("the per-source limits"), "{}", lines[0]);
+        #[cfg(unix)]
+        assert!(lines[0].contains("the failure budget"), "{}", lines[0]);
+        assert!(
+            wide_lines(
+                &Trusted::parse([format!("{}/8", std::net::Ipv4Addr::new(192, 0, 0, 0))]).unwrap()
+            )
+            .is_empty()
+        );
+        assert!(wide_lines(&Trusted::default()).is_empty());
     }
 
     /// A TLS connection from `127.0.0.{n}`.
