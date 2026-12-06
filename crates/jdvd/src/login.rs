@@ -230,6 +230,11 @@ impl Router {
             self.account_of,
         );
         let allowed = Arc::clone(&self.allowed);
+        // A source the typed name's budget counts is counted under the account's own name too.
+        let (budget, typed) = (
+            reservation.is_some().then(|| self.budget.clone()),
+            user.to_lowercase(),
+        );
         // PAM_RHOST, in canonical form as the audit lines have it.
         let rhost = from.to_string();
         // `Some((entry's name, root))` once PAM accepts. Any uid-0 name is root, under
@@ -246,9 +251,29 @@ impl Router {
                     0 => allow_root,
                     _ => allowed(account, *uid).unwrap_or(false),
                 });
+            // A directory may give one account several spellings beyond case (`alice@AD`,
+            // `AD+alice`): each is a bucket of its own, so the account's name is checked as well, and its
+            // failure counted too. Spent, the attempt is refused as the allow-list's are, PAM asked under
+            // NO_ACCOUNT, so it answers on the same step as any other name.
+            let (own, refusal) = match (&budget, &entry) {
+                (Some(b), Some((account, _))) if account.to_lowercase() != typed => {
+                    match b.check(account, now()) {
+                        Ok(r) => (Some(r), None),
+                        Err(refusal) => (None, Some(refusal)),
+                    }
+                }
+                _ => (None, None),
+            };
+            let entry = entry.filter(|_| refusal.is_none());
             let asked = entry.as_ref().map_or(NO_ACCOUNT, |e| &e.0);
             let accepted = pam.authenticate_from(asked, password, &rhost).is_ok();
             let ok = entry.filter(|_| accepted);
+            if let Some(r) = own {
+                match ok {
+                    Some(_) => r.succeeded(),
+                    None => r.failed(now()),
+                }
+            }
             held.settle(ok.is_some());
             // Every refusal is the budget's failure, the reserved name's included.
             match (reservation, &ok) {
@@ -256,9 +281,12 @@ impl Router {
                 (Some(r), Some(_)) => r.succeeded(),
                 (None, _) => {}
             }
-            ok
+            (ok, refusal)
         });
-        let ok = ok.await.unwrap_or(None);
+        let (ok, refusal) = ok.await.unwrap_or((None, None));
+        if let Some(refusal) = refusal {
+            log_spent(&refusal, peer);
+        }
         pad(started).await;
         // The token is the entry's, name and uid, so `Authed`, the caps and the session are; the
         // sign-in lines keep the name as typed.
@@ -288,15 +316,10 @@ impl Router {
     #[allow(clippy::result_large_err)] // the Err is the response, sent at once
     pub(crate) async fn admit(&self, key: &str, user: &str, peer: IpAddr) -> Result<Held, Resp> {
         let trusted = self.trusted.contains(peer);
-        let (ticket, delay) = match lock(&self.limiter).check_login(
-            key,
-            peer.into(),
-            trusted,
-            now(),
-        ) {
+        let login = lock(&self.limiter).check_login(key, peer.into(), trusted, now());
+        let (ticket, delay) = match login {
             Login::Refused { retry_after_s } => {
-                let (from, user) = (peer.to_canonical(), user_field(user));
-                log::warn!(target: AUDIT, "sign-in refused from={from} retry_after_s={retry_after_s} user={user}");
+                log_refused(&self.limiter, peer, retry_after_s, user);
                 let mut r = error(S::TOO_MANY_REQUESTS, "rate_limited");
                 r.headers_mut().insert(RETRY_AFTER, retry_after_s.into());
                 return Err(r);
@@ -310,20 +333,39 @@ impl Router {
     }
 }
 
+/// A refused sign-in's audit line, when one is due ([`Limiter::refusal_line`]), after the count of those held back.
+pub(crate) fn log_refused(limiter: &Mutex<Limiter>, peer: IpAddr, retry_after_s: u64, user: &str) {
+    let Some(held) = lock(limiter).refusal_line(now()) else {
+        return;
+    };
+    if held > 0 {
+        log::warn!(target: AUDIT, "{held} more sign-ins refused without a line of their own");
+    }
+    let (from, user) = (peer.to_canonical(), user_field(user));
+    log::warn!(target: AUDIT, "sign-in refused from={from} retry_after_s={retry_after_s} user={user}");
+}
+
 /// A spent budget's 429, as the limiter's, its wait in whole seconds rounded up. The bucket's refusals
 /// are logged at most once a window, with their count and no name, so a guessed name leaves no line of
 /// its own.
 #[cfg(unix)]
 fn spent(refusal: &crate::login_budget::Refusal, peer: IpAddr) -> Resp {
+    let secs = log_spent(refusal, peer);
+    let mut r = error(S::TOO_MANY_REQUESTS, "rate_limited");
+    r.headers_mut().insert(RETRY_AFTER, secs.into());
+    r
+}
+
+/// A bucket's refusal line, when it is due; the wait in whole seconds, rounded up.
+#[cfg(unix)]
+fn log_spent(refusal: &crate::login_budget::Refusal, peer: IpAddr) -> u64 {
     let wait = refusal.retry_after;
     let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
     if let Some(refused) = refusal.log {
         let from = peer.to_canonical();
         log::warn!(target: AUDIT, "sign-in budget spent from={from} refused={refused} retry_after_s={secs}");
     }
-    let mut r = error(S::TOO_MANY_REQUESTS, "rate_limited");
-    r.headers_mut().insert(RETRY_AFTER, secs.into());
-    r
+    secs
 }
 
 /// Waits until the reply is due: the next step of the 300 ms grid from `started`, the check's start.
@@ -371,7 +413,7 @@ mod tests {
             lock(&self.0).push(user.to_owned());
             match (user, password) {
                 _ if self.1 => Ok(()),
-                ("alice" | "root" | "toor", b"pw") => Ok(()),
+                ("alice" | "carol" | "root" | "toor", b"pw") => Ok(()),
                 ("expired" | "locked", b"pw") => Err(AuthError::Account),
                 _ => Err(AuthError::Denied),
             }
@@ -407,6 +449,8 @@ mod tests {
             "Bob" | "bob" => Ok(("bob".to_owned(), 1001)),
             "daemon" => Ok((name.to_owned(), 2)),
             "Outsider" => Ok(("outsider".to_owned(), 1000)),
+            // A directory's other spellings of one account, beyond case.
+            "carol@AD" | "AD+carol" | "carol" => Ok(("carol".to_owned(), 5001)),
             _ => Ok((name.to_owned(), 1000)),
         }
     }
@@ -808,6 +852,82 @@ mod tests {
         assert_eq!(pam.take(), ["ghost"]);
     }
 
+    /// A directory's spellings of one account share its budget: failures under other spellings spend the account's
+    /// own name, and once the account's name is spent another spelling is refused as a failure, without PAM.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn every_spelling_of_one_account_shares_its_budget() {
+        let (r, pam) = router_with(false);
+        for from in 1..=5 {
+            assert_eq!(login(&r, "carol@AD", "x", from).await.status(), 401);
+            assert_eq!(login(&r, "AD+carol", "x", from + 5).await.status(), 401);
+        }
+        assert_eq!(pam.take().len(), 10);
+        assert_eq!(
+            login(&r, "carol", "x", 11).await.status(),
+            429,
+            "the account's name is spent"
+        );
+        let (r, pam) = router_with(false);
+        for from in 1..=10 {
+            assert_eq!(login(&r, "carol", "x", from).await.status(), 401);
+        }
+        assert_eq!(pam.take().len(), 10);
+        crate::log::capture::start();
+        let res = login(&r, "carol@AD", "pw", 11).await;
+        let wrong = login(&router(), "alice", "x", 11).await;
+        assert_eq!(
+            (res.status(), res.headers()),
+            (wrong.status(), wrong.headers())
+        );
+        assert_eq!(
+            res.into_body(),
+            wrong.into_body(),
+            "a wrong password's answer"
+        );
+        assert_eq!(pam.take(), [NO_ACCOUNT], "PAM isn't asked for the account");
+        let lines = crate::log::capture::take();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("sign-in budget spent from=")),
+            "{lines:?}"
+        );
+    }
+
+    /// A success under a spelling gives the account's place back: it isn't a failure.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn a_success_under_a_spelling_spends_nothing_of_the_account() {
+        let (r, _) = router_with(false);
+        for from in 1..=9 {
+            assert_eq!(login(&r, "carol", "x", from).await.status(), 401);
+        }
+        assert_eq!(login(&r, "carol@AD", "pw", 10).await.status(), 200);
+        assert_eq!(
+            login(&r, "carol", "x", 11).await.status(),
+            401,
+            "the tenth failure"
+        );
+        assert_eq!(login(&r, "carol", "x", 12).await.status(), 429);
+    }
+
+    /// With PAM slower than a step, a spelling of a spent account answers on the same step as a name with no
+    /// account: PAM is still asked, under the reserved name.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_spent_accounts_spelling_answers_on_the_same_step_as_an_unknown_name() {
+        let (r, _) = router_on(false, SlowPam);
+        let tries = (1..=10).map(|from| login(&r, "carol", "x", from));
+        futures_util::future::join_all(tries).await;
+        assert_eq!(login(&r, "carol", "x", 11).await.status(), 429);
+        for (u, from) in [("carol@AD", 12), ("nouid", 13)] {
+            let t = std::time::Instant::now();
+            assert_eq!(login(&r, u, "x", from).await.status(), 401, "{u}");
+            assert!(t.elapsed() >= PAD * 2, "{u}: {:?}", t.elapsed());
+        }
+    }
+
     /// Eleven untrusted attempts at once on a fresh name make at most ten PAM calls.
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
@@ -941,6 +1061,36 @@ mod tests {
         for l in &lines {
             assert!(!l.contains("s3cret") && !l.contains(token), "{l}");
         }
+    }
+
+    /// Past the per-source limit, refusals keep coming but their lines don't: one a minute, then a count.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn refusals_past_the_first_are_logged_once_a_minute() {
+        let r = router();
+        for _ in 0..30 {
+            login(&r, "alice", "pw", 1).await;
+        }
+        crate::log::capture::start();
+        for _ in 0..5 {
+            assert_eq!(login(&r, "alice", "x", 1).await.status(), 429);
+        }
+        let lines = crate::log::capture::take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("sign-in refused from="), "{lines:?}");
+        tokio::time::advance(Duration::from_secs(61)).await;
+        for _ in 0..30 {
+            login(&r, "alice", "pw", 1).await;
+        }
+        crate::log::capture::start();
+        assert_eq!(login(&r, "alice", "x", 1).await.status(), 429);
+        let lines = crate::log::capture::take();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].ends_with("4 more sign-ins refused without a line of their own"),
+            "{lines:?}"
+        );
+        assert!(lines[1].contains("sign-in refused from="), "{lines:?}");
     }
 
     /// A hostile name stays on one line inside the quotes; a long one is cut.

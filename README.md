@@ -97,7 +97,8 @@ Two warnings:
 - The certificate is self-signed by default, so browsers warn until you set a real one.
 - Serve other networks only as the install guide's "Putting JollyDV on a network" sets out, ending with a firewall
   that admits only the networks that need it.
-- WebTransport's security review isn't done yet. Leave it off, its default, except for testing.
+- WebTransport's listener has had a security review, but the QUIC and HTTP/3 libraries under it have not been reviewed
+  by this project, so the packages are made without it. Leave it off, its default, except for testing.
 - The Windows host is a preview: unsigned, Windows Server 2025 with Desktop Experience only, one connection at a
   time, H.264 only, and no sound or WebTransport.
 

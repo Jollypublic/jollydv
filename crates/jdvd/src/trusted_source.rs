@@ -48,6 +48,15 @@ impl Range {
         })
     }
 
+    /// Wider than a /8 (IPv4) or a /32 (IPv6): every address in it skips the per-source limits, so
+    /// the start-up log names it.
+    fn is_wide(self) -> bool {
+        match self {
+            Range::V4(_, p) => p < 8,
+            Range::V6(_, p) => p < 32,
+        }
+    }
+
     fn contains(self, ip: IpAddr) -> bool {
         match (self, ip.to_canonical()) {
             (Range::V4(net, p), IpAddr::V4(a)) => u32::from(a) & mask(p, 32) as u32 == net,
@@ -63,21 +72,45 @@ fn mask(prefix: u32, bits: u32) -> u128 {
     ones & !(ones.checked_shr(prefix).unwrap_or(0))
 }
 
-/// The trusted ranges; the default set is empty and contains nothing.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Trusted(Vec<Range>);
+/// The trusted ranges, each beside the text the operator gave; the default set is empty and
+/// contains nothing. Two sets are equal when they hold the same ranges, however they were written.
+#[derive(Clone, Debug, Default)]
+pub struct Trusted(Vec<(Range, String)>);
+
+impl PartialEq for Trusted {
+    fn eq(&self, other: &Self) -> bool {
+        self.0
+            .iter()
+            .map(|(r, _)| r)
+            .eq(other.0.iter().map(|(r, _)| r))
+    }
+}
+
+impl Eq for Trusted {}
 
 impl Trusted {
     /// The set of `texts`, each a range in CIDR form or a bare address. The first that is
     /// neither, or whose prefix is longer than its family allows, is the error, naming it.
     pub fn parse<S: AsRef<str>>(texts: impl IntoIterator<Item = S>) -> Result<Self, String> {
-        let ranges = texts.into_iter().map(|t| Range::parse(t.as_ref()));
+        let ranges = texts.into_iter().map(|t| {
+            let t = t.as_ref();
+            Range::parse(t).map(|r| (r, t.to_owned()))
+        });
         ranges.collect::<Result<_, _>>().map(Trusted)
     }
 
     /// Whether `ip`, unmapped first if it is an IPv4-mapped IPv6 address, is in a range.
     pub fn contains(&self, ip: IpAddr) -> bool {
-        self.0.iter().any(|r| r.contains(ip))
+        self.0.iter().any(|(r, _)| r.contains(ip))
+    }
+
+    /// The ranges wider than a /8 (IPv4) or a /32 (IPv6), as given; one written in IPv4-mapped
+    /// form is judged as the IPv4 range it is.
+    pub fn wide(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .filter(|(r, _)| r.is_wide())
+            .map(|(_, t)| t.as_str())
     }
 
     /// How many ranges the set holds.
@@ -214,6 +247,43 @@ mod tests {
         assert!(!has(&t, v4(2, 1)));
         assert!(!has(&t, v6(1, 1)));
         assert!(!has(&t, Ipv4Addr::LOCALHOST));
+    }
+
+    /// The ranges wider than a /8 (IPv4) or a /32 (IPv6), as the operator wrote them.
+    fn wide(texts: &[String]) -> Vec<String> {
+        set(texts).wide().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn an_ipv4_range_wider_than_a_slash_8_is_wide() {
+        let seven = format!("{}/7", Ipv4Addr::new(192, 0, 0, 0));
+        let eight = format!("{}/8", Ipv4Addr::new(192, 0, 0, 0));
+        let zero = format!("{}/0", v4(2, 0));
+        assert_eq!(wide(&[seven.clone(), eight, zero.clone()]), [seven, zero]);
+    }
+
+    #[test]
+    fn an_ipv6_range_wider_than_a_slash_32_is_wide() {
+        let at = |p: u32| format!("{}/{p}", v6(0, 0));
+        assert_eq!(wide(&[at(31), at(32), at(0)]), [at(31), at(0)]);
+    }
+
+    #[test]
+    fn a_range_in_mapped_form_is_judged_as_ipv4() {
+        // In mapped form, a /103 is the IPv4 /7 and a /104 the /8.
+        let mapped = |p: u32| format!("{}/{p}", Ipv4Addr::new(192, 0, 0, 0).to_ipv6_mapped());
+        assert_eq!(wide(&[mapped(103), mapped(104)]), [mapped(103)]);
+    }
+
+    #[test]
+    fn narrow_ranges_and_the_empty_set_are_not_wide() {
+        let narrow = [
+            format!("{}/24", v4(2, 0)),
+            v4(2, 1).to_string(),
+            format!("{}/48", v6(0, 0)),
+        ];
+        assert!(wide(&narrow).is_empty());
+        assert_eq!(Trusted::default().wide().count(), 0);
     }
 
     #[test]

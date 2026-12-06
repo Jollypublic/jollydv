@@ -16,7 +16,8 @@ On a Linux host (Ubuntu 24.04, amd64):
 
 - the `jollydv` package, with a transitional `jdv` package that upgrades an older install;
 - the desktop's sound, played in the browser;
-- WebTransport beside WebSocket, off by default and for testing only until its security review is done;
+- WebTransport beside WebSocket in a build from source, off by default and for testing only: the packages are made
+  without it;
 - a file-transfer quota per session;
 - sign-ins bound to the account's name and its uid.
 

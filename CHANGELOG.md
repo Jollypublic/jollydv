@@ -3,6 +3,18 @@
 All notable changes to JollyDV are listed here. To install it, see
 [docs/INSTALL.md](docs/INSTALL.md). To use it, see [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
+## v0.2.0 (unreleased)
+
+- `jdvd` logs a warning at start for each `--trusted-source` range wider than a /8 (IPv4) or a /32 (IPv6), naming
+  it: every address in such a range skips the per-source limits, and on Linux the failure budget too.
+- On Linux, every spelling of one account shares its budget of failed sign-ins: a directory that accepts
+  `alice@AD` and `AD+alice` for one account no longer gives each its own.
+- A refused sign-in writes its line at most once a minute, then a count of those that had none, so a stream of
+  refusals can't push earlier lines out of the log.
+- The guides say what has been reviewed in WebTransport, and that the packages are still made without it. SECURITY.md
+  lists a Windows limit: failed sign-ins under about a thousand different names within one window make the host
+  refuse every other name until the window passes.
+
 ## v0.2.0-rc.1 (unreleased)
 
 - The repository is now at https://github.com/Jollypublic/jollydv. Links to the old address still lead there. `jdvd`'s
