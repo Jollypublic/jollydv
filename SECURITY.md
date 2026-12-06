@@ -28,7 +28,8 @@ Out of scope: the host's own configuration (its accounts, PAM modules, policies 
 - Sign-in uses the host's local accounts: through PAM on Linux; on Windows, a local account that is a member of the Administrators group. There is no multi-factor authentication.
 - On first start `jdvd` makes a self-signed certificate, so browsers warn until the operator installs their own. It serves that certificate beyond loopback only when the operator accepts it (`--self-signed-ok`), and logs its fingerprint.
 - Restarting or upgrading `jdvd` ends every session.
-- WebTransport's security review isn't done yet: the packages and the release builds are made without it, and a build from source with it is for testing only. The transport is WebSocket over TLS.
+- WebTransport: its listener in `jdvd` has had a security review, but the QUIC and HTTP/3 libraries it uses have not been reviewed by this project. The packages and the release builds are made without it, and a build from source with it is for testing only. The transport is WebSocket over TLS.
+- On Windows, `jdvd` keeps a budget of failed sign-ins for each name, meant to keep its own failures below the host's account lockout threshold, and it counts at most 1,024 names at a time. Failed sign-ins under about a thousand different names within one window (15 minutes, or the host's lockout observation window if that is longer) fill the count, and until the window passes the host refuses every other name, from every address. Admit only the networks that need the host with a narrow `-RemoteAddress`.
 - A Windows host shows its console to whoever attaches. Lock on leave is on by default, but a client that leaves at the Ctrl+Alt+Del screen or with a UAC prompt up may leave the console unlocked.
 
 ## Hardening
