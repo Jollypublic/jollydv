@@ -21,6 +21,8 @@ All notable changes to JollyDV are listed here. To install it, see
 ### Windows
 
 - Each line of the service's log file, `jdvd.log`, starts with its time in UTC.
+- The session agent's warnings and errors now reach `jdvd.log`, as they reach the journal on Linux; before, they
+  were lost. Its `RATE` statistics and per-frame `HOP` timing lines appear only with `JDV_LOG=debug`.
 
 ## v0.2.0-rc.1 (unreleased)
 
