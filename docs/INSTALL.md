@@ -990,6 +990,12 @@ with your configuration and your TLS keys, unless you add `-Purge`:
 
 It exits with 3010 when a file was still in use and its removal waits for a restart.
 
+A later install takes the kept data directory back only if SYSTEM, Administrators or TrustedInstaller owns every file
+in it. A file an administrator's own account wrote there is owned by that account, and the installer then stops,
+naming the file and its owner: give the directory to Administrators, in an elevated window, with
+`takeown /a /r /d y /f C:\ProgramData\JollyDV`, and run the install again; or, if you don't need its configuration
+and keys, delete the directory first.
+
 The Apps & Features entry runs the installed `uninstall.ps1` with Windows PowerShell and no execution-policy
 argument, so where the policy is Restricted (the default on Windows 11 and other client editions) or AllSigned,
 Windows refuses the unsigned script and nothing is removed. Run the script instead from an elevated PowerShell window,
