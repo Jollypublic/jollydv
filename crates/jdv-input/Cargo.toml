@@ -12,7 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-jdv-proto = { version = "0.2.0-beta.4", path = "../jdv-proto" }
+jdv-proto = { version = "0.2.0-rc.1", path = "../jdv-proto" }
 
 [target.'cfg(unix)'.dependencies]
 x11rb = { version = "0.14.0", features = ["xtest"] }

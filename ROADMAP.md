@@ -6,7 +6,7 @@ release changed is in the [changelog](CHANGELOG.md), and the rules a change foll
 
 ## Where it stands
 
-`v0.2.0-beta.4` is a pre-release, not yet for production use. Pre-releases are tagged on the `develop` branch.
+`v0.2.0-rc.1` is a pre-release, not yet for production use. Pre-releases are tagged on the `develop` branch.
 `v0.2.0` follows a security review of what it adds: the Windows host's service and agent, WebTransport, sound and the
 clipboard. Its fixes land on `develop`; then `main` starts from the reviewed commit, and `v0.2.0` is tagged there.
 
