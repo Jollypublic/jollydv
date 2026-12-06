@@ -1,7 +1,8 @@
 //! jdvd's logger: `<level> <target>: <message>` lines on stderr, at Info, or at Debug when
 //! `JDV_LOG=debug`. Installed first thing in `main`; without it every `log::` call is dropped. Under the Windows
 //! service control manager, which gives a service no stderr, [`file::to`] sends the same lines, the agent's stderr
-//! lines among them (`agent_log` logs through here), to a file instead (#1994). On Linux journald reads stderr.
+//! lines among them (`agent_log` logs through here), to a file instead (#1994), each after its UTC time. On Linux
+//! journald reads stderr and stamps each line itself.
 
 use std::io::Write;
 
@@ -18,7 +19,7 @@ impl Log for Stderr {
         if self.enabled(r.metadata()) {
             let line = line(r);
             #[cfg(any(windows, test))]
-            if file::emit(file::FILE.get(), &line) {
+            if file::emit(file::FILE.get(), std::time::SystemTime::now(), &line) {
                 return;
             }
             // A closed stderr loses the line; it never takes jdvd down.
@@ -55,6 +56,7 @@ pub(crate) mod file {
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, OnceLock, PoisonError};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     /// The file once [`to`] has opened it.
     pub(super) static FILE: OnceLock<Mutex<Rolling>> = OnceLock::new();
@@ -71,11 +73,32 @@ pub(crate) mod file {
             .map_err(|_| io::Error::other("a log file is open already"))
     }
 
-    /// Writes `line` to `file`; false if there is none. A line the file won't take is lost, never fatal.
-    pub(super) fn emit(file: Option<&Mutex<Rolling>>, line: &str) -> bool {
+    /// Writes `line` to `file` after `now`, as [`stamp`] gives it; false if there is no file. A line the file
+    /// won't take is lost, never fatal.
+    pub(super) fn emit(file: Option<&Mutex<Rolling>>, now: SystemTime, line: &str) -> bool {
         let Some(f) = file else { return false };
-        f.lock().unwrap_or_else(PoisonError::into_inner).write(line);
+        let line = format!("{} {line}", stamp(now));
+        f.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write(&line);
         true
+    }
+
+    /// `t` in UTC as RFC 3339 to the millisecond, `2026-12-06T10:00:00.123Z`; a time before 1970 reads as 1970.
+    pub(super) fn stamp(t: SystemTime) -> String {
+        let d = t.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let (secs, ms) = (d.as_secs(), d.subsec_millis());
+        let (h, m, s) = (secs / 3600 % 24, secs / 60 % 60, secs % 60);
+        // Days since 1970 to a Gregorian date, counting years from 1 March so the leap day ends one.
+        let z = secs / 86_400 + 719_468;
+        let (era, doe) = (z / 146_097, z % 146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = era * 400 + yoe + u64::from(month <= 2);
+        format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}.{ms:03}Z")
     }
 
     /// A file that rolls at its cap, keeping one previous file. Each line is one unbuffered write.
@@ -134,6 +157,28 @@ pub(crate) mod file {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::time::Duration;
+
+        /// 2026-12-06T10:00:00.123Z, the time the tests' lines are logged at.
+        fn at() -> SystemTime {
+            UNIX_EPOCH + Duration::from_millis(1_796_551_200_123)
+        }
+
+        /// Each line in the file starts with its UTC time, so a line's timing can be read from the file.
+        #[test]
+        fn each_line_starts_with_its_utc_time() {
+            let dir = Dir::new("stamp");
+            emit(Some(&dir.file(CAP)), at(), "INFO jdv: one");
+            assert_eq!(
+                dir.read("jdvd.log"),
+                "2026-12-06T10:00:00.123Z INFO jdv: one\n"
+            );
+            let t = |s: u64| stamp(UNIX_EPOCH + Duration::from_secs(s));
+            assert_eq!(t(0), "1970-01-01T00:00:00.000Z");
+            assert_eq!(t(951_868_800), "2000-03-01T00:00:00.000Z");
+            assert_eq!(t(1_835_481_599), "2028-02-29T23:59:59.000Z");
+            assert_eq!(stamp(UNIX_EPOCH - Duration::from_secs(1)), t(0));
+        }
 
         /// A scratch directory, removed with what it holds on drop.
         struct Dir(PathBuf);
@@ -165,28 +210,39 @@ pub(crate) mod file {
         fn under_the_scm_lines_go_to_the_file() {
             let dir = Dir::new("file");
             let f = dir.file(CAP);
-            assert!(emit(Some(&f), "INFO jdv: one") && emit(Some(&f), "WARN jdv: two"));
-            assert_eq!(dir.read("jdvd.log"), "INFO jdv: one\nWARN jdv: two\n");
-            emit(Some(&dir.file(CAP)), "INFO jdv: three");
-            assert!(dir.read("jdvd.log").ends_with("two\nINFO jdv: three\n"));
+            assert!(emit(Some(&f), at(), "INFO jdv: one") && emit(Some(&f), at(), "WARN jdv: two"));
+            let t = "2026-12-06T10:00:00.123Z";
+            assert_eq!(
+                dir.read("jdvd.log"),
+                format!("{t} INFO jdv: one\n{t} WARN jdv: two\n")
+            );
+            emit(Some(&dir.file(CAP)), at(), "INFO jdv: three");
+            assert!(
+                dir.read("jdvd.log")
+                    .ends_with(&format!("two\n{t} INFO jdv: three\n"))
+            );
         }
 
         /// `--foreground`, and Linux, where journald reads stderr: no file, so the logger writes the line there.
         #[test]
         fn without_a_file_lines_go_to_stderr() {
-            assert!(!emit(None, "INFO jdv: one"));
+            assert!(!emit(None, at(), "INFO jdv: one"));
         }
 
         /// At the cap the file becomes `jdvd.log.1`, replacing an older one, and a new file starts.
         #[test]
         fn the_file_rolls_at_the_cap_keeping_one() {
             let dir = Dir::new("roll");
-            let f = dir.file(22);
+            let f = dir.file(2 * 36);
             for n in 1..=5 {
-                emit(Some(&f), &format!("line {n} ---"));
+                emit(Some(&f), at(), &format!("line {n} ---"));
             }
-            assert_eq!(dir.read("jdvd.log.1"), "line 3 ---\nline 4 ---\n");
-            assert_eq!(dir.read("jdvd.log"), "line 5 ---\n");
+            let t = "2026-12-06T10:00:00.123Z";
+            assert_eq!(
+                dir.read("jdvd.log.1"),
+                format!("{t} line 3 ---\n{t} line 4 ---\n")
+            );
+            assert_eq!(dir.read("jdvd.log"), format!("{t} line 5 ---\n"));
             assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2);
             assert_eq!(CAP, 10 << 20);
         }
@@ -200,10 +256,10 @@ pub(crate) mod file {
                 .target("jdv::agent")
                 .args(format_args!("[s1] capture failed"))
                 .build();
-            emit(Some(&dir.file(CAP)), &super::super::line(&r));
+            emit(Some(&dir.file(CAP)), at(), &super::super::line(&r));
             assert_eq!(
                 dir.read("jdvd.log"),
-                "WARN jdv::agent: [s1] capture failed\n"
+                "2026-12-06T10:00:00.123Z WARN jdv::agent: [s1] capture failed\n"
             );
         }
     }

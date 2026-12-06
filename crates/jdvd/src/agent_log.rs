@@ -2,10 +2,11 @@
 //!
 //! Always read, so a chatty agent never blocks on a full pipe, but bounded in what it can make
 //! jdvd log: 20 lines a second with a burst of 200, 4 MiB an hour, 1 KiB a line with control
-//! characters and invalid UTF-8 escaped, and one "suppressed" line a minute. `HOP ` lines go to
-//! Debug on a budget of their own, so they can't crowd out the agent's error lines nor flood
-//! root's log: 120 lines a second with a burst of 240 (one a frame: two monitors at 60 fps)
-//! and 16 MiB an hour, the excess counted in the same "suppressed" line.
+//! characters and invalid UTF-8 escaped, and one "suppressed" line a minute. `HOP `, `RATE ` and
+//! `AUDIO ` lines (per-frame timing and the once-a-second statistics) go to Debug on a budget of
+//! their own, so they can't crowd out the agent's error lines nor flood root's log: 120 lines a
+//! second with a burst of 240 (one a frame: two monitors at 60 fps) and 16 MiB an hour, the excess
+//! counted in the same "suppressed" line.
 //! [`Drain`] does no I/O and has no clock; the caller passes `now`.
 
 use std::time::{Duration, Instant};
@@ -21,6 +22,8 @@ const HOP_BURST: f64 = 240.0;
 const HOP_BYTES_PER_HOUR: usize = 16 << 20;
 const REPORT_EVERY: Duration = Duration::from_secs(60);
 const MAX_LINE: usize = 1024;
+/// The agent's routine lines, logged at Debug: per-frame timing and its once-a-second rate and audio statistics.
+const DEBUG_PREFIXES: [&[u8]; 3] = [b"HOP ", b"RATE ", b"AUDIO "];
 
 pub struct Drain<F: FnMut(&str)> {
     sink: F,
@@ -31,12 +34,12 @@ pub struct Drain<F: FnMut(&str)> {
     hour_bytes: usize,
     suppressed: u64,
     last_report: Instant,
-    /// The session, for `HOP ` lines, which bypass the sink.
+    /// The session, for the Debug lines, which bypass the sink.
     tag: String,
     hop: Budget,
 }
 
-/// The `HOP ` lines' budget, its hour kept as [`Drain`]'s own is.
+/// The Debug lines' budget, its hour kept as [`Drain`]'s own is.
 struct Budget {
     tokens: f64,
     refilled: Instant,
@@ -64,7 +67,7 @@ impl Budget {
 }
 
 impl<F: FnMut(&str)> Drain<F> {
-    /// Names the session in the `HOP ` lines logged at Debug.
+    /// Names the session in the lines logged at Debug.
     pub fn tagged(mut self, session: &str) -> Self {
         session.clone_into(&mut self.tag);
         self
@@ -117,9 +120,9 @@ impl<F: FnMut(&str)> Drain<F> {
     }
 
     fn line_done(&mut self, raw: &[u8], now: Instant) {
-        // Per-frame timing goes to Debug on a budget of its own, so it can't
-        // crowd out the agent's error lines.
-        if raw.starts_with(b"HOP ") {
+        // Per-frame timing and the once-a-second statistics go to Debug on a budget of their own, so
+        // they can't crowd out the agent's error lines nor fill the log at the default level.
+        if DEBUG_PREFIXES.iter().any(|p| raw.starts_with(p)) {
             let text = escape(raw);
             if self.hop.take(now, text.len()) {
                 log::debug!(target: "jdv::agent", "[{}] {text}", self.tag);
@@ -284,6 +287,36 @@ mod tests {
         let hops = crate::log::capture::take();
         assert_eq!(hops.len(), 100);
         assert_eq!(hops[7], "DEBUG jdv::agent: [] HOP agent 7 5 6");
+    }
+
+    /// The agent's once-a-second `RATE` and `AUDIO` statistics go to Debug, not to the default level, while an
+    /// agent warning among them is still logged.
+    #[test]
+    fn rate_and_audio_lines_go_to_debug_and_leave_the_warning_logged() {
+        crate::log::capture::start();
+        let got = run(|d, t0| {
+            d.feed(
+                b"RATE target=4000000 applied=4000000 fps=30 step=none frames=1\n",
+                t0,
+            );
+            d.feed(
+                b"AUDIO sent=50 dropped=0 encode_us_max=300 wait_us_max=12 state=1\n",
+                t0,
+            );
+            d.feed(b"jdv-agent: resize refused\n", t0);
+            assert!((d.tokens - (BURST - 1.0)).abs() < 1e-9);
+        });
+        assert_eq!(got, ["jdv-agent: resize refused"]);
+        let debug = crate::log::capture::take();
+        assert_eq!(debug.len(), 2, "{debug:?}");
+        assert!(
+            debug[0].starts_with("DEBUG jdv::agent: [] RATE target="),
+            "{debug:?}"
+        );
+        assert!(
+            debug[1].starts_with("DEBUG jdv::agent: [] AUDIO sent="),
+            "{debug:?}"
+        );
     }
 
     #[test]

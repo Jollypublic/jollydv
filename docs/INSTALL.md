@@ -448,10 +448,10 @@ names the flag; it never falls back to the default. There is no "off" value: to 
 `--file-transfer off`. A change takes effect at the restart, which ends every session.
 
 `--file-transfer off` refuses every upload and download offer, and the agent then makes no `jdv-files` folder (one
-already there is left alone).
+already there is left alone). `jdvd` logs a line at start saying file transfer is off.
 
 `--clipboard off` stops clipboard text both ways. When it is on, a transfer may be up to 16 MiB. With it off, Ctrl+V
-pastes only what the remote desktop itself copied.
+pastes only what the remote desktop itself copied, and `jdvd` logs a line at start saying the clipboard is off.
 
 Whatever the quota, every upload leaves at least 1 GiB free on the storage drive. An upload that would not is refused
 with "refused: the host keeps its last 1 GiB of disk free, and this file would use it". A disk that is really full
@@ -998,7 +998,8 @@ after the process-scope `Set-ExecutionPolicy` command that the install section g
 ### Logs and service recovery
 
 **The log.** Under the service, `jdvd` writes its log to `%ProgramData%\JollyDV\log\jdvd.log`, and starts a new file
-at 10 MiB, keeping the one before as `jdvd.log.1`. A restart of the service appends to the file. With `jdvd.exe --foreground`
+at 10 MiB, keeping the one before as `jdvd.log.1`. Each line starts with its time in UTC, for example
+`2026-12-06T10:00:00.123Z`. A restart of the service appends to the file. With `jdvd.exe --foreground`
 the log goes to the console instead. If the log directory or file cannot be opened, the service runs on without a log
 and writes one error event to the Windows Application log, under the source `jdvd` with event ID 6, saying why. A start
 that fails on a bad flag or an unusable data directory also writes an error event, with ID 1 for a flag and ID 2 for

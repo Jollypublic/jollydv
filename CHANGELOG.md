@@ -7,11 +7,20 @@ All notable changes to JollyDV are listed here. To install it, see
 
 - A Windows host's `jdvd` offers the page no sound, whatever `--audio` says: the Sound control is off and the page's
   audio state no longer says sound is offered and running. Its `--help` says the flag has no effect there.
+- `jdvd` no longer logs the session agent's once-a-second `RATE` and `AUDIO` statistics as warnings: they appear
+  only with `JDV_LOG=debug`. The agent's own warnings are still logged.
+- `jdvd` logs a line at start when `--clipboard off` or `--file-transfer off` is set.
+
+
 
 ### Web client
 
 - The page declares its own icon, so the browser no longer asks for a `/favicon.ico` the server doesn't have and logs
   no error on the sign-in page.
+
+### Windows
+
+- Each line of the service's log file, `jdvd.log`, starts with its time in UTC.
 
 ## v0.2.0-rc.1 (unreleased)
 
