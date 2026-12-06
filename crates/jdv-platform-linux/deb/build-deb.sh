@@ -134,7 +134,11 @@ printf 'Source: jollydv\n\nPackage: jollydv\nArchitecture: amd64\n' >"$stage/src
 shlibs=$(cd "$stage/src" && dpkg-shlibdeps -O "${bins[@]/#/-e}")
 shlibs=$(printf '%s\n' "$shlibs" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$shlibs" ] || die "dpkg-shlibdeps printed no shlibs:Depends"
-depends="$shlibs, $depends"
+# The codec library at Ubuntu 24.04's release with the VP9 encoder fix (CVE-2026-2447), in place of dpkg-shlibdeps'
+# lower bound, which is only the soname's first release.
+shlibs=$(printf '%s\n' "$shlibs" | tr ',' '\n' | sed 's/^ *//' | { grep -v '^libvpx9\( \|$\)' || true; } |
+    paste -sd, - | sed 's/,/, /g')
+depends="$shlibs, $depends, libvpx9 (>= 1.14.0-1ubuntu2.3)"
 
 # One entry: the version and the build date.
 maintainer=$(sed -n 's/^Maintainer: //p' "$here/control.in")
