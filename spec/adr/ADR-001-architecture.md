@@ -326,9 +326,9 @@ NEW-3:
      the session) reads on Windows, are written in that file's Windows section (decision 6). Until
      then the restart path isn't built.
 6. **§1 on Windows: the agent's channel.** §1 stands as written for a Windows host: two anonymous pipes,
-   the agent's two ends inherited through the handle list, never a named endpoint. The agent's two handles are the
-   only inheritable handles in `jdvd`, for the length of one launch. The Windows section of `spec/local-channel.md`
-   carries the rest of this decision.
+   the agent's two ends inherited through the handle list, never a named endpoint. The agent's two handles, with its
+   standard error's pipe, are the only inheritable handles in `jdvd`, for the length of one launch. The Windows
+   section of `spec/local-channel.md` carries the rest of this decision.
    - *Assumption:* the handle list lets a handle reach a process in another session, which Microsoft's note says
      inheritance doesn't. Nothing in the code shows that it does, so this is an assumption to be tested, and PA-01
      is the test.

@@ -503,6 +503,7 @@ pub(crate) mod tests {
         let pipes = Pipes {
             read: 428,
             write: 432,
+            stderr: 436,
         };
         let line = |mode, selftest: Option<&str>| {
             let p = plan(
@@ -777,10 +778,10 @@ pub(crate) mod tests {
     #[cfg(windows)]
     #[test]
     fn the_handles_line_reads_this_process() {
-        let line = selftest_line("handles", 2).unwrap();
+        let line = selftest_line("handles", 3).unwrap();
         assert!(line.starts_with("SELFTEST handles PASS session="), "{line}");
         assert!(line.contains(" user=S-1-"), "{line}");
-        assert!(line.ends_with(" inherited=2"), "{line}");
-        assert!(selftest_line("capture", 2).is_err());
+        assert!(line.ends_with(" inherited=3"), "{line}");
+        assert!(selftest_line("capture", 3).is_err());
     }
 }

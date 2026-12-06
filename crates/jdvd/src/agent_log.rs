@@ -11,6 +11,7 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 const LINES_PER_SEC: f64 = 20.0;
@@ -182,19 +183,39 @@ pub(crate) fn escape(raw: &[u8]) -> String {
     out
 }
 
+/// The drain of `session`'s agent stderr: its lines at Warn, its routine ones at Debug, both to `jdv::agent`.
+fn logger(session: &str) -> Drain<impl FnMut(&str) + '_> {
+    let warn = move |l: &str| log::warn!(target: "jdv::agent", "[{session}] {l}");
+    Drain::new(Instant::now(), warn).tagged(session)
+}
+
 /// Reads `stderr` to its end and logs it to `jdv::agent`.
+#[cfg(unix)]
 pub async fn drain(mut stderr: impl AsyncRead + Unpin, session: &str) {
-    let mut d = Drain::new(
-        Instant::now(),
-        |l| log::warn!(target: "jdv::agent", "[{session}] {l}"),
-    )
-    .tagged(session);
+    let mut d = logger(session);
     let mut buf = [0u8; 4096];
     while let Ok(n) = stderr.read(&mut buf).await {
         if n == 0 {
             break;
         }
         d.feed(&buf[..n], Instant::now());
+    }
+    d.finish(Instant::now());
+}
+
+/// [`drain`] for a blocking reader, on a thread of its own: a Windows agent's stderr pipe, which has no
+/// overlapped I/O. It returns at end-of-file, the agent's exit, or at an error.
+#[cfg(any(windows, test))]
+pub fn drain_blocking(mut stderr: impl std::io::Read, session: &str) {
+    let mut d = logger(session);
+    let mut buf = [0u8; 4096];
+    loop {
+        match stderr.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => d.feed(&buf[..n], Instant::now()),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
     }
     d.finish(Instant::now());
 }
@@ -356,6 +377,23 @@ mod tests {
             d.feed(line.as_bytes(), t0 + Duration::from_secs(3601));
             assert_eq!(crate::log::capture::take().len(), 1);
         });
+    }
+
+    /// A Windows agent's stderr, read on a thread of its own, is logged as the Linux one is: its routine
+    /// statistics at Debug, its warnings at Warn, a last line without a newline included.
+    #[test]
+    fn a_blocking_reader_is_logged_at_the_same_levels() {
+        crate::log::capture::start();
+        let stderr: &[u8] = b"RATE target=4000000 fps=30\njdv-agent: lock disabled: x\nlast";
+        drain_blocking(stderr, "console");
+        assert_eq!(
+            crate::log::capture::take(),
+            [
+                "DEBUG jdv::agent: [console] RATE target=4000000 fps=30",
+                "WARN jdv::agent: [console] jdv-agent: lock disabled: x",
+                "WARN jdv::agent: [console] last",
+            ]
+        );
     }
 
     #[test]
