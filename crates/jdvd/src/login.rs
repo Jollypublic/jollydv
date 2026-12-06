@@ -316,15 +316,10 @@ impl Router {
     #[allow(clippy::result_large_err)] // the Err is the response, sent at once
     pub(crate) async fn admit(&self, key: &str, user: &str, peer: IpAddr) -> Result<Held, Resp> {
         let trusted = self.trusted.contains(peer);
-        let (ticket, delay) = match lock(&self.limiter).check_login(
-            key,
-            peer.into(),
-            trusted,
-            now(),
-        ) {
+        let login = lock(&self.limiter).check_login(key, peer.into(), trusted, now());
+        let (ticket, delay) = match login {
             Login::Refused { retry_after_s } => {
-                let (from, user) = (peer.to_canonical(), user_field(user));
-                log::warn!(target: AUDIT, "sign-in refused from={from} retry_after_s={retry_after_s} user={user}");
+                log_refused(&self.limiter, peer, retry_after_s, user);
                 let mut r = error(S::TOO_MANY_REQUESTS, "rate_limited");
                 r.headers_mut().insert(RETRY_AFTER, retry_after_s.into());
                 return Err(r);
@@ -336,6 +331,18 @@ impl Router {
         tokio::time::sleep(delay).await;
         Ok(held)
     }
+}
+
+/// A refused sign-in's audit line, when one is due ([`Limiter::refusal_line`]), after the count of those held back.
+pub(crate) fn log_refused(limiter: &Mutex<Limiter>, peer: IpAddr, retry_after_s: u64, user: &str) {
+    let Some(held) = lock(limiter).refusal_line(now()) else {
+        return;
+    };
+    if held > 0 {
+        log::warn!(target: AUDIT, "{held} more sign-ins refused without a line of their own");
+    }
+    let (from, user) = (peer.to_canonical(), user_field(user));
+    log::warn!(target: AUDIT, "sign-in refused from={from} retry_after_s={retry_after_s} user={user}");
 }
 
 /// A spent budget's 429, as the limiter's, its wait in whole seconds rounded up. The bucket's refusals
@@ -1054,6 +1061,36 @@ mod tests {
         for l in &lines {
             assert!(!l.contains("s3cret") && !l.contains(token), "{l}");
         }
+    }
+
+    /// Past the per-source limit, refusals keep coming but their lines don't: one a minute, then a count.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn refusals_past_the_first_are_logged_once_a_minute() {
+        let r = router();
+        for _ in 0..30 {
+            login(&r, "alice", "pw", 1).await;
+        }
+        crate::log::capture::start();
+        for _ in 0..5 {
+            assert_eq!(login(&r, "alice", "x", 1).await.status(), 429);
+        }
+        let lines = crate::log::capture::take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("sign-in refused from="), "{lines:?}");
+        tokio::time::advance(Duration::from_secs(61)).await;
+        for _ in 0..30 {
+            login(&r, "alice", "pw", 1).await;
+        }
+        crate::log::capture::start();
+        assert_eq!(login(&r, "alice", "x", 1).await.status(), 429);
+        let lines = crate::log::capture::take();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].ends_with("4 more sign-ins refused without a line of their own"),
+            "{lines:?}"
+        );
+        assert!(lines[1].contains("sign-in refused from="), "{lines:?}");
     }
 
     /// A hostile name stays on one line inside the quotes; a long one is cut.

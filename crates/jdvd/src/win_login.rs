@@ -37,7 +37,9 @@ use jdv_platform_win::membership::{
 use jdv_platform_win::policy::Policy;
 use zeroize::Zeroizing;
 
-use crate::login::{AUDIT, Resp, Router, error, lock, now, pad, token_reply, user_field};
+use crate::login::{
+    AUDIT, Resp, Router, error, lock, log_refused, now, pad, token_reply, user_field,
+};
 use crate::tokens::WinAccount;
 
 /// A Windows account has no uid, and the console session belongs to no user: the token's uid is this.
@@ -194,11 +196,11 @@ impl Lockout {
     }
 }
 
-/// A spent budget's 429, as the limiter's (`Router::admit`), its wait in whole seconds rounded up; logged.
-fn spent(user: &str, peer: IpAddr, wait: Duration) -> Resp {
+/// A spent budget's 429, as the limiter's (`Router::admit`), its wait in whole seconds rounded up; logged as the
+/// limiter's refusals are, at most once a minute.
+fn spent(router: &Router, user: &str, peer: IpAddr, wait: Duration) -> Resp {
     let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-    let (from, user) = (peer.to_canonical(), user_field(user));
-    log::warn!(target: AUDIT, "sign-in refused from={from} retry_after_s={secs} user={user}");
+    log_refused(&router.limiter, peer, secs, user);
     let mut r = error(S::TOO_MANY_REQUESTS, "rate_limited");
     r.headers_mut().insert(RETRY_AFTER, secs.into());
     r
@@ -250,7 +252,7 @@ pub(crate) async fn login(
     let local = account.as_ref().is_ok_and(|a| a.local);
     let reservation = match signin.reserve(&key, local).await {
         Ok(reservation) => reservation,
-        Err(wait) => return spent(&user, peer, wait),
+        Err(wait) => return spent(router, &user, peer, wait),
     };
     let held = match router.admit(&key, &user, peer).await {
         Ok(held) => held,
@@ -673,6 +675,20 @@ mod tests {
         assert_eq!(fx.fake.calls(), 9);
         spent(&login(&fx, "alice", "x").await);
         assert_eq!(fx.fake.calls(), 9);
+    }
+
+    /// A spent budget's refusals are logged once a minute, however many there are.
+    #[tokio::test(start_paused = true)]
+    async fn a_spent_budgets_refusals_are_logged_once_a_minute() {
+        let fx = spending([Err(5)]);
+        fail(&fx, "alice", 2).await;
+        crate::log::capture::start();
+        for _ in 0..50 {
+            spent(&login(&fx, "alice", "x").await);
+        }
+        let lines = crate::log::capture::take();
+        let refused: Vec<_> = lines.iter().filter(|l| l.contains("refused")).collect();
+        assert_eq!(refused.len(), 1, "{lines:?}");
     }
 
     #[tokio::test(start_paused = true)]

@@ -43,6 +43,8 @@ const WINDOW: Duration = Duration::from_secs(60);
 const DELAY: Duration = Duration::from_secs(2);
 const USER_FAILURES: usize = 5;
 const SOURCE_ATTEMPTS: usize = 30;
+/// At most one refused sign-in's audit line in this time.
+const REFUSAL_LINES: Duration = Duration::from_secs(60);
 const GLOBAL_FAILURES: usize = 300;
 const HANDSHAKES_PER_SOURCE: usize = 240;
 const UPGRADES_PER_SOURCE: usize = 60;
@@ -372,9 +374,27 @@ pub struct Limiter {
     source_attempts: SourceMap,
     conns: Conns,
     last_prune: Option<Instant>,
+    /// When the last refusal's line was logged, and how many refusals have had none since.
+    refusal_lines: (Option<Instant>, u32),
 }
 
 impl Limiter {
+    /// Whether a refused sign-in's audit line is due: at most one a minute, so that refusals, which cost the sender
+    /// nothing, can't push the earlier lines out of the log. `Some(n)`: due, after `n` refusals with no line.
+    pub fn refusal_line(&mut self, now: Instant) -> Option<u32> {
+        let (last, held) = &mut self.refusal_lines;
+        match *last {
+            Some(at) if now.saturating_duration_since(at) < REFUSAL_LINES => {
+                *held += 1;
+                None
+            }
+            _ => {
+                *last = Some(now);
+                Some(std::mem::take(held))
+            }
+        }
+    }
+
     /// A `/login` attempt for `user` from `source`. A `trusted` source isn't counted in the
     /// per-source attempts, may hold several delayed attempts, and isn't delayed by the global
     /// rule; the per-user rule applies to it as to any source, and its failures count.
@@ -646,6 +666,19 @@ mod tests {
             rl.check_login("x", v6(1), false, at(70)),
             Login::Proceed(_)
         ));
+    }
+
+    /// A refusal's audit line is due at most once a minute; the next one due carries how many were held back.
+    #[test]
+    fn a_refusal_line_is_due_once_a_minute_with_the_count_held_back() {
+        let (at, mut rl) = (clock(), Limiter::default());
+        assert_eq!(rl.refusal_line(at(0)), Some(0));
+        for s in [0, 1, 59] {
+            assert_eq!(rl.refusal_line(at(s)), None, "{s}");
+        }
+        assert_eq!(rl.refusal_line(at(60)), Some(3));
+        assert_eq!(rl.refusal_line(at(61)), None);
+        assert_eq!(rl.refusal_line(at(300)), Some(1));
     }
 
     #[test]
