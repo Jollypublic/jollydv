@@ -91,8 +91,10 @@ For an address in those networks:
 
 The slowdown on each user still applies: after 5 failed sign-ins for one name within a minute, that name's attempts
 wait 2 s each, and from its 10th failure in a row up to 30 s. On Linux the budget of failed sign-ins (see
-[Failed sign-ins](#failed-sign-ins)) doesn't: these networks are neither counted nor refused by it. Trust only networks
-you control, since anyone in them has these limits lifted.
+[Failed sign-ins](#failed-sign-ins)) doesn't: these networks are neither counted nor refused by it. Name only the
+networks your users come from, and only networks you control: anyone in them has these limits lifted, and on Linux
+the failure budget too, so a range that covers everyone switches them off for everyone. `jdvd` logs a warning at start
+for each range wider than a /8 (IPv4) or a /32 (IPv6).
 
 **A reverse proxy on the same machine** makes every user reach `jdvd` from one loopback address. Trusting loopback
 then lifts the limits for everyone the proxy serves, so the proxy must limit sign-in attempts itself.
@@ -352,12 +354,13 @@ same addresses and ports.
 WebTransport is a second way for the browser to talk to `jdvd`, over UDP instead of TCP. A stalled file transfer or
 a lost packet then holds up less of the desktop. It is off by default, and in v0.2.0 it works on Linux only.
 
-Its security review isn't done yet, so the `jollydv` package and the release builds are made without it: there
-`--webtransport on` is refused at start with a message, and `jdvd` serves WebSocket only. To test it, build `jdvd`
-from source with the Cargo feature `webtransport` (`cargo build --release -p jdvd --features webtransport`) and put
-that binary in place of the package's, `/usr/lib/jdv/jdvd`. Then set `--webtransport on` in `JDVD_OPTS` and restart
-`jdvd`. An upgrade of the package puts its own binary back. Open UDP port 8443 as well as TCP 8443,
-under the same advice as in [Exposure](#exposure). If `jdvd` cannot bind the UDP port, it logs the reason and stops.
+Its listener in `jdvd` has had a security review, but the QUIC and HTTP/3 libraries under it have not been reviewed by
+this project, so the `jollydv` package and the release builds are made without it: there `--webtransport on` is refused
+at start with a message, and `jdvd` serves WebSocket only. To test it, build `jdvd` from source with the Cargo feature
+`webtransport` (`cargo build --release -p jdvd --features webtransport`) and put that binary in place of the package's,
+`/usr/lib/jdv/jdvd`. Then set `--webtransport on` in `JDVD_OPTS` and restart `jdvd`. An upgrade of the package puts its
+own binary back. Open UDP port 8443 as well as TCP 8443, under the same advice as in [Exposure](#exposure). If `jdvd`
+cannot bind the UDP port, it logs the reason and stops.
 
 - With a real certificate (`--tls-cert` and `--tls-key`), nothing else is needed. The UDP side uses the same pair.
 - With the self-signed pair, `jdvd` makes a short-lived certificate of its own for WebTransport. It lives in memory,
@@ -580,7 +583,8 @@ no sound package; it recommends `pipewire-pulse | pulseaudio`, so a host with ne
 
 ## Known limitations
 
-- **WebTransport's security review isn't done yet.** The packages are built without it. In a build from source that
+- **WebTransport is for testing only.** Its listener has had a security review, but the QUIC and HTTP/3 libraries
+  under it have not been reviewed by this project, and the packages are built without it. In a build from source that
   has it, leave `--webtransport` off, its default, except for testing. On lossy links it is also slower than
   WebSocket at the 95th percentile, and on very lossy links (about 200 ms with 3% loss) it may not start a picture
   at all. Use WebSocket, the default.
