@@ -17,7 +17,7 @@ webtransport = ["dep:wtransport"]
 
 [dependencies]
 futures-util = "0.3.34"
-jdv-proto = { version = "0.2.0-beta.4", path = "../jdv-proto" }
+jdv-proto = { version = "0.2.0-rc.1", path = "../jdv-proto" }
 socket2 = { version = "0.6.5", features = ["all"] }
 tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "net", "io-util", "time"] }
 tokio-tungstenite = "0.30.0"

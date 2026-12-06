@@ -3,7 +3,7 @@
 All notable changes to JollyDV are listed here. To install it, see
 [docs/INSTALL.md](docs/INSTALL.md). To use it, see [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
-## v0.2.0 (unreleased)
+## v0.2.0-rc.1 (unreleased)
 
 - The repository is now at https://github.com/Jollypublic/jollydv. Links to the old address still lead there. `jdvd`'s
   `/source` page, the package's metadata and the service's documentation link give the new address.

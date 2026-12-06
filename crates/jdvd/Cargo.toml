@@ -28,7 +28,7 @@ log = "0.4"
 hyper-util = { version = "0.1", features = ["tokio"] }
 # The supervisor's machines on every target; on Windows the service seam and the console query.
 jdv-platform-win = { path = "../jdv-platform-win" }
-jdv-proto = { version = "0.2.0-beta.4", path = "../jdv-proto" }
+jdv-proto = { version = "0.2.0-rc.1", path = "../jdv-proto" }
 jdv-transport = { path = "../jdv-transport" } # jdvd only: the agent never holds the network or TLS (ADR-001 §2)
 rcgen = "0.14"
 sha2 = "0.10"

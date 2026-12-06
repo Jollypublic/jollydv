@@ -826,7 +826,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jdv-agent"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "jdv-capture",
  "jdv-codec",
@@ -840,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "jdv-capture"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "libc",
  "libpulse-binding",
@@ -852,14 +852,14 @@ dependencies = [
 
 [[package]]
 name = "jdv-cli"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "jdv-proto",
 ]
 
 [[package]]
 name = "jdv-codec"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "openh264",
  "opus",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "jdv-input"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "jdv-proto",
  "proptest",
@@ -880,14 +880,14 @@ dependencies = [
 
 [[package]]
 name = "jdv-platform-linux"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "zeroize",
 ]
 
 [[package]]
 name = "jdv-platform-win"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "jdv-proto",
  "proptest",
@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "jdv-platform-win-setup"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "bzip2-rs",
  "sha2 0.10.9",
@@ -906,7 +906,7 @@ dependencies = [
 
 [[package]]
 name = "jdv-proto"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
@@ -920,7 +920,7 @@ dependencies = [
 
 [[package]]
 name = "jdv-transport"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "futures-util",
  "jdv-proto",
@@ -932,14 +932,14 @@ dependencies = [
 
 [[package]]
 name = "jdv-win-probe"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "jdv-platform-win",
 ]
 
 [[package]]
 name = "jdvd"
-version = "0.2.0-beta.4"
+version = "0.2.0-rc.1"
 dependencies = [
  "data-encoding",
  "futures-util",
