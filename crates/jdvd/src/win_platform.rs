@@ -6,10 +6,12 @@
 //! binds what the configuration says and touches no machine-wide setting. Accepted sockets get `TCP_NODELAY` in
 //! the accept loop, as on Linux.
 //!
-//! A create makes the channel's two anonymous pipes, launches the agent with its two ends and drops jdvd's copies
-//! of those as soon as the launch returns, so the agent's exit is end-of-file on jdvd's read end. Only the launch
-//! itself, through jdv-platform-win, is `cfg(windows)`; the pipes and their two threads are tested on every target
-//! with a launch fake. Nothing else in jdvd starts a process on Windows, which a source test holds.
+//! A create makes the channel's two anonymous pipes and a third for the agent's standard error, launches the agent
+//! with its three ends and drops jdvd's copies of those as soon as the launch returns, so the agent's exit is
+//! end-of-file on jdvd's read end. The stderr pipe is read to its end on a thread of its own, so the agent's writes
+//! to it never block. Only the launch itself, through jdv-platform-win, is `cfg(windows)`; the pipes and their
+//! threads are tested on every target with a launch fake. Nothing else in jdvd starts a process on Windows, which a
+//! source test holds.
 //!
 //! The platform makes the registry a `console` host: every select names the one console session, whoever sends
 //! it, and its agent gets `client_alive` for the client's `clock` echoes. Both are
@@ -123,10 +125,11 @@ pub type Kill = Box<dyn FnOnce() + Send + Sync>;
 /// runtime. An error is logged and reports nothing.
 pub type Wait = Box<dyn FnOnce() -> io::Result<()> + Send>;
 
-/// The launch seam: starts the agent at a path with its read end and its write end, borrowed for the call, and
-/// returns its kill and the wait for its end. Tests replace it.
-pub type Launch =
-    Box<dyn Fn(&Path, &PipeReader, &PipeWriter) -> io::Result<(Kill, Wait)> + Send + Sync>;
+/// The launch seam: starts the agent at a path with its read end, its write end and its standard error's write
+/// end, borrowed for the call, and returns its kill and the wait for its end. Tests replace it.
+pub type Launch = Box<
+    dyn Fn(&Path, &PipeReader, &PipeWriter, &PipeWriter) -> io::Result<(Kill, Wait)> + Send + Sync,
+>;
 
 /// Bridges jdvd's two ends to the relay's stream; tests replace [`bridge`].
 type Bridged = io::Result<(DuplexStream, oneshot::Receiver<()>)>;
@@ -144,18 +147,27 @@ pub struct Agent {
 /// socket does on Linux, so nothing is dropped or queued without bound. A draft: no run has sized it yet.
 const BRIDGE: usize = 64 * 1024;
 
-/// Makes the channel's two pipes and runs `launch` with the agent's read end and write end. jdvd's copies of those
-/// two are dropped as soon as it returns, launched or not, so that the agent's exit is end-of-file on jdvd's read
-/// end. Returns jdvd's read end, its write end and the launch's result; a failed launch drops both.
+/// Makes the channel's two pipes and the stderr pipe and runs `launch` with the agent's read end, write end and
+/// stderr end. jdvd's copies of those three are dropped as soon as it returns, launched or not, so that the agent's
+/// exit is end-of-file on jdvd's read ends. Returns jdvd's read end, its write end, its stderr read end and the
+/// launch's result; a failed launch drops all three.
 fn piped<R, W, T>(
     pipe: impl Fn() -> io::Result<(R, W)>,
-    launch: impl FnOnce(&R, &W) -> io::Result<T>,
-) -> io::Result<(R, W, T)> {
+    launch: impl FnOnce(&R, &W, &W) -> io::Result<T>,
+) -> io::Result<(R, W, R, T)> {
     let (agent_read, write) = pipe()?;
     let (read, agent_write) = pipe()?;
-    let launched = launch(&agent_read, &agent_write);
-    drop((agent_read, agent_write));
-    Ok((read, write, launched?))
+    let (stderr, agent_stderr) = pipe()?;
+    let launched = launch(&agent_read, &agent_write, &agent_stderr);
+    drop((agent_read, agent_write, agent_stderr));
+    Ok((read, write, stderr, launched?))
+}
+
+/// Reads the agent's stderr on a thread of its own, to its end-of-file, which is the agent's exit, and discards it.
+fn drain(_id: &str, mut stderr: impl Read + Send + 'static) -> io::Result<()> {
+    let thread = std::thread::Builder::new().name("jdvd-agent-stderr".into());
+    thread.spawn(move || io::copy(&mut stderr, &mut io::sink()))?;
+    Ok(())
 }
 
 /// Serves jdvd's two ends: anonymous pipes have no overlapped I/O, so one thread blocks reading `read` and one
@@ -205,26 +217,20 @@ fn bridge(
 /// `launch_plan`'s plan for the agent at `path` in `session`, with `openh264` as its `--openh264-path` and jdvd's
 /// own `--display-mode` as the agent's, when it was given one.
 #[cfg(any(windows, test))]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the plan's inputs, each a plain value"
-)]
 fn agent_plan(
     path: &str,
-    read: usize,
-    write: usize,
+    pipes: jdv_platform_win::launch_plan::Pipes,
     session: u32,
     vars: Vec<(String, String)>,
     system_dir: &str,
     openh264: &str,
     display_mode: Option<Mode>,
 ) -> io::Result<jdv_platform_win::launch_plan::Plan> {
-    use jdv_platform_win::launch_plan::{self, Host, Pipes};
+    use jdv_platform_win::launch_plan::{self, Host};
     let host = Host {
         vars,
         system_dir: system_dir.to_owned(),
     };
-    let pipes = Pipes { read, write };
     launch_plan::plan(path, pipes, session, &host, openh264, display_mode).map_err(|e| {
         let why = format!("the launch plan for {path}: {e:?}");
         io::Error::new(io::ErrorKind::InvalidInput, why)
@@ -238,8 +244,9 @@ fn agent_plan(
 fn launch(openh264: String, selftest: Option<&'static str>, display_mode: Option<Mode>) -> Launch {
     use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
     use jdv_platform_win::launch::{self, Launch as _};
+    use jdv_platform_win::launch_plan::Pipes;
     use std::os::windows::io::{AsHandle, AsRawHandle};
-    Box::new(move |agent_path, read, write| {
+    Box::new(move |agent_path, read, write, stderr| {
         let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
         let text = |path: &Path| path.to_str().map(str::to_owned);
         let path = text(agent_path).ok_or_else(|| invalid("--agent-path is not Unicode".into()))?;
@@ -254,10 +261,14 @@ fn launch(openh264: String, selftest: Option<&'static str>, display_mode: Option
         let session = Win32Console.current().ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, "there is no console session")
         })?;
+        let pipes = Pipes {
+            read: value(read),
+            write: value(write),
+            stderr: value(stderr),
+        };
         let plan = agent_plan(
             &path,
-            value(read),
-            value(write),
+            pipes,
             session,
             vars.collect(),
             &system_dir,
@@ -269,7 +280,8 @@ fn launch(openh264: String, selftest: Option<&'static str>, display_mode: Option
             Some(name) => plan.selftest(name).ok_or_else(|| named(name))?,
             None => plan,
         };
-        let process = launch::Win32.agent(&plan, [read.as_handle(), write.as_handle()])?;
+        let ends = [read.as_handle(), write.as_handle(), stderr.as_handle()];
+        let process = launch::Win32.agent(&plan, ends)?;
         log::info!("the agent runs in console session {session}");
         let process = std::sync::Arc::new(process);
         let kill: Kill = {
@@ -287,7 +299,8 @@ fn launch(openh264: String, selftest: Option<&'static str>, display_mode: Option
 }
 
 /// The selftest's launch: the agent at `agent_path` with `--selftest <name>`, through the launch and
-/// the pipes every create uses: jdvd's read end and write end, and the agent's kill. Such an agent serves nothing
+/// the pipes every create uses: jdvd's read end and write end, and the agent's kill; its stderr is drained as a
+/// create's is. Such an agent serves nothing
 /// and holds no key; the selftest calls its kill once its check has ended or been cut. `openh264`
 /// is passed on as [`Agents::new`] passes it, for `--selftest codec`. With no `name` it is a real agent,
 /// which serves the channel as a client's does and which the selftest drives.
@@ -299,7 +312,11 @@ pub fn selftest_agent(
 ) -> io::Result<(PipeReader, PipeWriter, Kill)> {
     let openh264 = openh264.to_str().unwrap_or_default().to_owned();
     let launch = launch(openh264, name, None);
-    let (read, write, (kill, _)) = piped(io::pipe, |r, w| launch(agent_path, r, w))?;
+    let (read, write, stderr, (kill, _)) = piped(io::pipe, |r, w, e| launch(agent_path, r, w, e))?;
+    if let Err(e) = drain("selftest", stderr) {
+        kill();
+        return Err(e);
+    }
     Ok((read, write, kill))
 }
 
@@ -330,14 +347,15 @@ impl Agents {
     }
 
     /// [`Self::create`] through `bridge`. A failed launch is returned as it is, with nothing bridged or waited on;
-    /// after a launch, a failed bridge or wait thread kills the agent.
+    /// after a launch, a failed bridge, wait thread or stderr thread kills the agent.
     fn start(
         &self,
         id: &str,
         agent_path: &Path,
         bridge: impl FnOnce(PipeReader, PipeWriter) -> Bridged,
     ) -> io::Result<Agent> {
-        let (read, write, (kill, wait)) = piped(io::pipe, |r, w| (self.launch)(agent_path, r, w))?;
+        let launch = |r: &_, w: &_, e: &_| (self.launch)(agent_path, r, w, e);
+        let (read, write, stderr, (kill, wait)) = piped(io::pipe, launch)?;
         let id = id.to_owned();
         let (ended, process) = oneshot::channel();
         let waiting = |(stream, eof)| {
@@ -349,7 +367,8 @@ impl Agents {
             })?;
             Ok((stream, eof))
         };
-        let (stream, eof) = match bridge(read, write).and_then(waiting) {
+        let draining = |bridged| drain(&id, stderr).map(|()| bridged);
+        let (stream, eof) = match bridge(read, write).and_then(waiting).and_then(draining) {
             Ok(bridged) => bridged,
             Err(e) => {
                 kill();
@@ -394,10 +413,14 @@ pub(crate) mod tests {
     #[test]
     fn the_agents_command_line_carries_jdvds_display_mode_or_none() {
         let line = |mode| {
+            let pipes = jdv_platform_win::launch_plan::Pipes {
+                read: 420,
+                write: 440,
+                stderr: 460,
+            };
             let plan = agent_plan(
                 "C:\\jdv\\jdv-agent.exe",
-                420,
-                440,
+                pipes,
                 1,
                 Vec::new(),
                 "C:\\Windows",
@@ -502,12 +525,16 @@ pub(crate) mod tests {
         }
     }
 
-    /// The channel's two pipes as `piped` makes them, each a read end with its write end.
+    /// The channel's two pipes and the stderr pipe as `piped` makes them, each a read end with its write end.
     fn fake_pipes(open: &Open) -> impl Fn() -> io::Result<(FakeEnd, FakeEnd)> {
-        let pipes = [("jdvd read", "agent write"), ("agent read", "jdvd write")];
+        let pipes = [
+            ("jdvd stderr", "agent stderr"),
+            ("jdvd read", "agent write"),
+            ("agent read", "jdvd write"),
+        ];
         let pipes = Mutex::new(pipes.to_vec());
         move || {
-            let (read, write) = pipes.lock().unwrap().pop().expect("two pipes only");
+            let (read, write) = pipes.lock().unwrap().pop().expect("three pipes only");
             open.lock().unwrap().extend([read, write]);
             Ok((FakeEnd(read, open.clone()), FakeEnd(write, open.clone())))
         }
@@ -516,21 +543,23 @@ pub(crate) mod tests {
     #[test]
     fn the_agents_ends_are_dropped_after_the_launch() {
         let open = Open::default();
-        let launch = |read: &FakeEnd, write: &FakeEnd| {
-            assert_eq!((read.0, write.0), ("agent read", "agent write"));
+        let launch = |read: &FakeEnd, write: &FakeEnd, stderr: &FakeEnd| {
+            let ends = (read.0, write.0, stderr.0);
+            assert_eq!(ends, ("agent read", "agent write", "agent stderr"));
             Ok(open.lock().unwrap().len())
         };
-        let (read, write, during) = piped(fake_pipes(&open), launch).unwrap();
-        // All four are open inside the launch, where the child inherits the agent's two; then only jdvd's are.
-        assert_eq!(during, 4);
-        assert_eq!(*open.lock().unwrap(), ["jdvd write", "jdvd read"]);
-        assert_eq!((read.0, write.0), ("jdvd read", "jdvd write"));
+        let (read, write, stderr, during) = piped(fake_pipes(&open), launch).unwrap();
+        // All six are open inside the launch, where the child inherits the agent's three; then only jdvd's are.
+        assert_eq!(during, 6);
+        let jdvds = ["jdvd write", "jdvd read", "jdvd stderr"];
+        assert_eq!(*open.lock().unwrap(), jdvds);
+        assert_eq!((read.0, write.0, stderr.0), (jdvds[1], jdvds[0], jdvds[2]));
     }
 
     #[test]
-    fn a_failed_launch_closes_all_four_ends() {
+    fn a_failed_launch_closes_all_six_ends() {
         let open = Open::default();
-        let refused = |_: &FakeEnd, _: &FakeEnd| Err::<(), _>(PermissionDenied.into());
+        let refused = |_: &FakeEnd, _: &FakeEnd, _: &FakeEnd| Err::<(), _>(PermissionDenied.into());
         let failed = piped(fake_pipes(&open), refused).err().map(|e| e.kind());
         assert_eq!(failed, Some(PermissionDenied));
         assert_eq!(*open.lock().unwrap(), [""; 0]);
@@ -560,27 +589,41 @@ pub(crate) mod tests {
         (kill, wait)
     }
 
-    /// A create whose launch fake "starts" an agent that holds clones of its two ends, as a child holds the
-    /// handles it inherited, and counts its kills. Returns the agent's ends: dropping them is its exit.
-    fn launched() -> (Agent, PipeReader, PipeWriter, Arc<AtomicUsize>) {
+    /// A create whose launch fake "starts" an agent that holds clones of its three ends, as a child holds the
+    /// handles it inherited, and counts its kills. Returns the agent's ends, its stderr last: dropping its read
+    /// and write ends is its exit.
+    fn launched() -> (Agent, PipeReader, PipeWriter, PipeWriter, Arc<AtomicUsize>) {
         let (agent, kills) = (Arc::new(Mutex::new(None)), Arc::new(AtomicUsize::new(0)));
         let (inherited, killed) = (agent.clone(), kills.clone());
         let calls = Arc::new(AtomicUsize::new(0));
-        let launch: Launch = Box::new(move |path, read, write| {
+        let launch: Launch = Box::new(move |path, read, write, stderr| {
             assert_eq!(path, Path::new(r"C:\jdv\jdv-agent.exe"));
-            *inherited.lock().unwrap() = Some((read.try_clone()?, write.try_clone()?));
+            let ends = (read.try_clone()?, write.try_clone()?, stderr.try_clone()?);
+            *inherited.lock().unwrap() = Some(ends);
             Ok(counted(&calls, &killed, &Arc::default()))
         });
         let agents = Agents::with_launch(Handle::current(), launch);
         let created = agents.create("s1", Path::new(r"C:\jdv\jdv-agent.exe"));
-        let (read, write) = agent.lock().unwrap().take().expect("launched");
-        (created.unwrap(), read, write, kills)
+        let (read, write, stderr) = agent.lock().unwrap().take().expect("launched");
+        (created.unwrap(), read, write, stderr, kills)
+    }
+
+    /// The agent's stderr is read for its whole life: far more than a pipe holds is written without blocking, as
+    /// jdvd drains it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_agents_stderr_is_drained() {
+        let (_jdvd, _read, _write, mut stderr, _) = launched();
+        let line = [&[b'x'; 1023][..], b"\n"].concat();
+        let (wrote, done) = std::sync::mpsc::channel();
+        // A thread of its own, which an undrained pipe would leave blocked without holding the test up.
+        std::thread::spawn(move || wrote.send((0..1024).try_for_each(|_| stderr.write_all(&line))));
+        done.recv_timeout(WAIT).expect("drained").unwrap();
     }
 
     /// The process's end is the agent's exit too, while its pipe ends are still held open.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_process_end_is_reported_as_the_agents_exit() {
-        let (mut jdvd, _read, _write, kills) = launched();
+        let (mut jdvd, _read, _write, _stderr, kills) = launched();
         let running = tokio::time::timeout(Duration::from_millis(100), &mut jdvd.exited).await;
         assert!(running.is_err(), "no exit while the process runs");
         (jdvd.kill)();
@@ -599,7 +642,7 @@ pub(crate) mod tests {
     ) -> ([usize; 3], Option<io::ErrorKind>) {
         let counts: [Arc<AtomicUsize>; 3] = Default::default();
         let [calls, kills, waits] = counts.clone();
-        let launch: Launch = Box::new(move |_, _, _| {
+        let launch: Launch = Box::new(move |_, _, _, _| {
             calls.fetch_add(1, SeqCst);
             launch(&kills, &waits)
         });
@@ -636,7 +679,7 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn eof_is_reported_as_the_agents_exit() {
-        let (mut jdvd, mut read, mut write, kills) = launched();
+        let (mut jdvd, mut read, mut write, _stderr, kills) = launched();
         let mut got = [0; 5];
         // Both directions cross the two threads.
         write.write_all(b"ready").unwrap();
@@ -664,7 +707,7 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn dropping_the_relays_stream_is_end_of_file_for_the_agent() {
-        let (jdvd, mut read, _write, _) = launched();
+        let (jdvd, mut read, _write, _stderr, _) = launched();
         drop(jdvd.stream);
         // The writer thread closes jdvd's write end, the only one, so the agent's read ends.
         let eof = tokio::task::spawn_blocking(move || read.read(&mut [0; 1]));

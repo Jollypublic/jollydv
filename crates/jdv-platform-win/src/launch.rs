@@ -38,7 +38,8 @@ pub struct Spawn<'a> {
     pub pipes: [BorrowedHandle<'a>; 2],
 }
 
-/// Starts a process as SYSTEM in a given session on a named desktop, inheriting exactly two pipe handles.
+/// Starts a process as SYSTEM in a given session on a named desktop, inheriting exactly its pipe handles: two for a
+/// [`Spawn`] ([`Launch::launch`]), and three for the agent ([`Launch::agent`]), the third its standard error.
 ///
 /// Wraps [`OpenProcessToken`] and [`DuplicateTokenEx`] on the service's own SYSTEM token, [`SetTokenInformation`]
 /// with `TokenSessionId`, [`InitializeProcThreadAttributeList`] and [`UpdateProcThreadAttribute`] with
@@ -55,19 +56,20 @@ pub trait Launch {
     fn launch(&self, spawn: &Spawn<'_>) -> io::Result<OwnedHandle>;
 
     /// Starts the agent as `plan` says: its application name, command line,
-    /// desktop, flags, environment block and current directory, in its session, inheriting only `ends`, the two
-    /// open handles `plan.handles` names. The child is created suspended: its session is read
-    /// (`ProcessIdToSessionId`) before it has run any code, and only one in the plan's is resumed (`ResumeThread`).
-    /// A child in another session, one whose session can't be read and one whose resume fails are ended unresumed
-    /// (`TerminateProcess`), the first with the error [`WrongSession`](crate::launch_plan::WrongSession); so is
-    /// one that `ResumeThread` found not suspended.
+    /// desktop, flags, environment block and current directory, in its session, inheriting only `ends`, the three
+    /// open handles `plan.handles` names, the third as its standard error. The child is created suspended: its
+    /// session is read (`ProcessIdToSessionId`) before it has run any code, and only one in the plan's is resumed
+    /// (`ResumeThread`). A child in another session, one whose session can't be read and one whose resume fails
+    /// are ended unresumed (`TerminateProcess`), the first with the error
+    /// [`WrongSession`](crate::launch_plan::WrongSession); so is one that `ResumeThread` found not suspended.
     fn agent(&self, plan: &Plan, ends: Ends<'_>) -> io::Result<OwnedHandle>;
 }
 
-/// The agent's two pipe ends, borrowed for a launch: the only handles it inherits.
-pub type Ends<'a> = [BorrowedHandle<'a>; 2];
+/// The agent's three pipe ends, borrowed for a launch: its read end, its write end and its standard error, the only
+/// handles it inherits.
+pub type Ends<'a> = [BorrowedHandle<'a>; 3];
 
-/// Held by one launch at a time: its two pipe ends are inheritable only inside it.
+/// Held by one launch at a time: its pipe ends are inheritable only inside it.
 static LAUNCHING: Mutex<()> = Mutex::new(());
 
 /// What is refused before any call: `ERROR_INVALID_PARAMETER`.
@@ -91,7 +93,8 @@ impl Launch for Win32 {
         }
         let mut desktop: Vec<u16> = spawn.desktop.encode_utf16().chain([0]).collect();
         let (session, ends) = (Some(spawn.session), spawn.pipes);
-        let created = Self::create(session, &program, &mut line, &mut desktop, None, ends);
+        let (desktop, ends) = (&mut desktop, &ends[..]);
+        let created = Self::create(session, &program, &mut line, desktop, None, ends, None);
         Ok(created?.0)
     }
 
@@ -138,44 +141,57 @@ impl Win32 {
         // Suspended whatever a plan made by hand says: the session check comes before the child's first code.
         let flags = flags.iter().fold(CREATE_SUSPENDED, |all, &flag| all | flag);
         let (program, block, dir) = (&plan.application, &plan.environment, &plan.current_dir);
-        let std = match plan.std_handles {
-            StdHandles::None => STARTF_USESTDHANDLES,
+        let (std, stderr) = match plan.std_handles {
+            StdHandles::ErrorOnly => (STARTF_USESTDHANDLES, Some(ends[2])),
         };
         let home = Some((flags, std, &block[..], &dir[..]));
         let (mut line, mut desktop) = (plan.command_line.clone(), plan.desktop.clone());
-        Self::create(session, program, &mut line, &mut desktop, home, ends)
+        Self::create(
+            session,
+            program,
+            &mut line,
+            &mut desktop,
+            home,
+            &ends,
+            stderr,
+        )
     }
 
     /// `CreateProcessAsUserW` as this process's token, moved into `session` unless that is `None`, with a handle
     /// list of exactly `ends`, which are inheritable only inside [`LAUNCHING`]. `home` is the plan's creation flags,
-    /// its `STARTUPINFOW` flags (the three standard handles are always NULL), environment block and current
-    /// directory; `None` is the probe's launch, with the three creation flags, no `STARTUPINFOW` flag and both left
-    /// as the caller's. A string that doesn't end in a NUL, or a block that doesn't end in two, is refused before
-    /// any call. Returns the new process, its primary thread and its ID.
+    /// its `STARTUPINFOW` flags (standard input and output are always NULL, and standard error is `stderr`, one of
+    /// `ends`, or NULL), environment block and current directory; `None` is the probe's launch, with the three
+    /// creation flags, no `STARTUPINFOW` flag and both left as the caller's. A string that doesn't end in a NUL, a
+    /// block that doesn't end in two, or a `stderr` not among `ends`, is refused before any call. Returns the new
+    /// process, its primary thread and its ID.
     fn create(
         session: Option<u32>,
         program: &[u16],
         command_line: &mut [u16],
         desktop: &mut [u16],
         home: Option<(PROCESS_CREATION_FLAGS, STARTUPINFOW_FLAGS, &[u16], &[u16])>,
-        ends: Ends<'_>,
+        ends: &[BorrowedHandle<'_>],
+        stderr: Option<BorrowedHandle<'_>>,
     ) -> io::Result<(OwnedHandle, OwnedHandle, u32)> {
         let (block, dir) = (home.map(|home| home.2), home.map(|home| home.3));
         // The call reads each string up to its NUL and the block up to two, so a plan without them is refused.
         let strings = [program, &*command_line, &*desktop, dir.unwrap_or(&[0])];
         let ended = strings.iter().all(|s| s.ends_with(&[0]));
-        if !ended || !block.is_none_or(|block| block.ends_with(&[0, 0])) {
+        let listed = stderr.is_none_or(|e| ends.iter().any(|end| raw(end) == raw(&e)));
+        if !ended || !listed || !block.is_none_or(|block| block.ends_with(&[0, 0])) {
             return Err(fail("CreateProcessAsUserW", INVALID));
         }
         let token = session.map_or_else(own_token, primary_token)?;
-        let handles = ends.map(|end| raw(&end));
+        let handles: Vec<HANDLE> = ends.iter().map(raw).collect();
         let list = HandleList::new(&handles)?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.lpDesktop = PWSTR(desktop.as_mut_ptr());
-        // With the plan's `STARTF_USESTDHANDLES` the child's standard handles are this struct's three, left NULL:
-        // never this process's values, which the handle list would leave with no handle behind them (#1790 item 1).
+        // With the plan's `STARTF_USESTDHANDLES` the child's standard handles are this struct's three: input and
+        // output left NULL and error the stderr pipe, which the handle list names; never this process's values,
+        // which the handle list would leave with no handle behind them (#1790 item 1).
         startup.StartupInfo.dwFlags = home.map_or(STARTUPINFOW_FLAGS(0), |home| home.1);
+        startup.StartupInfo.hStdError = stderr.map_or(HANDLE::default(), |e| raw(&e));
         startup.lpAttributeList = list.list();
         // The handle list and the UTF-16 block need the other two, whatever the plan's flags.
         let flags = home.map_or(CREATE_NO_WINDOW, |home| home.0);
@@ -186,8 +202,8 @@ impl Win32 {
         let inheritable = Inheritable::new(&handles)?;
         // SAFETY: `token` is an open handle; `program`, `command_line`, `desktop` and `dir` are UTF-16 buffers
         // ending in a NUL and `block` in two, as checked above, the second and third writable as the call requires;
-        // `startup` is a STARTUPINFOEXW whose `cb` says so and whose list names only the two pipe handles, which
-        // `ends` keeps open; `info` is written.
+        // `startup` is a STARTUPINFOEXW whose `cb` says so and whose list names only the pipe handles of `ends`,
+        // which it keeps open, its standard error among them or NULL; `info` is written.
         let created = unsafe {
             CreateProcessAsUserW(
                 Some(raw(&token)),
@@ -337,7 +353,7 @@ impl Drop for Inheritable<'_> {
     }
 }
 
-/// The highest handle value [`inheritable_pipes`] looks at. A draft, checked by `SELFTEST launch`'s count of 2: a
+/// The highest handle value [`inheritable_pipes`] looks at. A draft, checked by `SELFTEST launch`'s count of 3: a
 /// value is a multiple of 4 and in practice stays below four times the most handles its process, or the parent it
 /// was inherited from, held at once, which Microsoft doesn't document.
 const HIGHEST: usize = 1 << 20;
@@ -350,7 +366,7 @@ fn is_inheritable(handle: HANDLE) -> bool {
     open && flags & HANDLE_FLAG_INHERIT.0 != 0
 }
 
-/// How many inheritable pipes (anonymous or named, or sockets) this process holds: in a launched child, its two ends
+/// How many inheritable pipes (anonymous or named, or sockets) this process holds: in a launched child, its three ends
 /// and any that leaked into it. Other inheritable handles aren't counted, since a process may open some of
 /// its own as it starts, such as its console's. Call it before a thread blocks reading a pipe, which `GetFileType`
 /// on that pipe would wait behind.
@@ -480,10 +496,10 @@ mod tests {
     /// libtest's arguments to run `child` alone; the plan's own follow `--`, as filters that match nothing.
     const CHILD: &str = " launch::tests::child --exact --ignored -- --read";
 
-    /// Launches this binary's `child` as the agent, with this process's own token: a plan for two new pipes in this
-    /// session, on this thread's desktop, changed by `edit`. Neither end may be inheritable once the launch is
-    /// over, failed or not. Returns the child's exit code, what it wrote, and the plan.
-    fn launch(edit: impl FnOnce(&mut Plan)) -> io::Result<(u32, String, Plan)> {
+    /// Launches this binary's `child` as the agent, with this process's own token: a plan for three new pipes in
+    /// this session, on this thread's desktop, changed by `edit`. No end may be inheritable once the launch is
+    /// over, failed or not. Returns the child's exit code, what it wrote, the plan, and what it wrote to stderr.
+    fn launch(edit: impl FnOnce(&mut Plan)) -> io::Result<(u32, String, Plan, String)> {
         launch_by(edit, |plan, ends| Win32::start(None, plan, ends))
     }
 
@@ -491,14 +507,24 @@ mod tests {
     fn launch_by(
         edit: impl FnOnce(&mut Plan),
         start: impl FnOnce(&Plan, Ends<'_>) -> io::Result<OwnedHandle>,
-    ) -> io::Result<(u32, String, Plan)> {
+    ) -> io::Result<(u32, String, Plan, String)> {
         let (their_read, _ours) = io::pipe()?;
         let (mut ours, their_write) = io::pipe()?;
+        let (mut errors, their_stderr) = io::pipe()?;
         let value = |end: &dyn AsRawHandle| end.as_raw_handle() as usize;
-        let (read, write) = (value(&their_read), value(&their_write));
+        let (read, write, stderr) = (
+            value(&their_read),
+            value(&their_write),
+            value(&their_stderr),
+        );
         let (exe, session) = (env::current_exe()?, Win32Console.session_of(process::id())?);
         let system_dir = format!(r"{}\system32", env::var("SystemRoot").unwrap());
-        let (vars, pipes) = (env::vars().collect(), Pipes { read, write });
+        let pipes = Pipes {
+            read,
+            write,
+            stderr,
+        };
+        let vars = env::vars().collect();
         let host = Host { vars, system_dir };
         let mut plan =
             launch_plan::plan(exe.to_str().unwrap(), pipes, session, &host, "", None).unwrap();
@@ -507,22 +533,27 @@ mod tests {
         let desktop = desktop::Win32.thread_name()?;
         plan.desktop = desktop.encode_utf16().chain([0]).collect();
         edit(&mut plan);
-        let pipes = [their_read.as_handle(), their_write.as_handle()];
+        let pipes = [
+            their_read.as_handle(),
+            their_write.as_handle(),
+            their_stderr.as_handle(),
+        ];
         let launched = start(&plan, pipes);
-        assert_eq!(pipes.map(|pipe| is_inheritable(raw(&pipe))), [false, false]);
-        // Without our copies of its ends, the child's exit ends the read.
-        drop((their_read, their_write));
-        let (process, mut written) = (launched?, String::new());
+        assert_eq!(pipes.map(|pipe| is_inheritable(raw(&pipe))), [false; 3]);
+        // Without our copies of its ends, the child's exit ends the reads.
+        drop((their_read, their_write, their_stderr));
+        let (process, mut written, mut said) = (launched?, String::new(), String::new());
         // Its few variables fit the pipe's buffer, so it exits unread; one ended at the bound ends the read too.
         let exit = super::wait(&process, Duration::from_secs(30))?;
         let exit = exit.ok_or_else(|| super::kill(&process));
         ours.read_to_string(&mut written)?;
-        Ok((exit.expect("the child exits"), written, plan))
+        errors.read_to_string(&mut said)?;
+        Ok((exit.expect("the child exits"), written, plan, said))
     }
 
-    /// The launched child, not a test: it writes its environment to its write end and exits with its count of
-    /// inheritable pipes, plus 100 for each standard handle that isn't its own. Run without the plan's arguments, it
-    /// does nothing.
+    /// The launched child, not a test: it writes its environment to its write end and [`STDERR`] to its standard
+    /// error, and exits with its count of inheritable pipes, plus 100 for each standard input or output handle that
+    /// isn't its own. Run without the plan's arguments, it does nothing.
     #[test]
     #[ignore = "the launch tests' child process"]
     fn child() {
@@ -538,15 +569,22 @@ mod tests {
         let [_read, write] = super::inherited(read, write).unwrap();
         let vars: String = env::vars().map(|(k, v)| format!("{k}={v}\n")).collect();
         File::from(write).write_all(vars.as_bytes()).unwrap();
+        // Not `eprint!`, which the test harness captures and `process::exit` would then drop.
+        let mut stderr = io::stderr();
+        stderr.write_all(STDERR.as_bytes()).unwrap();
+        stderr.flush().unwrap();
         process::exit(count as i32);
     }
 
-    /// How many of this process's standard handles are neither absent (NULL) nor a console's, which is a character
-    /// device: a pipe or a file of its parent's, or a value with no handle behind it.
+    /// What the child writes to its standard error.
+    const STDERR: &str = "the child's stderr\n";
+
+    /// How many of this process's standard input and output handles are neither absent (NULL) nor a console's,
+    /// which is a character device: a pipe or a file of its parent's, or a value with no handle behind it.
     fn foreign_standard_handles() -> usize {
         use windows::Win32::Storage::FileSystem::{FILE_TYPE_CHAR, GetFileType};
         use windows::Win32::System::Console::*;
-        let slots = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE];
+        let slots = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE];
         // SAFETY: the call takes no pointer and only reads the process's standard handle slots.
         let handles = slots.map(|slot| unsafe { GetStdHandle(slot) }.unwrap_or_default());
         // SAFETY: the call only queries the value's handle table entry, and fails for one that isn't open.
@@ -556,24 +594,25 @@ mod tests {
     }
 
     #[test]
-    fn the_child_has_no_standard_handle_of_its_parents() {
-        // The plan's launch gives it three NULLs, whatever this test's own are (under cargo, pipes): an exit code
-        // of 100 or more would count a standard handle that is neither absent nor the child's own console's.
-        assert_eq!(launch(|_| ()).unwrap().0, 2);
+    fn the_childs_stderr_is_its_pipe_and_it_has_no_other_standard_handle_of_its_parents() {
+        // The plan's launch gives it NULL input and output, whatever this test's own are (under cargo, pipes): an
+        // exit code of 100 or more would count one that is neither absent nor the child's own console's.
+        let (exit, _, _, said) = launch(|_| ()).unwrap();
+        assert_eq!((exit, said.as_str()), (3, STDERR));
     }
 
     #[test]
-    fn a_child_inherits_exactly_two_handles() {
-        // A third inheritable pipe in this process, which the handle list keeps from the child.
+    fn a_child_inherits_exactly_three_handles() {
+        // A fourth inheritable pipe in this process, which the handle list keeps from the child.
         let (decoy, _write) = io::pipe().unwrap();
         let decoy = [raw(&decoy)];
         let _inheritable = Inheritable::new(&decoy).unwrap();
-        assert_eq!(launch(|_| ()).unwrap().0, 2);
+        assert_eq!(launch(|_| ()).unwrap().0, 3);
     }
 
     #[test]
     fn the_child_sees_only_the_allow_listed_environment() {
-        let (_, written, plan) = launch(|_| ()).unwrap();
+        let (_, written, plan, _) = launch(|_| ()).unwrap();
         let block = String::from_utf16(&plan.environment).unwrap();
         let planned: Vec<&str> = block.split('\0').filter(|var| !var.is_empty()).collect();
         assert_eq!(written.lines().collect::<Vec<_>>(), planned);
@@ -605,7 +644,7 @@ mod tests {
     #[test]
     fn two_launches_at_once_do_not_leak_each_others_handles() {
         let both = [(); 2].map(|()| thread::spawn(|| launch(|_| ()).unwrap().0));
-        assert_eq!(both.map(|child| child.join().unwrap()), [2, 2]);
+        assert_eq!(both.map(|child| child.join().unwrap()), [3, 3]);
     }
 
     #[test]
@@ -620,7 +659,7 @@ mod tests {
     fn a_suspended_child_that_is_never_resumed_is_ended_having_run_no_code() {
         // What every failed path of `start` does after the creation: the guard is dropped, the child unresumed.
         // Even a plan made by hand without the flag is created suspended.
-        let (exit, written, _) = launch_by(
+        let (exit, written, _, _) = launch_by(
             |plan| plan.flags[3] = Flag::CreateNoWindow,
             |plan, ends| {
                 let (process, _thread, _pid) = Win32::suspended(None, plan, ends)?;
@@ -631,7 +670,7 @@ mod tests {
             },
         )
         .unwrap();
-        // `TerminateProcess`'s exit code, not the child's own count of 2, and none of its environment written.
+        // `TerminateProcess`'s exit code, not the child's own count of 3, and none of its environment written.
         assert_eq!((exit, written.as_str()), (1, ""));
     }
 
