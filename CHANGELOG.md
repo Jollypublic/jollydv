@@ -5,29 +5,35 @@ All notable changes to JollyDV are listed here. To install it, see
 
 ## v0.2.0-rc.2 (unreleased)
 
-- A Windows host's `jdvd` offers the page no sound, whatever `--audio` says: the Sound control is off and the page's
-  audio state no longer says sound is offered and running. Its `--help` says the flag has no effect there.
-- `jdvd` no longer logs the session agent's once-a-second `RATE` and `AUDIO` statistics as warnings: they appear
-  only with `JDV_LOG=debug`. The agent's own warnings are still logged.
 - `jdvd` logs a line at start when `--clipboard off` or `--file-transfer off` is set.
-- On Windows, when the installer refuses a file or folder for its owner or for an account that can write it, the
-  message names that account beside its SID, for example `EXAMPLE\Administrator (S-1-5-21-…-500)`, instead of the
-  SID alone. INSTALL.md says how to give a kept data directory back to Administrators.
-- `jdv-setup.exe` no longer looks for any DLL in the folder it runs from. It imported `newdev.dll`, whose own DLLs
-  were still looked for there first; it now loads `newdev.dll` from System32 when it installs the virtual display.
 
 ### Web client
 
 - The page declares its own icon, so the browser no longer asks for a `/favicon.ico` the server doesn't have and logs
   no error on the sign-in page.
 
-### Windows
+### Linux
 
+- `jdvd` no longer logs the session agent's once-a-second `RATE` and `AUDIO` statistics as warnings: they appear
+  only with `JDV_LOG=debug`. The agent's own warnings are still logged.
+
+### Windows (preview)
+
+- A Windows host's `jdvd` offers the page no sound, whatever `--audio` says: the Sound control is off and the page's
+  audio state no longer says sound is offered and running. Its `--help` says the flag has no effect there.
 - Each line of the service's log file, `jdvd.log`, starts with its time in UTC.
 - The session agent's warnings and errors now reach `jdvd.log`, as they reach the journal on Linux; before, they
   were lost. Its `RATE` statistics and per-frame `HOP` timing lines appear only with `JDV_LOG=debug`.
+- When the installer refuses a file or folder for its owner or for an account that can write it, the message names
+  that account beside its SID, for example `EXAMPLE\Administrator (S-1-5-21-…-500)`, instead of the SID alone.
+  INSTALL.md says how to give a kept data directory back to Administrators.
+- `jdv-setup.exe` no longer looks for any DLL in the folder it runs from. It imported `newdev.dll`, whose own DLLs
+  were still looked for there first; it now loads `newdev.dll` from System32 when it installs the virtual display.
+- Running the same release's installer again repairs the installation: a program file that is missing or differs
+  from the zip's is written back, a deleted service or firewall rule is created again, and a changed one is set back.
+  It used to compare only the build it had recorded, so it said `nothing to change` and left them as they were.
 
-## v0.2.0-rc.1 (unreleased)
+## v0.2.0-rc.1 (6 Dec 2026)
 
 - `jdvd` logs a warning at start for each `--trusted-source` range wider than a /8 (IPv4) or a /32 (IPv6), naming
   it: every address in such a range skips the per-source limits, and on Linux the failure budget too.

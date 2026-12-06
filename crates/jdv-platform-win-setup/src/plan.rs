@@ -11,7 +11,7 @@ use crate::manifest::{Manifest, ManifestError, Record, is_instance_id, is_publis
 #[rustfmt::skip]
 use crate::names::{DATA_DIR_NAME, INSTALL_DIR_NAME, PORT, RULE_NAME, SERVICE_DESCRIPTION, SERVICE_DISPLAY_NAME, SERVICE_NAME, UNINSTALL_KEY_NAME};
 #[rustfmt::skip]
-use crate::system::{Deleted, DirAccess, FirewallState, InstallationType, ModifyState, Observed, Principal, RECOVERY, RecordedDir, SERVICE_ACCOUNT, Security, Step, SysResult, System, SystemError, TCP, Vdd};
+use crate::system::{Deleted, DirAccess, FirewallState, InstallationType, ModifyState, Observed, Principal, RECOVERY, RecordedDir, RuleState, SERVICE_ACCOUNT, Security, ServiceConfig, Step, SysResult, System, SystemError, TCP, Vdd};
 #[rustfmt::skip]
 use crate::system::{Below, Catalog, DisplayAdapter, Kept, Marker, TrustEntry, VddSource};
 #[rustfmt::skip]
@@ -111,11 +111,7 @@ pub enum Refusal {
 #[rustfmt::skip]
 impl From<ArgsError> for Refusal { fn from(e: ArgsError) -> Self { Self::Args(e) } }
 
-#[rustfmt::skip]
-fn name(p: &Principal) -> &str {
-    match p { Principal::System => "SYSTEM", Principal::Administrators => "Administrators",
-              Principal::TrustedInstaller => "TrustedInstaller", Principal::Other(s) => s }
-}
+use crate::access::principal_name as name;
 
 impl fmt::Display for Refusal {
     #[rustfmt::skip]
@@ -169,15 +165,27 @@ pub fn observe(sys: &mut dyn System, source: &str) -> SysResult<Observed> {
             recorded_dirs.push(RecordedDir { path: path.clone(), owner: sys.recorded_dir_owner(path)? });
         }
     }
-    // A service installed before its SID type was set has none, which a reconfigure that changes nothing else
-    // sets. Read only for an installation the manifest records, so a first install's refusal stays as it was.
-    let service_lacks_sid = existing.service && manifest.is_some() && sys.service_config()?.is_some_and(|s| !s.unrestricted_sid);
+    // Read only for an installation the manifest records, so a first install's refusal stays as it was. A service
+    // installed before its SID type was set has none, which a reconfigure that changes nothing else sets.
+    let ours = manifest.is_some();
+    let service = if ours && existing.service { sys.service_config()? } else { None };
+    let service_lacks_sid = service.as_ref().is_some_and(|s| !s.unrestricted_sid);
+    let rule = if ours && existing.rule { sys.rule_state()? } else { None };
+    let key = if ours && existing.uninstall_key { sys.uninstall_key()? } else { None };
+    let install_parent = sys.install_parent_security(&program_files_dir)?;
+    let (source_list, source_reparse_points) = (sys.source_security(source)?, sys.source_reparse_points(source)?);
+    // What a run again compares, hashed only where nothing below `--source` is a link, which the plan refuses.
+    let mut hashes = Vec::new();
+    if ours && source_reparse_points.is_empty() {
+        let files = shipped(&source_list, source, &install_dir).into_iter().filter(|(_, _, dir)| !dir).flat_map(|(from, to, _)| [from, to]);
+        for path in files.chain([join(&install_dir, "openh264.dll")]) {
+            let hash = sys.file_sha256(&path)?;
+            hashes.push((path, hash));
+        }
+    }
     Ok(Observed {
-        elevated, installation_type, build, existing, service_lacks_sid,
-        install_parent: sys.install_parent_security(&program_files_dir)?,
-        source: sys.source_security(source)?,
-        source_reparse_points: sys.source_reparse_points(source)?,
-        program_files_dir, program_data_dir, recorded_dirs, manifest, kept,
+        elevated, installation_type, build, existing, service_lacks_sid, install_parent, source: source_list, source_reparse_points,
+        program_files_dir, program_data_dir, recorded_dirs, manifest, kept, service, rule, key, hashes,
         vdd: None, vdd_source: None, // read by `observe_vdd`, never for an Off run
     })
 }
@@ -384,21 +392,28 @@ fn source_check(obs: &Observed, opts: &Options) -> Result<Vec<(String, String, b
     refuse_writable(&obs.program_files_dir, &obs.install_parent)?;
     obs.source.iter().try_for_each(|(path, security)| refuse_writable(path, security))?;
     if let Some(p) = obs.source_reparse_points.first() { return Err(Refusal::ReparsePoint(p.clone())); }
-    let source = trim(&opts.source);
-    let mut shipped: Vec<(&str, &str)> = obs.source.iter().filter_map(|(p, _)| {
-        let rel = p.strip_prefix(source)?.strip_prefix('\\')?;
+    let (source, install_dir) = (trim(&opts.source), join(&obs.program_files_dir, INSTALL_DIR_NAME));
+    let shipped = shipped(&obs.source, source, &install_dir);
+    if let Some(name) = SHIPPED.iter().find(|n| !shipped.iter().any(|(_, to, _)| to.eq_ignore_ascii_case(&join(&install_dir, n)))) {
+        return Err(Refusal::Missing(join(source, name)));
+    }
+    Ok(shipped)
+}
+
+/// What `source` (the listing of `--source`, at `dir`) holds of SHIPPED, by path, each as its source, its target in
+/// `install_dir` and whether it is a directory.
+#[rustfmt::skip]
+fn shipped(source: &[(String, Security)], dir: &str, install_dir: &str) -> Vec<(String, String, bool)> {
+    let mut shipped: Vec<(&str, &str)> = source.iter().filter_map(|(p, _)| {
+        let rel = p.strip_prefix(dir)?.strip_prefix('\\')?;
         let top = rel.split('\\').next()?;
         SHIPPED.iter().any(|s| s.eq_ignore_ascii_case(top)).then_some((p.as_str(), rel))
     }).collect();
     shipped.sort_unstable();
-    if let Some(name) = SHIPPED.iter().find(|n| !shipped.iter().any(|(_, rel)| rel.eq_ignore_ascii_case(n))) {
-        return Err(Refusal::Missing(join(source, name)));
-    }
-    let install_dir = join(&obs.program_files_dir, INSTALL_DIR_NAME);
-    Ok(shipped.into_iter().map(|(from, rel)| {
+    shipped.into_iter().map(|(from, rel)| {
         let below = |(p, _): &(String, Security)| p.strip_prefix(from).is_some_and(|r| r.starts_with('\\'));
-        (from.to_owned(), join(&install_dir, rel), obs.source.iter().any(below))
-    }).collect())
+        (from.to_owned(), join(install_dir, rel), source.iter().any(below))
+    }).collect()
 }
 
 /// Whether `path` is `root` or lies below it on a component boundary, compared case-insensitively.
@@ -416,8 +431,12 @@ fn under(path: &str, root: &str) -> bool {
 /// and no `-SelfSignedOk`, recorded or given. A recorded directory owned by neither Administrators nor SYSTEM
 /// refuses before any step; the others get their access list again, or the first install's one-call create if now
 /// missing.
-/// The service is reconfigured in place, never deleted, and given its SID type. A reconfigure that changes nothing,
-/// its SID type already unrestricted, has no step.
+/// The service is reconfigured in place, never deleted, and given its SID type.
+///
+/// The same build again repairs what the machine lacks, whatever the manifest records: a shipped file missing or
+/// unlike the zip's is written again; a service that is gone is created (with no stop first), one set otherwise
+/// reconfigured; a rule that is gone is added, one changed beyond its scope removed and added again; the key is written.
+/// A reconfigure that changes nothing and finds nothing to repair, its SID type already unrestricted, has no step.
 ///
 /// The virtual display: a choice not given is the recorded one. Off to `trust` is the first install's preflight and
 /// steps; `trust` to Off is the removal of what the manifest records, which an explicit Off over a recorded Off
@@ -487,8 +506,24 @@ pub fn upgrade_from(obs: &Observed, manifest: &Manifest, opts: &Options, past: &
     let data_dir = join(&obs.program_data_dir, DATA_DIR_NAME);
     let (target, manifest_path) = (join(&install_dir, "openh264.dll"), join(&install_dir, MANIFEST_NAME));
     let exists = |path: &str| obs.recorded_dirs.iter().any(|d| d.owner.is_some() && d.path.eq_ignore_ascii_case(path));
+    // A run again repairs what is gone or changed: a file unlike the zip's, the service, the rule or the key.
+    let hash = |p: &str| obs.hashes.iter().find(|(q, _)| q.eq_ignore_ascii_case(p)).and_then(|(_, h)| h.as_deref());
+    let same = |p: &str, want: &str| hash(p).is_some_and(|h| h.eq_ignore_ascii_case(want));
+    let repairs: Vec<Step> = shipped.iter().filter(|(from, to, is_dir)| !is_upgrade && !is_dir && hash(from).is_some_and(|h| !same(to, h)))
+        .map(|(from, to, _)| Step::WriteFile { from: from.clone(), to: to.clone() }).collect();
+    let line = command_line(&install_dir, &data_dir, &tokens, trust);
+    let service_off = obs.service.as_ref().is_none_or(|s| !service_differs(s, &line).is_empty());
+    let program = join(&install_dir, "jdvd.exe");
+    let rule_off = obs.rule.as_ref().map(|r| rule_differs(r, &program, &scope));
+    let key_off = obs.key.as_ref().is_none_or(|(v, d)| v != &opts.version || !d.eq_ignore_ascii_case(&install_dir));
+    let rule = match rule_off.as_deref() {
+        None => vec![Step::AddRule { program, scope: scope.clone() }],
+        Some([] | ["remote addresses"]) => vec![Step::UpdateRule { scope: scope.clone() }],
+        Some(_) => vec![Step::RemoveRule, Step::AddRule { program, scope: scope.clone() }],
+    };
+    let rule_off = rule_off.is_none_or(|d| !d.is_empty());
 
-    let mut steps = [vec![Step::StopService], driver].concat();
+    let mut steps = [obs.service.as_ref().map(|_| Step::StopService).into_iter().collect(), driver].concat();
     if is_upgrade {
         for (from, to, is_dir) in shipped {
             if !is_dir {
@@ -517,21 +552,24 @@ pub fn upgrade_from(obs: &Observed, manifest: &Manifest, opts: &Options, past: &
             created = true;
         }
     }
+    steps.extend(repairs.iter().cloned()); // after the directories they are in
     let h264 = match (opts.openh264, was_h264) {
-        (true, Some((true, Some(pin)))) if pin.eq_ignore_ascii_case(OPENH264_PIN) => None,
+        (true, Some((true, Some(pin)))) if pin.eq_ignore_ascii_case(OPENH264_PIN) && same(&target, pin) => None,
         (true, _) => Some(Step::EnableOpenH264 { target }),
         (false, Some((true, _))) => Some(Step::DeleteFile { path: target }),
         (false, _) => None,
     };
-    if !(is_upgrade || created || h264.is_some() || tokens != was_tokens || Some(&scope) != was_scope.as_ref() || redo || obs.service_lacks_sid) {
+    let repair = !repairs.is_empty() || service_off || rule_off || key_off;
+    if !(is_upgrade || created || h264.is_some() || tokens != was_tokens || Some(&scope) != was_scope.as_ref() || redo || obs.service_lacks_sid || repair) {
         return Ok(Vec::new());
     }
     steps.extend(h264.into_iter().chain(certs));
     if trust && redo { steps.extend(vdd_steps(&install_dir, obs.vdd.as_ref().is_some_and(|v| v.trusted))); }
+    // A service deleted since is created again, with the first install's settings.
+    steps.push(match obs.service { Some(_) => Step::ReconfigureService { command_line: line }, None => Step::CreateService { command_line: line } });
+    steps.push(Step::SetServiceSid);
+    steps.extend(rule);
     steps.extend([
-        Step::ReconfigureService { command_line: command_line(&install_dir, &data_dir, &tokens, trust) },
-        Step::SetServiceSid,
-        Step::UpdateRule { scope },
         Step::WriteUninstallKey { version: opts.version.clone(), commit: opts.commit.clone(), install_dir },
         Step::StartService,
     ]);
@@ -963,11 +1001,7 @@ pub fn check(m: &Manifest, sys: &mut dyn System) -> Vec<String> {
 fn service_state(sys: &mut dyn System, install_dir: &str, data_dir: &str, jdvd_args: &str, trust: bool) -> Result<String, String> {
     let want = command_line(install_dir, data_dir, &args::parse_jdvd_args(jdvd_args).map_err(text)?, trust);
     let s = sys.service_config().map_err(text)?.ok_or(format!("service {SERVICE_NAME} not found"))?;
-    let differ: Vec<&str> = [
-        (s.command_line == want, "command line"), (s.display_name == SERVICE_DISPLAY_NAME, "display name"),
-        (s.description == SERVICE_DESCRIPTION, "description"), (s.automatic, "start type"),
-        (s.account == SERVICE_ACCOUNT, "account"), (s.recovery == RECOVERY, "recovery"), (s.unrestricted_sid, "SID type"),
-    ].into_iter().filter(|(ok, _)| !ok).map(|(_, what)| what).collect();
+    let differ = service_differs(&s, &want);
     if !differ.is_empty() { return Err(format!("service {SERVICE_NAME}: {} not as installed", differ.join(", "))); }
     Ok(format!("service {SERVICE_NAME}: automatic, {SERVICE_ACCOUNT}, unrestricted SID, command line and recovery as installed"))
 }
@@ -977,14 +1011,30 @@ fn rule_state(sys: &mut dyn System, install_dir: &str, scope: &str) -> Result<St
     let want = args::parse_scope(scope).map_err(text)?;
     let r = sys.rule_state().map_err(text)?.ok_or(format!("firewall rule {RULE_NAME} not found"))?;
     if !r.enabled { return Err(format!("firewall rule {RULE_NAME} is disabled")); }
-    let (s, three) = (&r.settings, 0x7); // domain, private and public, which ALL_PROFILES may read back as
-    let differ: Vec<&str> = [
-        (r.program.eq_ignore_ascii_case(&join(install_dir, "jdvd.exe")), "program"), (r.scope.same(&want), "remote addresses"),
-        (s.local_ports == PORT.to_string(), "local port"), (s.service.eq_ignore_ascii_case(SERVICE_NAME), "service"),
-        (s.protocol == TCP, "protocol"), (s.profiles & three == three, "profiles"), (s.inbound && s.allow, "direction or action"),
-    ].into_iter().filter(|(ok, _)| !ok).map(|(_, what)| what).collect();
+    let differ = rule_differs(&r, &join(install_dir, "jdvd.exe"), &want);
     if !differ.is_empty() { return Err(format!("firewall rule {RULE_NAME}: {} not as installed", differ.join(", "))); }
     Ok(format!("firewall rule {RULE_NAME} enabled, remote addresses {scope}"))
+}
+
+/// What of the service's settings isn't the installer's, with `want` its command line.
+#[rustfmt::skip]
+fn service_differs(s: &ServiceConfig, want: &str) -> Vec<&'static str> {
+    [
+        (s.command_line == want, "command line"), (s.display_name == SERVICE_DISPLAY_NAME, "display name"),
+        (s.description == SERVICE_DESCRIPTION, "description"), (s.automatic, "start type"),
+        (s.account == SERVICE_ACCOUNT, "account"), (s.recovery == RECOVERY, "recovery"), (s.unrestricted_sid, "SID type"),
+    ].into_iter().filter(|(ok, _)| !ok).map(|(_, what)| what).collect()
+}
+
+/// What of the rule isn't the installer's, with `program` and `want` its program and scope.
+#[rustfmt::skip]
+fn rule_differs(r: &RuleState, program: &str, want: &Scope) -> Vec<&'static str> {
+    let (s, three) = (&r.settings, 0x7); // domain, private and public, which ALL_PROFILES may read back as
+    [
+        (r.enabled, "enabled"), (r.program.eq_ignore_ascii_case(program), "program"), (r.scope.same(want), "remote addresses"),
+        (s.local_ports == PORT.to_string(), "local port"), (s.service.eq_ignore_ascii_case(SERVICE_NAME), "service"),
+        (s.protocol == TCP, "protocol"), (s.profiles & three == three, "profiles"), (s.inbound && s.allow, "direction or action"),
+    ].into_iter().filter(|(ok, _)| !ok).map(|(_, what)| what).collect()
 }
 
 /// The line a run prints for the rule it set: the port, and the scope as `-RemoteAddress` takes it and the manifest

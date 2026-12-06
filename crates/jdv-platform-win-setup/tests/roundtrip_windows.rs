@@ -320,6 +320,15 @@ fn round_trip(source: &Path, run: usize) {
     scoped("the upgrade", &out);
     listening("the upgrade");
 
+    // The same build again puts back what is gone: here `jdvd.exe` (once jdvd has let go of it) and the service.
+    let exe = known("ProgramFiles").join("jdvd.exe");
+    tool("sc.exe", &["stop", SERVICE_NAME]);
+    let deleted = (0..60).any(|_| fs::remove_file(&exe).is_ok() || { std::thread::sleep(Duration::from_secs(1)); false });
+    assert!(deleted && tool("sc.exe", &["delete", SERVICE_NAME]).0, "run {run}: delete jdvd.exe and the service");
+    let (code, out) = install_with(source, &[]);
+    assert!(code == 0 && exe.is_file() && tool("sc.exe", &["query", SERVICE_NAME]).0, "run {run}, repair: {out}");
+    listening("the repair");
+
     // #2049: an uninstall without `--purge` keeps the data directory and its marker; an install adopts it.
     let data = known("ProgramData");
     fs::write(data.join("witness.txt"), "kept").expect("a witness in the data directory");
