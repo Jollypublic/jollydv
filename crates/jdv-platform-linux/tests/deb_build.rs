@@ -9,7 +9,8 @@ use std::process::Command;
 
 /// The package's dependencies, each an entry of `Depends`.
 const DEPENDS: &str = "xserver-xorg-core, xserver-xorg-video-dummy, x11-xkb-utils, xfce4, xfce4-terminal, dbus-x11, \
-    dbus-daemon, systemd, init-system-helpers (>= 1.54~), debconf (>= 0.5) | debconf-2.0, curl, bzip2, passwd";
+    dbus-daemon, systemd, init-system-helpers (>= 1.54~), debconf (>= 0.5) | debconf-2.0, curl, bzip2, passwd, \
+    libvpx9 (>= 1.14.0-1ubuntu2.3)";
 const DIR: &str = "drwxr-xr-x";
 const FILE: &str = "-rw-r--r--";
 const EXE: &str = "-rwxr-xr-x";
@@ -104,6 +105,12 @@ fn control_fields() {
     for want in DEPENDS.split(", ") {
         assert!(entries.contains(&want), "{want} not in Depends: {depends}");
     }
+    // The codec library once, at the release with the VP9 encoder fix, never dpkg-shlibdeps' lower bound beside it.
+    let vpx: Vec<_> = entries
+        .iter()
+        .filter(|e| e.starts_with("libvpx9"))
+        .collect();
+    assert_eq!(vpx, [&"libvpx9 (>= 1.14.0-1ubuntu2.3)"], "{depends}");
     // The login session's packages.
     for want in ["libpam-systemd", "dbus-user-session", "x11-common"] {
         assert!(entries.contains(&want), "{want} not in Depends: {depends}");

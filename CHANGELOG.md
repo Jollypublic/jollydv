@@ -14,6 +14,11 @@ All notable changes to JollyDV are listed here. To install it, see
   reconnect loop. The page now accepts control messages from the server up to the 32768 bytes the protocol allows
   (#33).
 
+### Linux
+
+- The package requires `libvpx9` 1.14.0-1ubuntu2.3 or later, Ubuntu 24.04's release with the fix for
+  CVE-2026-2447 in the VP9 encoder. `apt` upgrades the library with the package.
+
 ### Windows (preview)
 
 - With the virtual display, a client that leaves while the new display still shows only black, in about its first
