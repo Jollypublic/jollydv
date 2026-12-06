@@ -182,6 +182,13 @@ pub struct Observed {
     pub source_reparse_points: Vec<String>,
     pub recorded_dirs: Vec<RecordedDir>,
     pub manifest: Option<Manifest>,
+    /// Read only with a manifest, for a run again to repair what is gone or changed: the service, the rule and the
+    /// Uninstall key as found (`None`: not there), and the SHA-256 of each shipped file in `--source`, of its copy in
+    /// the install directory and of `openh264.dll`, by path (`None`: not there).
+    pub service: Option<ServiceConfig>,
+    pub rule: Option<RuleState>,
+    pub key: Option<(String, String)>,
+    pub hashes: Vec<(String, Option<String>)>,
     /// The data directory found with no manifest, else `None`.
     pub kept: Option<Kept>,
     /// `None` until read (`plan::observe_vdd`), which an Off run never does: a plan that needs it refuses (#1712).

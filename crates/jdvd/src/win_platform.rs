@@ -8,10 +8,10 @@
 //!
 //! A create makes the channel's two anonymous pipes and a third for the agent's standard error, launches the agent
 //! with its three ends and drops jdvd's copies of those as soon as the launch returns, so the agent's exit is
-//! end-of-file on jdvd's read end. The stderr pipe is read to its end on a thread of its own, so the agent's writes
-//! to it never block. Only the launch itself, through jdv-platform-win, is `cfg(windows)`; the pipes and their
-//! threads are tested on every target with a launch fake. Nothing else in jdvd starts a process on Windows, which a
-//! source test holds.
+//! end-of-file on jdvd's read end. The stderr pipe is drained to jdvd's log on a thread of its own by `agent_log`,
+//! as on Linux, so the agent's writes to it never block. Only the launch itself, through jdv-platform-win, is
+//! `cfg(windows)`; the pipes and their threads are tested on every target with a launch fake. Nothing else in jdvd
+//! starts a process on Windows, which a source test holds.
 //!
 //! The platform makes the registry a `console` host: every select names the one console session, whoever sends
 //! it, and its agent gets `client_alive` for the client's `clock` echoes. Both are
@@ -163,10 +163,11 @@ fn piped<R, W, T>(
     Ok((read, write, stderr, launched?))
 }
 
-/// Reads the agent's stderr on a thread of its own, to its end-of-file, which is the agent's exit, and discards it.
-fn drain(_id: &str, mut stderr: impl Read + Send + 'static) -> io::Result<()> {
+/// Logs the agent's stderr (`agent_log`) on a thread of its own, to its end-of-file, which is the agent's exit.
+fn drain(id: &str, stderr: impl Read + Send + 'static) -> io::Result<()> {
+    let id = id.to_owned();
     let thread = std::thread::Builder::new().name("jdvd-agent-stderr".into());
-    thread.spawn(move || io::copy(&mut stderr, &mut io::sink()))?;
+    thread.spawn(move || crate::agent_log::drain_blocking(stderr, &id))?;
     Ok(())
 }
 

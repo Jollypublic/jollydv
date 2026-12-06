@@ -879,6 +879,10 @@ The parameters of `install.ps1`:
 | `-SelfSignedOk` | Accepts `jdvd`'s self-signed certificate on every address the service listens on: it adds `--self-signed-ok` to the service's flags. Without it the installer wants `--tls-cert` in `-JdvdArgs`. |
 | `-JdvdArgs "FLAGS"` | Extra `jdvd` flags, split on spaces. It refuses a quote, a control character, and `--web-dir`, `--agent-path`, `--openh264-path`, `jdvd.exe --display-mode`, `jdvd.exe --foreground` and `jdvd.exe --data-dir`, which the installer sets itself or which choose the mode. `jdvd.exe --lock-on-leave` and the other flags are allowed. |
 
+To change `jdvd`'s flags, run the installer again with the new `-JdvdArgs`. Don't edit the service's command line
+(its `ImagePath`) by hand: the next install sets it back, and antivirus software can take a hand-edited service
+command line for malware making itself persistent and quarantine `jdvd.exe`.
+
 `uninstall.ps1` takes `-Purge` and `-Yes`. `jdv-setup.exe`, in the program directory, has two commands for operators:
 `check` (see "Install") and `openh264 status`.
 
@@ -962,6 +966,11 @@ way. A different build, by version or by commit, upgrades in place: the installe
 files, sets the service, rule and Apps & Features entry again, and starts it. It never deletes and re-creates the
 service. Options you do not give keep their recorded values. **An upgrade ends every session.**
 
+The same build run again repairs the installation. It writes back each installed file that is missing or differs
+from the zip's, creates the service again if it was deleted, sets back the service, the firewall rule and the Apps &
+Features entry if they were changed or removed, and fetches OpenH264 again if it was on and its file is gone. It
+lists each change before it makes it, like any other run, and says `nothing to change` only when the machine matches.
+
 The upgrade keeps the firewall rule's scope and prints it, as `firewall: TCP 8443 from` and the addresses. An
 installation made without `-RemoteAddress` by v0.2.0-beta.3 or earlier recorded `Any`, and the upgrade keeps that
 too: if the line reads `from Any`, run the installer again with `-RemoteAddress` and your list. `-RemoteAddress`
@@ -989,6 +998,12 @@ with your configuration and your TLS keys, unless you add `-Purge`:
 ```
 
 It exits with 3010 when a file was still in use and its removal waits for a restart.
+
+A later install takes the kept data directory back only if SYSTEM, Administrators or TrustedInstaller owns every file
+in it. A file an administrator's own account wrote there is owned by that account, and the installer then stops,
+naming the file and its owner: give the directory to Administrators, in an elevated window, with
+`takeown /a /r /d y /f C:\ProgramData\JollyDV`, and run the install again; or, if you don't need its configuration
+and keys, delete the directory first.
 
 The Apps & Features entry runs the installed `uninstall.ps1` with Windows PowerShell and no execution-policy
 argument, so where the policy is Restricted (the default on Windows 11 and other client editions) or AllSigned,
