@@ -21,6 +21,7 @@ use windows::Win32::System::LibraryLoader::{
 };
 
 mod acl;
+pub(crate) use acl::account;
 pub mod firewall;
 pub mod os;
 pub mod pnp;
