@@ -3,20 +3,18 @@
 All notable changes to JollyDV are listed here. To install it, see
 [docs/INSTALL.md](docs/INSTALL.md). To use it, see [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
-## v0.2.0 (unreleased)
+## v0.2.0-rc.1 (unreleased)
 
 - `jdvd` logs a warning at start for each `--trusted-source` range wider than a /8 (IPv4) or a /32 (IPv6), naming
   it: every address in such a range skips the per-source limits, and on Linux the failure budget too.
 - On Linux, every spelling of one account shares its budget of failed sign-ins: a directory that accepts
   `alice@AD` and `AD+alice` for one account no longer gives each its own.
-- A refused sign-in writes its line at most once a minute, then a count of those that had none, so a stream of
-  refusals can't push earlier lines out of the log.
+- A sign-in refused by the per-source limit, or on Windows by a spent budget of failed sign-ins, writes its line at
+  most once a minute, after a count of those that had none, so a stream of refusals can't push earlier lines out
+  of the log. Linux's line for a spent budget keeps its own rule.
 - The guides say what has been reviewed in WebTransport, and that the packages are still made without it. SECURITY.md
   lists a Windows limit: failed sign-ins under about a thousand different names within one window make the host
   refuse every other name until the window passes.
-
-## v0.2.0-rc.1 (unreleased)
-
 - The repository is now at https://github.com/Jollypublic/jollydv. Links to the old address still lead there. `jdvd`'s
   `/source` page, the package's metadata and the service's documentation link give the new address.
 
@@ -41,7 +39,7 @@ All notable changes to JollyDV are listed here. To install it, see
 - `jdv-setup.exe` loads the DLLs it imports from System32 alone, never from the folder it runs from (the linker's
   `/DEPENDENTLOADFLAG`), as it already did for every DLL it loads later.
 
-## v0.2.0-beta.4 (unreleased)
+## v0.2.0-beta.4 (6 Dec 2026)
 
 ### Upgrading
 
@@ -84,7 +82,7 @@ All notable changes to JollyDV are listed here. To install it, see
 - The installer no longer opens the port to every address by default: it wants `-RemoteAddress`, and prints the
   firewall rule's scope after an install and an upgrade.
 
-## v0.2.0-beta.3 (unreleased)
+## v0.2.0-beta.3 (4 Dec 2026)
 
 ### Linux
 
@@ -109,7 +107,7 @@ All notable changes to JollyDV are listed here. To install it, see
   and CONTRIBUTING (CI, workflows, the package build). `ROADMAP.md` is linked from the docs.
 - The minimum supported Rust is now 1.99.1.
 
-## v0.2.0-beta.2 (unreleased)
+## v0.2.0-beta.2 (1 Dec 2026)
 
 ### Linux
 
