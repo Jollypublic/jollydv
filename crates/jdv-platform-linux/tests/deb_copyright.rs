@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-const REPO: &str = "https://github.com/JollyDV/jollydv";
+const REPO: &str = "https://github.com/Jollypublic/jollydv";
 
 fn root_file(name: &str) -> String {
     fs::read_to_string(

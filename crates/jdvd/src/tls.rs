@@ -982,7 +982,7 @@ mod tests {
     fn source_body_has_repository_and_version() {
         let b = source_body(env!("CARGO_PKG_REPOSITORY"));
         let want = format!(
-            "repository: https://github.com/JollyDV/jollydv\nversion: {}\n",
+            "repository: https://github.com/Jollypublic/jollydv\nversion: {}\n",
             env!("CARGO_PKG_VERSION")
         );
         assert_eq!(b, want);

@@ -1,5 +1,5 @@
 [Unit]
-Documentation=https://github.com/JollyDV/jollydv
+Documentation=https://github.com/Jollypublic/jollydv
 Description=JollyDV server
 After=network.target
 

@@ -215,7 +215,7 @@ jobs:
       # .github/scan-allowed; a finding or an error fails the step. The script and its list are the public
       # repository's, so it runs there, and a fork's own runs skip it.
       - name: identifiers
-        if: github.repository == 'JollyDV/jollydv'
+        if: github.repository == 'Jollypublic/jollydv'
         run: .github/scripts/identifiers.sh
       # The area map's reader against its cases (.github/ci-areas.cases).
       - name: area map cases
