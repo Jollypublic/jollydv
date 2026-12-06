@@ -5,6 +5,9 @@ All notable changes to JollyDV are listed here. To install it, see
 
 ## v0.2.0 (unreleased)
 
+- The repository is now at https://github.com/Jollypublic/jollydv. Links to the old address still lead there. `jdvd`'s
+  `/source` page, the package's metadata and the service's documentation link give the new address.
+
 ### Web client
 
 - A 64x64 cursor, as HiDPI cursor scaling gives, no longer closes the page's connection with `too_large` and a
