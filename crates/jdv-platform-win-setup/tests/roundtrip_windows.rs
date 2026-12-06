@@ -320,6 +320,15 @@ fn round_trip(source: &Path, run: usize) {
     scoped("the upgrade", &out);
     listening("the upgrade");
 
+    // The same build again puts back what is gone: here `jdvd.exe` (once jdvd has let go of it) and the service.
+    let exe = known("ProgramFiles").join("jdvd.exe");
+    tool("sc.exe", &["stop", SERVICE_NAME]);
+    let deleted = (0..60).any(|_| fs::remove_file(&exe).is_ok() || { std::thread::sleep(Duration::from_secs(1)); false });
+    assert!(deleted && tool("sc.exe", &["delete", SERVICE_NAME]).0, "run {run}: delete jdvd.exe and the service");
+    let (code, out) = install_with(source, &[]);
+    assert!(code == 0 && exe.is_file() && tool("sc.exe", &["query", SERVICE_NAME]).0, "run {run}, repair: {out}");
+    listening("the repair");
+
     // #2049: an uninstall without `--purge` keeps the data directory and its marker; an install adopts it.
     let data = known("ProgramData");
     fs::write(data.join("witness.txt"), "kept").expect("a witness in the data directory");
@@ -376,7 +385,7 @@ fn the_windows_round_trip() {
     let copy = protected_copy(&source);
     assert!(tool("icacls.exe", &[utf8(&copy.0), "/grant", "*S-1-5-32-545:(OI)(CI)W", "/Q"]).0, "grant Users write");
     let ask = ["--self-signed-ok", "--remote-address", &scope()];
-    refused_with(&copy.0, &ask, "a source folder Users may write", "is writable by S-1-5-32-545");
+    refused_with(&copy.0, &ask, "a source folder Users may write", r"is writable by BUILTIN\Users (S-1-5-32-545)");
 
     // A source file owned by a standard user, its access list admin-only (inherited from the protected copy):
     let copy = protected_copy(&source);
@@ -385,7 +394,7 @@ fn the_windows_round_trip() {
     assert!(tool("net.exe", &["user", &user, &password, "/add"]).0, "a standard user");
     let result = std::panic::catch_unwind(|| {
         set_owner(&copy.0.join("jdvd.exe"), &user, false);
-        refused_with(&copy.0, &ask, "a source file owned by a user", "jdvd.exe is owned by");
+        refused_with(&copy.0, &ask, "a source file owned by a user", &format!(r"jdvd.exe is owned by {}\{user} (S-1-5-21-", std::env::var("COMPUTERNAME").unwrap_or_default()));
     });
     tool("net.exe", &["user", &user, "/delete"]);
     assert!(result.is_ok(), "icacls /setowner to a standard user, or the refusal, failed (its message is above)");

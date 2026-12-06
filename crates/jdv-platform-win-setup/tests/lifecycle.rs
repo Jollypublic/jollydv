@@ -354,6 +354,8 @@ fn a_directory_failing_its_own_check_gets_the_plain_refusal_and_nothing_below_it
 #[test]
 #[rustfmt::skip]
 fn a_bad_marker_or_what_is_below_the_directory_is_refused_by_its_cause() {
+    // The fake machine's SIDs name no account here; the real lookup would name BUILTIN\Users on Windows.
+    jdv_platform_win_setup::access::set_account_lookup(|_| None);
     let users = Principal::Other("S-1-5-32-545".into());
     let not = format!(r"directory {DATA} holds the uninstaller's marker but isn't adopted: ");
     assert_eq!(refusal(&mut kept_with(|m| _ = m.entries.remove(MARKER))), format!("directory {DATA} already exists without the installer's manifest"));

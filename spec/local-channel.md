@@ -90,9 +90,10 @@ Linux agent never sends `capture_state`, `input_desktop` or `lock_result`. The r
 gated as ADR-001 A2 has them (the channel itself on PA-01; the restart on PA-32, PA-34, PA-40 and NEW-7), and the
 secure desktop's on PA-11 (the desktops' names) and PA-37 (the lock, its wait and its confirmation).
 
-- **The channel is two anonymous pipes**, one per direction. jdvd creates both, and the agent's
-  two ends reach it through the launch's `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, which names exactly those two handles;
-  there is never a named endpoint. The two ends are the only inheritable handles in jdvd, inside one process-wide
+- **The channel is two anonymous pipes**, one per direction. jdvd creates both, and a third for the agent's
+  standard error ("Standard handles", below). The agent's three ends reach it through the launch's
+  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, which names exactly those three handles;
+  there is never a named endpoint. The three ends are the only inheritable handles in jdvd, inside one process-wide
   launch lock and for the length of one `CreateProcessAsUserW` call, and jdvd starts no other process on Windows.
   jdvd closes its copies of the agent's ends as soon as the launch returns, so that the agent's exit shows
   as end-of-file on jdvd's read end.
@@ -108,9 +109,10 @@ secure desktop's on PA-11 (the desktops' names) and PA-37 (the lock, its wait an
   local drive is "not present". There are no codec or credential arguments. The one size argument, `--display-mode`, is jdvd's own `--display-mode`
   value: the mode the agent sets when it makes the virtual display the console's only display;
   without it the agent never changes the display configuration.
-- **No standard handles.** The agent inherits nothing but the two pipe ends, so there is no fd 2 pipe for jdvd to
-  drain. Where a Windows agent's log lines go is not specified yet (an open question); nothing may be
-  written to the channel but §2's frames.
+- **Standard handles.** The agent's standard input and output are NULL; its standard error is the third pipe's
+  write end, which jdvd drains on a thread of its own for the agent's whole life and logs as it does a Linux agent's
+  fd 2: bounded, escaped, and its routine statistics at debug. Nothing may be written to the channel but §2's
+  frames.
 - **Environment and directory:** the allow-listed block jdvd builds, never the console user's, and the install
   directory.
 - **Exit.** The agent exits when its read end reaches end-of-file, or 2 s after `shutdown`; before it exits it
@@ -289,8 +291,8 @@ jdvd).
   excess is drained and dropped, with one warning a minute on `jdv::agent`, `[<id>] N agent stderr lines
   suppressed`. Lines are capped at 1 KiB
   and logged to their own target (`jdv::agent`), with control characters and invalid UTF-8 escaped. That way a
-  hostile agent can't flood root's log or hide jdvd's own audit lines. Lines starting `HOP ` (the latency trace at
-  `JDV_LOG=debug`) have a budget of their own: 120 lines a second, a burst of 240 and 16 MiB an hour (two monitors at
+  hostile agent can't flood root's log or hide jdvd's own audit lines. Lines starting `HOP `, `RATE ` or `AUDIO `
+  (the latency trace and the once-a-second statistics, logged only at `JDV_LOG=debug`) have a budget of their own: 120 lines a second, a burst of 240 and 16 MiB an hour (two monitors at
   the 60 fps ceiling), counted with the suppressed lines when over it.
 
 ## 3. Messages

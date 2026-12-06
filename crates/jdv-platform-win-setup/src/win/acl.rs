@@ -226,6 +226,29 @@ pub fn walk(dir: &str) -> SysResult<Walk> {
     Ok((objects, reparse))
 }
 
+/// The account a SID's text names, `DOMAIN\name` (the local name alone when there is no domain), for a message to
+/// print beside the SID (`access::principal_name`); `None` when either call fails, a SID no account maps to (1332)
+/// included.
+#[rustfmt::skip]
+pub(crate) fn account(sid: &str) -> Option<String> {
+    let text: Vec<u16> = sid.encode_utf16().chain([0]).collect();
+    let mut psid = PSID::default();
+    // SAFETY: `text` is NUL-terminated UTF-16 that outlives the call; `psid` is a live local the call writes.
+    unsafe { ConvertStringSidToSidW(PCWSTR(text.as_ptr()), &mut psid) }.ok()?;
+    // SAFETY: the call succeeded, so the SID is ours to free once, with LocalFree.
+    let _free = unsafe { Owned::new(HLOCAL(psid.0)) };
+    let (mut name_len, mut domain_len, mut kind) = (0u32, 0u32, SID_NAME_USE::default());
+    // SAFETY: `psid` is the live SID; no buffers, so the call only writes the sizes it needs into the live locals.
+    let _ = unsafe { LookupAccountSidW(PCWSTR::null(), psid, None, &mut name_len, None, &mut domain_len, &mut kind) };
+    if name_len == 0 { return None; }
+    domain_len = domain_len.max(1);
+    let (mut name, mut domain) = (vec![0u16; name_len as usize], vec![0u16; domain_len as usize]);
+    // SAFETY: each buffer holds as many UTF-16 units as its length says; the locals outlive the call.
+    unsafe { LookupAccountSidW(PCWSTR::null(), psid, Some(PWSTR(name.as_mut_ptr())), &mut name_len, Some(PWSTR(domain.as_mut_ptr())), &mut domain_len, &mut kind) }.ok()?;
+    let (name, domain) = (String::from_utf16_lossy(name.get(..name_len as usize)?), String::from_utf16_lossy(domain.get(..domain_len as usize)?));
+    Some(if domain.is_empty() { name } else { format!("{domain}\\{name}") })
+}
+
 /// A SID as text (`S-1-…`), or `(none)` for NULL.
 ///
 /// # Safety
