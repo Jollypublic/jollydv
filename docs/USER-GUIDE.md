@@ -94,7 +94,8 @@ The control's title tells you why there is no sound:
 - "This desktop has no sound service": the host has no sound service running. Ask your administrator.
 - "Sound paused on a slow connection": the link is too slow, so the page dropped the sound to keep the picture
   moving. It returns when the link recovers.
-- "Sound is off on this host": your administrator turned sound off, or your browser can't play it.
+- "Sound is off on this host": the host is a Windows host, your administrator turned sound off, or your browser
+  can't play it.
 
 Other programs you run on the same host, in another login, can record your desktop's sound, as they can any sound of
 your account.

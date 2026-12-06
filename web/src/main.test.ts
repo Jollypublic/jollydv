@@ -756,6 +756,15 @@ test("without welcome.audio a pointer press sends nothing and the control is dis
   assert.equal(sounds(a.app)[0].disabled, true);
 });
 
+test("without welcome.audio the hook says neither offered nor running, though the sign-in started the context", async (t) => {
+  const a = await audioIn(t); // the sign-in started the context
+  a.sockets[0].up();
+  assert.equal(a.player.running(), true);
+  const h = a.hookTarget.__jdv?.audio as { offered: boolean; running: boolean };
+  assert.deepEqual([h.offered, h.running], [false, false]);
+  assert.equal(sounds(a.app)[0].title, "Sound is off on this host");
+});
+
 test("the request is repeated after a reconnect, and a reconnect adds no second control", async (t) => {
   const a = await audioIn(t); // the sign-in started the context
   a.sockets[0].up("vp9", OPUS);

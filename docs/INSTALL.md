@@ -854,7 +854,8 @@ case, an install while an RDP session is connected, is untested.**
 ### Windows flags and installer parameters
 
 The `jdvd` flags of the Linux table apply on Windows too, except `--webtransport on` (refused: the Windows build
-has no WebTransport) and `--session-worker-path` (Linux only). Sound is not available on a Windows host. Set them
+has no WebTransport) and `--session-worker-path` (Linux only). Sound is not available on a Windows host: `--audio`
+is taken but has no effect. Set them
 with `-JdvdArgs`. These flags exist on Windows only:
 
 | `jdvd.exe` flag | What it does | Default |
