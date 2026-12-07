@@ -22,8 +22,8 @@ sudo apt update
 sudo apt install ./jollydv_<version>_amd64.deb
 ```
 
-The file's name carries the release's version: the release candidate's is `jollydv_0.2.0-rc.1_amd64.deb`. The package
-inside it is version `0.2.0~rc.1`, which is what `dpkg -l jollydv` shows.
+The file's name carries the release's version: this release's is `jollydv_0.2.0_amd64.deb`. The package inside it is
+version `0.2.0`, which is what `dpkg -l jollydv` shows.
 
 0.2.0-beta.2 recommended `firefox`, which on Ubuntu installs a snap. If an install of it stopped with an error from
 `firefox`, run `sudo apt remove firefox`, then install this release as above.
@@ -448,10 +448,10 @@ names the flag; it never falls back to the default. There is no "off" value: to 
 `--file-transfer off`. A change takes effect at the restart, which ends every session.
 
 `--file-transfer off` refuses every upload and download offer, and the agent then makes no `jdv-files` folder (one
-already there is left alone).
+already there is left alone). `jdvd` logs a line at start saying file transfer is off.
 
 `--clipboard off` stops clipboard text both ways. When it is on, a transfer may be up to 16 MiB. With it off, Ctrl+V
-pastes only what the remote desktop itself copied.
+pastes only what the remote desktop itself copied, and `jdvd` logs a line at start saying the clipboard is off.
 
 Whatever the quota, every upload leaves at least 1 GiB free on the storage drive. An upload that would not is refused
 with "refused: the host keeps its last 1 GiB of disk free, and this file would use it". A disk that is really full
@@ -500,7 +500,7 @@ sudo apt install ./jollydv_<version>_amd64.deb
   self-signed pair, and the start after you set `--listen` makes another, because the names change. So note the
   fingerprint after your last change of `--listen`, not before; browsers warn again for each new pair.
 - **Over an internal development build.** Development builds are versioned `0.2.0~git…`, or a release's version
-  followed by `~git…`. Each sorts below `0.2.0~rc.1`, so apt upgrades it as it upgrades an earlier release.
+  followed by `~git…`. Each sorts below `0.2.0`, so apt upgrades it as it upgrades an earlier release.
 
 Remove the package over SSH, **never from inside a JollyDV session**. The removal ends that session, and the removal with
 it.
@@ -648,7 +648,7 @@ provider's change. Do not open port 8443 to the whole internet.
 - Windows 11 (24H2 and later) is not known to be broken and is untested. The installer says "untested" and goes on.
   Smart App Control, if it is on, blocks unsigned code there (see the closing notes).
 - ARM64 is not supported.
-- Browsers: tested in Chrome; Edge (Chromium) is expected to work but not tested in this pre-release. The preview
+- Browsers: tested in Chrome; Edge (Chromium) is expected to work but not tested in this release. The preview
   streams H.264 only. Firefox gets it when its test decode of H.264 passes, but H.264 is unreliable there and
   untested on a Windows host: use Chrome.
 - No sound and no WebTransport on a Windows host, and one connection at a time: a new one takes over.
@@ -854,7 +854,8 @@ case, an install while an RDP session is connected, is untested.**
 ### Windows flags and installer parameters
 
 The `jdvd` flags of the Linux table apply on Windows too, except `--webtransport on` (refused: the Windows build
-has no WebTransport) and `--session-worker-path` (Linux only). Sound is not available on a Windows host. Set them
+has no WebTransport) and `--session-worker-path` (Linux only). Sound is not available on a Windows host: `--audio`
+is taken but has no effect. Set them
 with `-JdvdArgs`. These flags exist on Windows only:
 
 | `jdvd.exe` flag | What it does | Default |
@@ -877,6 +878,10 @@ The parameters of `install.ps1`:
 | `-RemoteAddress LIST\|Any` | Who the firewall rule admits: a comma-separated list of IPv4 or IPv6 addresses, CIDR ranges and `a-b` ranges, or the word `Any` for every address. A first install needs it; an upgrade keeps the recorded one. |
 | `-SelfSignedOk` | Accepts `jdvd`'s self-signed certificate on every address the service listens on: it adds `--self-signed-ok` to the service's flags. Without it the installer wants `--tls-cert` in `-JdvdArgs`. |
 | `-JdvdArgs "FLAGS"` | Extra `jdvd` flags, split on spaces. It refuses a quote, a control character, and `--web-dir`, `--agent-path`, `--openh264-path`, `jdvd.exe --display-mode`, `jdvd.exe --foreground` and `jdvd.exe --data-dir`, which the installer sets itself or which choose the mode. `jdvd.exe --lock-on-leave` and the other flags are allowed. |
+
+To change `jdvd`'s flags, run the installer again with the new `-JdvdArgs`. Don't edit the service's command line
+(its `ImagePath`) by hand: the next install sets it back, and antivirus software can take a hand-edited service
+command line for malware making itself persistent and quarantine `jdvd.exe`.
 
 `uninstall.ps1` takes `-Purge` and `-Yes`. `jdv-setup.exe`, in the program directory, has two commands for operators:
 `check` (see "Install") and `openh264 status`.
@@ -961,6 +966,11 @@ way. A different build, by version or by commit, upgrades in place: the installe
 files, sets the service, rule and Apps & Features entry again, and starts it. It never deletes and re-creates the
 service. Options you do not give keep their recorded values. **An upgrade ends every session.**
 
+The same build run again repairs the installation. It writes back each installed file that is missing or differs
+from the zip's, creates the service again if it was deleted, sets back the service, the firewall rule and the Apps &
+Features entry if they were changed or removed, and fetches OpenH264 again if it was on and its file is gone. It
+lists each change before it makes it, like any other run, and says `nothing to change` only when the machine matches.
+
 The upgrade keeps the firewall rule's scope and prints it, as `firewall: TCP 8443 from` and the addresses. An
 installation made without `-RemoteAddress` by v0.2.0-beta.3 or earlier recorded `Any`, and the upgrade keeps that
 too: if the line reads `from Any`, run the installer again with `-RemoteAddress` and your list. `-RemoteAddress`
@@ -989,6 +999,12 @@ with your configuration and your TLS keys, unless you add `-Purge`:
 
 It exits with 3010 when a file was still in use and its removal waits for a restart.
 
+A later install takes the kept data directory back only if SYSTEM, Administrators or TrustedInstaller owns every file
+in it. A file an administrator's own account wrote there is owned by that account, and the installer then stops,
+naming the file and its owner: give the directory to Administrators, in an elevated window, with
+`takeown /a /r /d y /f C:\ProgramData\JollyDV`, and run the install again; or, if you don't need its configuration
+and keys, delete the directory first.
+
 The Apps & Features entry runs the installed `uninstall.ps1` with Windows PowerShell and no execution-policy
 argument, so where the policy is Restricted (the default on Windows 11 and other client editions) or AllSigned,
 Windows refuses the unsigned script and nothing is removed. Run the script instead from an elevated PowerShell window,
@@ -997,7 +1013,8 @@ after the process-scope `Set-ExecutionPolicy` command that the install section g
 ### Logs and service recovery
 
 **The log.** Under the service, `jdvd` writes its log to `%ProgramData%\JollyDV\log\jdvd.log`, and starts a new file
-at 10 MiB, keeping the one before as `jdvd.log.1`. A restart of the service appends to the file. With `jdvd.exe --foreground`
+at 10 MiB, keeping the one before as `jdvd.log.1`. Each line starts with its time in UTC, for example
+`2026-12-06T10:00:00.123Z`. A restart of the service appends to the file. With `jdvd.exe --foreground`
 the log goes to the console instead. If the log directory or file cannot be opened, the service runs on without a log
 and writes one error event to the Windows Application log, under the source `jdvd` with event ID 6, saying why. A start
 that fails on a bad flag or an unusable data directory also writes an error event, with ID 1 for a flag and ID 2 for

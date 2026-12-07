@@ -4,8 +4,7 @@ JollyDV is a self-hosted remote desktop. You install it on an Ubuntu machine or 
 Server 2025. That machine serves the web client and streams the desktop straight to your browser, with no server in
 the middle.
 
-This is the `v0.2.0-rc.1` pre-release: it is not yet ready for production use, and `v0.2.0` follows the security
-reviews.
+This is the `v0.2.0` release.
 
 JollyDV is free software under the Apache-2.0 licence. The running server names its own source at `/source`.
 
@@ -57,7 +56,7 @@ Restart with `sudo systemctl restart jdvd`, then browse to `https://<host>:8443/
 | Safari (macOS and iOS) | Not tested. On the roadmap. |
 | Firefox for Android | Not supported (no WebCodecs). |
 
-A Windows host is tested in Chrome; Edge (Chromium) is expected to work but not tested in this pre-release. The
+A Windows host is tested in Chrome; Edge (Chromium) is expected to work but not tested in this release. The
 Windows preview streams H.264 only, which is unreliable in Firefox (above) and untested there.
 
 ## Certificates

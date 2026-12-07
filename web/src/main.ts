@@ -13,7 +13,9 @@ import {
   probeCodecs, type Codec, type ConsoleState,
 } from "./proto.ts";
 import { KeyframeGate, Reconnector, overlay, type ReconnectOptions } from "./reconnect.ts";
-import { Session, codecList, exposeHook, login, revokeToken, signInForm, type Options } from "./session.ts";
+import {
+  Session, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken, signInForm, type Options,
+} from "./session.ts";
 import { createToolbar, type Toolbar } from "./toolbar.ts";
 import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
 import { WT_BUDGET_MS, choose, fetchTransports, type Transports } from "./transport_choice.ts";
@@ -64,6 +66,12 @@ export interface MountEnv {
   storage: Options["storage"];
   /** Reloads the page (`location.reload()`): the end path's way back to the sign-in card. */
   reload: () => void;
+  /** This load's navigation type (`PerformanceNavigationTiming.type`): only `reload` may resume the tab's session. */
+  navigation?: string;
+  /** The wall clock in ms (`Date.now`), for the `pagehide` stamp. */
+  now?: () => number;
+  /** Registers a `pagehide` listener. */
+  onPageHide?: (f: () => void) => void;
   probe?: () => Promise<Codec[]>;
   /** The audio probe (`probeAudio`) and the player; none: no audio at all. */
   audio?: { probe: () => Promise<"opus"[]>; player: PagePlayer };
@@ -79,6 +87,12 @@ export interface MountEnv {
 }
 
 const nowUs = () => BigInt(Math.round(performance.now() * 1000));
+
+/** When this tab last hid its page (ms, `pagehide`): a reload's proof that the page was just left. */
+export const HIDDEN_KEY = "jdv.hidden";
+/** A reload resumes the tab's session only this soon after `pagehide`. Longer, it may be a closed tab reopened or a
+ *  browser's restored session (both keep sessionStorage), which must ask for the password, as closing the tab does. */
+export const RELOAD_MS = 10_000;
 
 /** Why the last page ended, kept across the reload for the sign-in card. */
 export const ENDED_KEY = "jdv.ended";
@@ -108,6 +122,9 @@ export async function mount(env: MountEnv): Promise<void> {
     if (ended) return;
     ended = true;
     const finish = () => {
+      try {
+        env.storage.removeItem(TOKEN_KEY); // the reload shows the card: it doesn't resume this session
+      } catch { /* the notice below stops the resume */ }
       try {
         env.storage.setItem(ENDED_KEY, reason);
       } catch { /* the card shows no notice */ }
@@ -170,7 +187,8 @@ export async function mount(env: MountEnv): Promise<void> {
   const audioHook = () => {
     const m = player?.metrics();
     return {
-      offered, running: player?.running() ?? false, played: m?.played ?? 0, underruns: m?.underruns ?? 0,
+      // `running`: sound is on its way, so false on a host that offers none whatever the context's state.
+      offered, running: offered && (player?.running() ?? false), played: m?.played ?? 0, underruns: m?.underruns ?? 0,
       reanchors: m?.reanchors ?? 0, gaps: m?.gaps ?? 0, level: player?.level() ?? 0,
       latency_us: measured.latency_us, skew_us: measured.skew_us,
     };
@@ -438,6 +456,34 @@ export async function mount(env: MountEnv): Promise<void> {
     }
     connect(token);
   }, doc, msg);
+  // A reload keeps the tab's session: the token its last connection saved reconnects without a sign-in, as a
+  // reconnect after a broken link does. Only a reload within RELOAD_MS of `pagehide`, and with no end notice,
+  // resumes; any other load (a new tab, a duplicate, a reopened or restored one) drops the token and shows the card.
+  const now = env.now ?? Date.now;
+  let saved: string | null = null;
+  try {
+    const hid = Number(env.storage.getItem(HIDDEN_KEY) ?? Number.NaN);
+    env.storage.removeItem(HIDDEN_KEY);
+    const age = now() - hid;
+    saved = savedToken(env.storage);
+    if (endedBefore !== null || env.navigation !== "reload" || !(age >= 0 && age <= RELOAD_MS)) {
+      if (saved !== null) env.storage.removeItem(TOKEN_KEY);
+      saved = null;
+    }
+  } catch { saved = null; /* sign in */ }
+  env.onPageHide?.(() => {
+    try {
+      env.storage.setItem(HIDDEN_KEY, String(now()));
+    } catch { /* the next load asks for sign-in */ }
+  });
+  if (saved) {
+    signing = true;
+    msg.className = ""; // a status line, not the card's error line
+    msg.setAttribute("role", "status");
+    app.replaceChildren(msg);
+    say("Reconnecting…");
+    return connect(saved);
+  }
   app.replaceChildren(form);
   if (endedBefore !== null) say(endedText(endedBefore));
 }
@@ -450,6 +496,8 @@ if (typeof document !== "undefined" && document.querySelector("#app")) {
     document, ws: (u) => new WebSocket(u), vendor: navigator.vendor,
     wt: typeof WebTransport === "function" ? (u, o) => new WebTransport(u, o) : undefined, fetch: fetch.bind(globalThis), VideoDecoder: globalThis.VideoDecoder,
     EncodedVideoChunk: globalThis.EncodedVideoChunk, location, storage: sessionStorage, reload: () => location.reload(),
+    navigation: (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type,
+    now: Date.now, onPageHide: (f) => window.addEventListener("pagehide", f),
     prefs: () => localStorage, view: window,
     audio: {
       probe: () => probeAudio(),

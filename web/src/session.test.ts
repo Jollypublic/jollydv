@@ -134,13 +134,13 @@ test("the whole sequence: binary auth, hello, session_select, layout, stats, clo
   assert.equal(ws.closed, false);
 });
 
-test("bye superseded shows the notice, keeps the token and closes", () => {
+test("bye superseded shows the notice, drops the token and closes", () => {
   const { ws, s, store } = connect();
   ws.recv(T.bye, { reason: "superseded" });
   assert.equal(s.state, "superseded");
   assert.match(s.notice, /superseded/);
   assert.ok(ws.closed);
-  assert.equal(store.get(TOKEN_KEY), TOKEN);
+  assert.equal(store.has(TOKEN_KEY), false);
 });
 
 test("error auth_failed drops the token; another error keeps it; both close", () => {

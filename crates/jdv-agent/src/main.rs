@@ -189,6 +189,9 @@ struct Pipeline<E: Encode + ?Sized> {
     applied: u32,
     /// frame_seq of the last frame sent this epoch, which `tile` bodies cite; `None` until one is.
     last_sent: Option<u64>,
+    /// The regions of the frames sent, oldest first (a keyframe's is the full screen): the last
+    /// `ctl.in_flight()` are those of the frames still in flight.
+    sent_regions: VecDeque<Vec<Region>>,
     /// This second's `RATE` line; the agent counts what it writes.
     counts: rate::Counts,
     /// Where the pipeline's stderr lines go (tests collect them), and whether a failed in-place
@@ -209,6 +212,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
             applied: rate.bitrate(),
             rate,
             last_sent: None,
+            sent_regions: VecDeque::new(),
             counts: rate::Counts::default(),
             log: Box::new(|l| eprintln!("{l}")),
             bitrate_failure_logged: false,
@@ -226,6 +230,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
         self.carried.clear();
         self.carried_full = true;
         self.last_sent = None;
+        self.sent_regions.clear();
         self.counts = rate::Counts::default();
         Ok(())
     }
@@ -295,16 +300,27 @@ impl<E: Encode + ?Sized> Pipeline<E> {
     }
 
     /// May damage go as lossless tiles instead of video? Only once the client
-    /// has everything sent this epoch: a frame went out and all are acked, no keyframe or damage
-    /// is owed and the encoder holds none, so no video in flight or due can paint over a tile.
+    /// has everything sent this epoch: `refine_ready`, and every frame is acked.
     fn tiles_ready(&self) -> bool {
+        self.refine_ready() && self.ctl.in_flight() == 0
+    }
+
+    /// May idle refinement write tiles? A frame went out, no keyframe or damage is owed and the
+    /// encoder holds none, so no video due can paint over a tile. Frames may still be in flight:
+    /// the tiles avoid their `in_flight_regions`.
+    fn refine_ready(&self) -> bool {
         self.last_sent.is_some()
             && self.ctl.can_send()
-            && self.ctl.in_flight() == 0
             && !self.ctl.keyframe_pending()
             && self.carried.is_empty()
             && !self.carried_full
             && !self.holds()
+    }
+
+    /// The regions of the frames still in flight, whose decode clears the tiles they touch.
+    fn in_flight_regions(&self) -> impl Iterator<Item = &Region> {
+        let n = self.sent_regions.len() - self.ctl.in_flight().min(self.sent_regions.len());
+        self.sent_regions.iter().skip(n).flatten()
     }
 
     /// One tick. Always drains the frame's damage; encodes only when there is something to send.
@@ -377,6 +393,12 @@ impl<E: Encode + ?Sized> Pipeline<E> {
             let (capture_us, regions) = self.pending.pop_front().unwrap_or((now_us, vec![]));
             let encode_done_us = io::monotonic_us();
             let frame_seq = self.ctl.on_sent(encode_done_us, p.data.len() as u64);
+            let full = vec![region(0, 0, f.width, f.height)];
+            self.sent_regions
+                .push_back(if p.key { full } else { regions.clone() });
+            while self.sent_regions.len() > self.ctl.in_flight() {
+                self.sent_regions.pop_front();
+            }
             let body = VideoFrame {
                 frame_seq,
                 capture_us,
@@ -979,6 +1001,33 @@ mod tests {
         assert_eq!((f.codec, f.keyframe, f.frame_seq), (Codec::H264, true, 0));
         assert_eq!(f.regions, vec![region(0, 0, 64, 32)]);
         assert_eq!(p.enc.kf_calls, 0, "a fresh encoder needs no request");
+    }
+
+    /// Frames in flight no longer hold refinement back, only their regions do (a keyframe's is
+    /// the full screen); an owed keyframe still does. Acks and a stall free the regions.
+    #[test]
+    fn refinement_waits_for_owed_video_and_avoids_frames_in_flight() {
+        let mut p = fake(0);
+        let regions = |p: &Pipeline<Fake>| p.in_flight_regions().copied().collect::<Vec<_>>();
+        let full = region(0, 0, 64, 32);
+        assert!(!p.refine_ready(), "nothing sent yet");
+        p.step(&frame(&[R]), 10).unwrap(); // frame 0, the keyframe
+        assert!(p.refine_ready() && !p.tiles_ready());
+        assert_eq!(regions(&p), [full]);
+        p.step(&frame(&[R]), 20).unwrap();
+        assert_eq!(regions(&p), [full, region(1, 2, 3, 4)]);
+        p.ctl.on_ack(0);
+        assert_eq!(regions(&p), [region(1, 2, 3, 4)]);
+        p.ctl.on_keyframe_request();
+        assert!(!p.refine_ready(), "a keyframe owed");
+        p.step(&frame(&[]), 30).unwrap(); // frame 2, a keyframe
+        assert!(p.refine_ready());
+        assert_eq!(regions(&p), [region(1, 2, 3, 4), full]);
+        p.ctl.on_ack(2);
+        assert!(p.tiles_ready() && regions(&p).is_empty());
+        p.step(&frame(&[R]), 40).unwrap();
+        p.check_stall(io::monotonic_us() + send::STALL_US);
+        assert!(regions(&p).is_empty() && !p.refine_ready(), "written off");
     }
 
     #[test]

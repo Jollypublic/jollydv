@@ -17,7 +17,9 @@
 //! The changes are `devcon install`'s calls, in its order, with no window. [`create_device`] makes a device of the
 //! INF's class with the hardware ID alone and registers it. [`install_package`] installs the INF's package on it
 //! ([`UpdateDriverForPlugAndPlayDevicesW`], forced and non-interactive) and waits for the device to start; it
-//! returns the package's published name whether or not the device started (#1712).
+//! returns the package's published name whether or not the device started (#1712). That call is `newdev.dll`'s,
+//! which [`update_driver`] loads from System32 at run time: imported, its own imports would be looked for in the
+//! folder the executable runs from before its first line.
 
 use std::fs;
 use std::time::{Duration, Instant};
@@ -25,10 +27,13 @@ use std::time::{Duration, Instant};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::Properties::{DEVPKEY_Device_DriverInfPath, DEVPROPTYPE};
 use windows::Win32::Foundation::{
-    ERROR_INVALID_DATA, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND, MAX_PATH, WIN32_ERROR,
+    ERROR_INVALID_DATA, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND, HWND, MAX_PATH, WIN32_ERROR,
+};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use windows::Win32::System::Registry::REGSTR_VAL_MAX_HCID_LEN;
-use windows::core::{BOOL, Error, GUID, Owned, PCWSTR};
+use windows::core::{BOOL, Error, GUID, Owned, PCWSTR, s, w};
 
 use super::{os, process};
 use crate::system::{
@@ -306,6 +311,32 @@ pub fn create_device(inf: &str) -> SysResult<CreatedDevice> {
     })
 }
 
+/// [`UpdateDriverForPlugAndPlayDevicesW`]'s signature.
+type UpdateDriver = unsafe extern "system" fn(
+    HWND,
+    PCWSTR,
+    PCWSTR,
+    UPDATEDRIVERFORPLUGANDPLAYDEVICES_FLAGS,
+    *mut BOOL,
+) -> BOOL;
+
+/// `newdev.dll`'s [`UpdateDriverForPlugAndPlayDevicesW`], from System32 with its imports. The library stays loaded
+/// for the rest of the process.
+fn update_driver() -> SysResult<UpdateDriver> {
+    // SAFETY: the name is a NUL-terminated literal; the flag keeps the library and its imports in System32; the file
+    // handle the call reserves is none, as it must be.
+    let newdev = unsafe { LoadLibraryExW(w!("newdev.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+        .map_err(failing("LoadLibraryExW(newdev.dll)"))?;
+    // SAFETY: the module is loaded and never freed; the name is a NUL-terminated literal.
+    let found = unsafe { GetProcAddress(newdev, s!("UpdateDriverForPlugAndPlayDevicesW")) };
+    let found = found.ok_or_else(Error::from_thread).map_err(failing(
+        "GetProcAddress(UpdateDriverForPlugAndPlayDevicesW)",
+    ))?;
+    // SAFETY: `found` is newdev.dll's UpdateDriverForPlugAndPlayDevicesW, whose documented signature `UpdateDriver`
+    // gives; both are `extern "system"` function pointers of the same size.
+    Ok(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, UpdateDriver>(found) })
+}
+
 /// The install: the INF's package on every device with the hardware ID (preflight left only the one just created),
 /// whatever driver Windows ranks higher, failing instead of showing a prompt. Then the wait, up to
 /// [`DEVICE_START_WAIT`], for the device to be started with problem code 0; there is none when Windows asks for a
@@ -318,9 +349,11 @@ pub fn install_package(inf: &str) -> SysResult<InstalledPackage> {
     let (on, from) = (PCWSTR(id.as_ptr()), PCWSTR(path.as_ptr()));
     let flags = INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE;
     let update = format!("UpdateDriverForPlugAndPlayDevicesW({inf})");
-    // SAFETY: `id` and `path` end in a NUL and outlive the call; no window is named; `reboot` is a live local the
-    // call writes.
-    unsafe { UpdateDriverForPlugAndPlayDevicesW(None, on, from, flags, Some(&mut reboot)) }
+    let update_driver = update_driver()?;
+    // SAFETY: `update_driver` is newdev.dll's, which stays loaded; `id` and `path` end in a NUL and outlive the call;
+    // no window is named; `reboot` is a live local the call writes.
+    unsafe { update_driver(HWND::default(), on, from, flags, &mut reboot) }
+        .ok()
         .map_err(failing(&update))?;
     // The package is in the driver store now, so a failure to read its name says that it is left there.
     let none = format!("no {HARDWARE_ID} device was read before it");
@@ -416,7 +449,7 @@ pub fn delete_package(name: &str) -> SysResult<Deleted> {
 mod tests {
     use super::{MAX_PATH, PNPUTIL_WAIT, fs, os, packages, process, published, strings};
     use super::{all_started, create_device, devices, install_package, is_driver_inf};
-    use super::{staged, store_location};
+    use super::{staged, store_location, update_driver};
     use crate::system::VddDevice;
     use crate::vdd::HARDWARE_ID;
 
@@ -432,6 +465,11 @@ mod tests {
             let served = adapter.hardware_ids.iter().any(ours) || !adapter.service.is_empty();
             assert!(named && served, "{adapter:?}");
         }
+    }
+
+    #[test]
+    fn newdev_loads_from_system32_with_the_install_call() {
+        assert!(update_driver().is_ok());
     }
 
     /// Changing nothing: an INF that doesn't exist fails the first call, and the install's own, each named, and the

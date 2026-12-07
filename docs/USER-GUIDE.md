@@ -19,7 +19,7 @@ Type it into your browser's address bar: Chrome or Firefox for a Linux desktop, 
 
 Chrome works best. Firefox works too, but it has no Keyboard Lock, so you send special keys from the key menu (see
 "Special keys" below). The [README](../README.md) has the full browser table. Firefox for Android does not work. A
-Windows host is tested in Chrome; Edge (Chromium) is expected to work but not tested in this pre-release.
+Windows host is tested in Chrome; Edge (Chromium) is expected to work but not tested in this release.
 
 ### The certificate warning
 
@@ -94,7 +94,8 @@ The control's title tells you why there is no sound:
 - "This desktop has no sound service": the host has no sound service running. Ask your administrator.
 - "Sound paused on a slow connection": the link is too slow, so the page dropped the sound to keep the picture
   moving. It returns when the link recovers.
-- "Sound is off on this host": your administrator turned sound off, or your browser can't play it.
+- "Sound is off on this host": the host is a Windows host, your administrator turned sound off, or your browser
+  can't play it.
 
 Other programs you run on the same host, in another login, can record your desktop's sound, as they can any sound of
 your account.
@@ -104,7 +105,10 @@ your account.
 - **Sign out** leaves the desktop. The desktop keeps running, with your programs and open files as you left them. Sign
   in again to return to it. The sign-in page then says: "You signed out. Your desktop should still be running: sign in
   to return to it."
-- **Closing the browser tab** does the same as signing out. Your desktop keeps running.
+- **Closing the browser tab** does the same as signing out. Your desktop keeps running. Reopening the closed tab, or
+  a browser that restores its tabs when it starts, shows the sign-in page.
+- **Reloading the page** does not sign you out: the tab returns to the same desktop without asking you to sign in, as
+  after a broken link (see [Reconnect](#reconnect)). A copy of the tab, or a new one, asks you to sign in.
 - **The desktop ends** when your administrator closes it, or when the idle timeout runs out, if your administrator set
   one. Unsaved work in the desktop is lost. The page returns to the sign-in page with a notice that starts with
   "Disconnected" and gives the reason in brackets.
@@ -196,7 +200,7 @@ A Windows host is a preview in this release. You see the machine's own console, 
 with a Windows account your administrator allows, then to Windows on its logon screen, in the page.
 
 - **Chrome.** A Windows host is tested in Chrome; Edge (Chromium) is expected to work but not tested in this
-  pre-release. It sends H.264 video only, which is unreliable in Firefox.
+  release. It sends H.264 video only, which is unreliable in Firefox.
 - **One connection at a time.** A new connection, yours or another administrator's, takes over, and the first page
   says so.
 - **The logon, lock and UAC screens** show in the page and take your keys and pointer. Send **Ctrl+Alt+Del** from the

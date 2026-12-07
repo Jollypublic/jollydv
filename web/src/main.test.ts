@@ -8,7 +8,7 @@ import {
 } from "./proto.ts";
 import { TYPE_TILE_ACK } from "./tiles.ts";
 import { OTHER_DESKTOP_TEXT, REASON_TEXT } from "./console_state.ts";
-import { ENDED_KEY, mount, type MountEnv, type PageEnv } from "./main.ts";
+import { ENDED_KEY, HIDDEN_KEY, RELOAD_MS, mount, type MountEnv, type PageEnv } from "./main.ts";
 
 const TOKEN = Buffer.alloc(32, 7).toString("base64url");
 const T = { auth_ok: 2, welcome: 4, layout: 6, stats: 9, bye: 0xf };
@@ -130,7 +130,7 @@ class FakeWt {
  *  `WebTransport`, and `transports` is `/transports`' body. */
 function rig(t: TestContext, o: {
   codecs?: Codec[]; search?: string; status?: number; ended?: string; throwing?: boolean; prefs?: () => Storage;
-  wt?: boolean; transports?: unknown; audio?: { probe: "opus"[]; player: FakePlayer };
+  wt?: boolean; transports?: unknown; audio?: { probe: "opus"[]; player: FakePlayer }; nav?: string;
 } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const [app, body] = [new El("div"), new El("body")];
@@ -156,6 +156,8 @@ function rig(t: TestContext, o: {
   };
   const hookTarget: { __jdv?: { state: string; frames: number; tiles: number; transport?: string; audio?: unknown } } = {};
   const listeners: [string, () => void][] = [];
+  const clock = { ms: 1_000_000 }; // the wall clock `now` reads
+  const hides: (() => void)[] = [];
   const env = {
     document: {
       querySelector: () => app, createElement: (tag: string) => new El(tag), body,
@@ -176,6 +178,9 @@ function rig(t: TestContext, o: {
       removeItem: (k: string) => (guard(k), void store.delete(k)),
     },
     reload: () => void reloads++,
+    navigation: o.nav ?? "navigate",
+    now: () => clock.ms,
+    onPageHide: (f: () => void) => void hides.push(f),
     view: { innerWidth: 1280, innerHeight: 720 },
     prefs: o.prefs,
     probe: async () => o.codecs ?? ["vp9", "h264"],
@@ -193,6 +198,7 @@ function rig(t: TestContext, o: {
     app, env, sockets, decoders, hooks, urls, hookTarget, signIn, store, logins: () => logins, reloads: () => reloads,
     wts, fetches, overlay: () => body.children[0], notice: () => body.children[1],
     fire: (type: string) => { for (const [t, f] of listeners) if (t === type) f(); },
+    clock, hide: () => { for (const f of hides) f(); },
   };
 }
 const flush = () => new Promise((r) => setImmediate(r));
@@ -504,8 +510,87 @@ for (const [why, end, ended] of [
     t.mock.timers.tick(60000);
     assert.equal(r.sockets.length, 1);
     assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], [ended, 1]);
+    assert.equal(r.store.has("jdv.token"), false); // the reload shows the card, not this session again
+    r.hide();
+    await mount({ ...r.env, navigation: "reload" });
+    assert.deepEqual([r.app.children[0].tag, r.sockets.length], ["form", 1]);
   });
 }
+
+/** A page left with the token saved and the page hidden at the rig's clock, as a reload leaves it. */
+const hidden = (r: ReturnType<typeof rig>) => {
+  r.store.set("jdv.token", TOKEN);
+  r.store.set(HIDDEN_KEY, String(r.clock.ms));
+};
+
+test("a reload with the tab's saved token reconnects to the session without a sign-in", async (t) => {
+  const r = rig(t, { nav: "reload" });
+  hidden(r);
+  r.clock.ms += RELOAD_MS;
+  await mount(r.env);
+  assert.equal(r.app.children[0].tag, "div"); // no sign-in card
+  assert.deepEqual([r.app.children[0].textContent, r.app.children[0].className, r.app.children[0].attrs.role],
+    ["Reconnecting…", "", "status"]);
+  assert.deepEqual([r.logins(), r.urls, r.store.has(HIDDEN_KEY)], [0, ["wss://desk.example/ws"], false]);
+  const ws = r.sockets[0];
+  ws.up();
+  assert.deepEqual([...ws.msgs[0].slice(-32)], [...Buffer.from(TOKEN, "base64url")]); // auth with the saved token
+  assert.equal(r.app.children[0].tag, "canvas");
+  assert.equal(r.app.children[1].textContent, "");
+  assert.equal(r.hookTarget.__jdv?.state, "active");
+});
+
+test("leaving the page stamps the time, so the reload after it resumes", async (t) => {
+  const r = await signedIn(t);
+  r.sockets[0].up();
+  r.clock.ms += 5000;
+  r.hide();
+  assert.equal(r.store.get(HIDDEN_KEY), String(r.clock.ms));
+  r.clock.ms += 1000;
+  await mount({ ...r.env, navigation: "reload" });
+  assert.deepEqual([r.app.children[0].textContent, r.sockets.length, r.logins()], ["Reconnecting…", 2, 1]);
+});
+
+for (const [why, nav, stamp] of [
+  ["a new load (a reopened or restored tab)", "navigate", 0],
+  ["a duplicated tab, its storage copied", "navigate", 1],
+  ["a back or forward load", "back_forward", 0],
+  ["a reload with no stamp", "reload", undefined],
+  ["a reload whose stamp is too old", "reload", RELOAD_MS + 1],
+  ["a reload whose stamp is in the future", "reload", -1000],
+  ["a reload whose stamp is not a time", "reload", Number.NaN],
+] as const) {
+  test(`${why} with a saved token shows the card, drops the token and connects nothing`, async (t) => {
+    const r = rig(t, { nav });
+    hidden(r);
+    if (stamp === undefined) r.store.delete(HIDDEN_KEY);
+    else if (Number.isNaN(stamp)) r.store.set(HIDDEN_KEY, "x");
+    else r.clock.ms += stamp;
+    await mount(r.env);
+    assert.deepEqual([r.app.children[0].tag, r.sockets.length], ["form", 0]);
+    assert.deepEqual([r.store.has("jdv.token"), r.store.has(HIDDEN_KEY)], [false, false]);
+  });
+}
+
+test("a reload whose saved token the server refuses ends at the card with its notice, once", async (t) => {
+  const r = rig(t, { nav: "reload" });
+  hidden(r);
+  await mount(r.env);
+  r.sockets[0].onopen!();
+  r.sockets[0].cbor(0x000e, { code: "auth_failed" });
+  t.mock.timers.tick(60000);
+  assert.deepEqual([r.sockets.length, r.store.get(ENDED_KEY), r.store.has("jdv.token"), r.reloads()],
+    [1, "error: auth_failed", false, 1]);
+  await mount(r.env);
+  assert.equal(r.app.children[0].tag, "form");
+});
+
+test("a stored end notice shows the card even after a fresh reload with a saved token, and connects nothing", async (t) => {
+  const r = rig(t, { ended: "superseded", nav: "reload" });
+  hidden(r);
+  await mount(r.env);
+  assert.deepEqual([r.app.children[0].tag, r.sockets.length, r.store.has("jdv.token")], ["form", 0, false]);
+});
 
 for (const [ended, text] of [
   ["logout", "You signed out. Your desktop should still be running: sign in to return to it."],
@@ -754,6 +839,15 @@ test("without welcome.audio a pointer press sends nothing and the control is dis
   a.fire("pointerdown");
   assert.deepEqual(requests(a.sockets[0]), []);
   assert.equal(sounds(a.app)[0].disabled, true);
+});
+
+test("without welcome.audio the hook says neither offered nor running, though the sign-in started the context", async (t) => {
+  const a = await audioIn(t); // the sign-in started the context
+  a.sockets[0].up();
+  assert.equal(a.player.running(), true);
+  const h = a.hookTarget.__jdv?.audio as { offered: boolean; running: boolean };
+  assert.deepEqual([h.offered, h.running], [false, false]);
+  assert.equal(sounds(a.app)[0].title, "Sound is off on this host");
 });
 
 test("the request is repeated after a reconnect, and a reconnect adds no second control", async (t) => {

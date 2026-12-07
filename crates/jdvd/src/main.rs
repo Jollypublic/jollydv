@@ -165,9 +165,22 @@ fn help_for(windows: bool) -> String {
     };
     let help = format!("{}{display}{spike}{}", &HELP[..at], &HELP[at..]);
     match windows {
-        true => help.replacen(LINUX_OPENH264_DEFAULT, WINDOWS_OPENH264_DEFAULT, 1),
+        true => help
+            .replacen(LINUX_OPENH264_DEFAULT, WINDOWS_OPENH264_DEFAULT, 1)
+            .replacen(LINUX_AUDIO_HELP, WINDOWS_AUDIO_HELP, 1),
         false => help,
     }
+}
+
+/// `--audio`'s text in [`HELP`], and the Windows help's in its place.
+const LINUX_AUDIO_HELP: &str =
+    "desktop sound to the browser; adds up to 96 kbit/s beside --max-bitrate-bps (default: on)";
+const WINDOWS_AUDIO_HELP: &str = "taken, but a Windows host has no sound in this release";
+
+/// Whether jdvd offers sound, given `--audio`: a Windows host has none in this release, so its `welcome`
+/// never carries `audio`, whatever the flag says.
+fn host_audio(flag: bool, windows: bool) -> bool {
+    flag && !windows
 }
 
 /// `--openh264-path`'s default in [`HELP`], and the Windows help's in its place (#2279).
@@ -749,6 +762,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Opts>, String>
             _ => cfg.source_url = v.clone(), // --source-url
         }
     }
+    cfg.lifecycle.audio = host_audio(cfg.lifecycle.audio, cfg!(windows));
     cfg.trusted = Trusted::parse(&trusted).map_err(|e| format!("--trusted-source: {e}"))?;
     #[cfg(unix)]
     match (all_accounts, groups.is_empty()) {
@@ -991,6 +1005,9 @@ async fn main() -> std::io::Result<()> {
     if cfg.lifecycle.file_transfer {
         let line = lifecycle::quota_line(&cfg.lifecycle.file_quota);
         ::log::info!(target: "jdv::file", "{line}");
+    }
+    for line in lifecycle::off_lines(&cfg.lifecycle) {
+        ::log::info!("{line}");
     }
     // jdvd runs the worker as root, so only a file root alone can change will do.
     #[cfg(unix)]
@@ -1976,13 +1993,34 @@ mod tests {
         );
     }
 
+    /// With `--clipboard off` or `--file-transfer off` the start log says so; on, it says nothing more.
+    #[test]
+    fn off_lines_name_what_is_off() {
+        let on = lifecycle::Config::default();
+        assert!(lifecycle::off_lines(&on).is_empty());
+        let off = lifecycle::Config {
+            clipboard: false,
+            file_transfer: false,
+            ..on
+        };
+        assert_eq!(
+            lifecycle::off_lines(&off),
+            [
+                "clipboard off (--clipboard off): no clipboard text is relayed either way",
+                "file transfer off (--file-transfer off): every upload and download is refused",
+            ]
+        );
+    }
+
     /// `--audio` is on by default, takes `on` or `off` only, and
-    /// `--help` lists it with what it adds beside `--max-bitrate-bps`.
+    /// `--help` lists it with what it adds beside `--max-bitrate-bps`. A Windows build takes the flag but
+    /// offers no sound.
     #[test]
     fn audio_flag_defaults_on_and_takes_on_or_off() {
-        assert!(p(&[]).unwrap().unwrap().cfg.lifecycle.audio);
+        let host = !cfg!(windows);
+        assert_eq!(p(&[]).unwrap().unwrap().cfg.lifecycle.audio, host);
         assert!(server::Config::default().lifecycle.audio);
-        for (v, on) in [("off", false), ("on", true)] {
+        for (v, on) in [("off", false), ("on", host)] {
             let o = p(&["--audio", v]).unwrap().unwrap();
             assert_eq!(o.cfg.lifecycle.audio, on, "{v}");
         }
@@ -1992,7 +2030,30 @@ mod tests {
         }
         let line = "  --audio on|off          desktop sound to the browser; adds up to 96 kbit/s beside \
                     --max-bitrate-bps (default: on)\n";
-        assert!(help().contains(line), "{}", help());
+        assert!(help_for(false).contains(line), "{}", help_for(false));
+    }
+
+    /// A Windows host has no sound in this release: whatever `--audio` says, jdvd offers none, so `welcome`
+    /// carries no `audio` and the page's Sound control is off; its help says so.
+    #[test]
+    fn a_windows_host_offers_no_sound() {
+        for (flag, windows, want) in [
+            (true, false, true),
+            (false, false, false),
+            (true, true, false),
+            (false, true, false),
+        ] {
+            assert_eq!(host_audio(flag, windows), want, "{flag} {windows}");
+        }
+        let line = |help: String| {
+            let l = help.lines().find(|l| l.starts_with("  --audio "));
+            l.unwrap().to_owned()
+        };
+        assert_eq!(
+            line(help_for(true)),
+            "  --audio on|off          taken, but a Windows host has no sound in this release"
+        );
+        assert!(line(help_for(false)).ends_with(" (default: on)"));
     }
 
     /// `--webtransport` is off by default and takes `on` or `off` only.
@@ -2290,6 +2351,7 @@ mod tests {
         let win_only = win.replacen(SELFTEST_ACCOUNT_HELP, "", 1);
         let win_only = win_only.replacen(LOCK_ON_LEAVE_HELP, "", 1);
         let win_only = win_only.replacen(WINDOWS_OPENH264_DEFAULT, LINUX_OPENH264_DEFAULT, 1);
+        let win_only = win_only.replacen(WINDOWS_AUDIO_HELP, LINUX_AUDIO_HELP, 1);
         assert_eq!(win_only.replacen(line, "", 1), linux);
         assert!(!linux.contains("--selftest-account"), "{linux}");
         assert!(!linux.contains("--display-mode"), "{linux}");

@@ -53,6 +53,9 @@ const REFINE_PER_TICK: usize = 64;
 /// Idle tile payload bytes refined per period, over by at most one tile: a quarter of jdvd's
 /// 1 MiB tile queue, so incompressible tiles are not dropped and re-sent every 500 ms.
 const REFINE_BYTES_PER_TICK: usize = 256 * 1024;
+/// The refinement credit saved up is at most this many ms of the target, so on a slow link a
+/// burst of tiles delays the video and input behind it by about that much at most.
+const REFINE_BURST_MS: u64 = 500;
 /// Input held at most while a paste is pending (spec/local-channel.md §3.1).
 const HOLD_MAX: usize = 256;
 /// How long a paste waits for the bridge's outcome (§3.1).
@@ -299,6 +302,17 @@ fn capture_rect(t: &TileOut) -> CaptureRect {
         y: r.y as u16,
         w: r.w as u16,
         h: r.h as u16,
+    }
+}
+
+/// A video frame's region as a tile rectangle.
+fn tile_rect(r: &jdv_proto::media::Region) -> jdv_codec::tiles::Rect {
+    let u = u32::from;
+    jdv_codec::tiles::Rect {
+        x: u(r.x),
+        y: u(r.y),
+        w: u(r.w),
+        h: u(r.h),
     }
 }
 
@@ -837,11 +851,12 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
 
     /// What runs once a period whether or not the screen changed: once a
     /// second the `RATE` line to stderr, for jdvd's agent log sink, the cursor
-    /// poll, the stall check, which may owe a keyframe, and, while the pipeline's `tiles_ready`
+    /// poll, the stall check, which may owe a keyframe, and, while the pipeline's `refine_ready`
     /// and the refinement credit is positive, up to `REFINE_PER_TICK` idle tiles and about the
-    /// credit's bytes from the last frame sent, citing it (the
-    /// credit grows by the period's video budget, so refinement stays inside the target;
-    /// `run` drains the clipboard on every wake). Idle while paused.
+    /// credit's bytes from the last frame sent, citing it, clear of the frames in flight (the
+    /// credit grows by the period's video budget up to `REFINE_BURST_MS` of the target, so
+    /// refinement stays inside the target; `run` drains the clipboard on every wake). Idle
+    /// while paused.
     fn housekeep(&mut self, now_us: u64) -> Result<(), String> {
         if !self.running {
             return Ok(());
@@ -864,8 +879,9 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             }
             p.check_stall(now_us);
             let budget = p.rate.bitrate() / 8 / p.rate.fps_for(p.applied);
-            self.refine_credit =
-                (self.refine_credit + i64::from(budget)).min(REFINE_BYTES_PER_TICK as i64);
+            let burst = u64::from(p.rate.bitrate()) / 8 * REFINE_BURST_MS / 1000;
+            let cap = burst.min(REFINE_BYTES_PER_TICK as u64) as i64;
+            self.refine_credit = (self.refine_credit + i64::from(budget)).min(cap);
         }
         if let Some(body) = self
             .cursor
@@ -878,7 +894,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         }
         if let (Some(p), Some(f)) = (self.p.as_mut(), self.last.as_ref())
             && self.refine_credit > 0
-            && let Some(frame_seq) = p.last_sent.filter(|_| p.tiles_ready())
+            && let Some(frame_seq) = p.last_sent.filter(|_| p.refine_ready())
         {
             let fr = FrameRef {
                 bgra: &f.bgra,
@@ -887,7 +903,10 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             };
             let now = Duration::from_micros(now_us);
             let max_bytes = self.refine_credit as usize;
-            let tiles = self.router.refine(now, fr, REFINE_PER_TICK, max_bytes);
+            let busy: Vec<_> = p.in_flight_regions().map(tile_rect).collect();
+            let tiles = self
+                .router
+                .refine(now, fr, REFINE_PER_TICK, max_bytes, &busy);
             for t in tiles {
                 let n = write_tile(&mut self.out, frame_seq, &t)?;
                 self.refine_credit -= n as i64;
@@ -1264,13 +1283,19 @@ mod tests {
         noisy: bool,
         /// Seeded noise in all four bytes of each pixel: tiles that do not compress.
         random: bool,
+        /// Changes elsewhere: each rectangle is damaged at the first capture from its time.
+        once: Vec<(u64, Rect)>,
     }
     impl Script {
-        fn damaged(&self) -> bool {
+        /// The 4x4 rectangle at (0, 0) changed.
+        fn changed(&self) -> bool {
             let now = self.now.get();
             self.damage_at
                 .as_ref()
                 .is_none_or(|d| d.front().is_some_and(|&t| t <= now))
+        }
+        fn damaged(&self) -> bool {
+            self.changed() || self.once.iter().any(|o| o.0 <= self.now.get())
         }
     }
     impl Source for Script {
@@ -1279,7 +1304,7 @@ mod tests {
                 return Err("script ended".into());
             }
             self.captures += 1;
-            let damaged = std::mem::take(&mut self.resumed) || self.damaged();
+            let damaged = std::mem::take(&mut self.resumed) || self.changed();
             let now = self.now.get();
             if let Some(d) = self.damage_at.as_mut() {
                 d.retain(|&t| t > now);
@@ -1293,7 +1318,9 @@ mod tests {
                 w: 4,
                 h: 4,
             };
-            let damage = if damaged { vec![rect] } else { vec![] };
+            let mut damage = if damaged { vec![rect] } else { vec![] };
+            damage.extend(self.once.iter().filter(|o| o.0 <= now).map(|o| o.1));
+            self.once.retain(|o| o.0 > now);
             let mut bgra = vec![0; usize::from(width) * usize::from(height) * 4];
             if self.noisy {
                 for (i, px) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -1413,6 +1440,7 @@ mod tests {
             resumed: false,
             noisy: false,
             random: false,
+            once: Vec::new(),
         };
         let a = Agent::new(src, Vec::new(), Box::new(make), vec![Codec::Vp9]);
         (a, size, built)
@@ -2570,10 +2598,11 @@ mod tests {
         assert_eq!((all.len(), rects.len()), (70, 70));
     }
 
-    /// At the 20 Mbit/s bound the credit builds up to the byte cap's 256 KiB a period.
+    /// Under a 20 Mbit/s bound, at the 4 Mbit/s start, the credit builds up to half a second of
+    /// the target, 250,000 bytes, just under the byte cap's 256 KiB.
     #[cfg(not(feature = "tiles-off"))]
     #[test]
-    fn at_the_20_mbit_bound_the_credit_reaches_the_byte_cap() {
+    fn at_the_4_mbit_start_the_credit_stops_at_half_a_second_of_it() {
         let script = vec![
             (0, start10(1)),
             (10_000, ack(0, 0)),
@@ -2582,7 +2611,65 @@ mod tests {
         let mut t = damaged(0, Some(vec![]), script);
         assert_eq!(run(&mut t), Ok(true));
         assert_eq!(tile_rows(&written(&mut t.a)).len(), 1, "the screen refined");
-        assert_eq!(t.a.refine_credit, REFINE_BYTES_PER_TICK as i64);
+        assert_eq!(t.a.refine_credit, 250_000);
+    }
+
+    /// At 250 kbit/s the credit stops at half a second of the target, 15,625 bytes, and a tile
+    /// bigger than that still goes.
+    #[cfg(not(feature = "tiles-off"))]
+    #[test]
+    fn at_the_floor_the_credit_stops_at_half_a_second_of_the_target() {
+        let start = start_with(1, Codec::Vp9, 250_000, 30);
+        let script = vec![(0, start), (10_000, ack(0, 0)), (3_000_000, shutdown())];
+        let mut t = damaged(0, Some(vec![]), script);
+        t.a.src.size.set((128, 128));
+        t.a.src.random = true;
+        assert_eq!(run(&mut t), Ok(true));
+        assert_eq!(tile_rows(&written(&mut t.a)).len(), 4, "the screen refined");
+        assert_eq!(t.a.refine_credit, 15_625);
+    }
+
+    /// The rectangle at (0, 0) changes before every capture and goes as video, each frame acked
+    /// 150 ms after it is sent, so one is always in flight. A rectangle changed once elsewhere
+    /// is still refined 500 ms after its change, citing the frame then in flight, and the
+    /// rectangle at (0, 0) never is.
+    #[cfg(not(feature = "tiles-off"))]
+    #[test]
+    fn a_change_is_refined_while_other_video_is_always_in_flight() {
+        let mut script = vec![(0, start10(1))];
+        script.extend((0..12).map(|k| (k * 100_000 + 150_000, ack(k, 0))));
+        script.push((900_001, shutdown()));
+        let mut t = damaged(0, None, script);
+        t.a.src.size.set((640, 128));
+        t.a.src.noisy = true;
+        let b = Rect {
+            x: 300,
+            y: 70,
+            w: 8,
+            h: 8,
+        };
+        t.a.src.once = vec![(250_000, b)];
+        assert_eq!(run(&mut t), Ok(true));
+        let rows = tile_rows(&written(&mut t.a));
+        let at = |x, y| {
+            rows.iter()
+                .filter(|r| (r.2, r.3) == (x, y))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(256, 64), [&(rows.len() as u64 - 1, 7, 256, 64, 64, 64)]);
+        assert!(at(0, 0).is_empty(), "{rows:?}");
+        assert_eq!(rows.len(), 19, "the keyframe's other tiles at 500 ms");
+    }
+
+    /// A keyframe in flight covers the screen: nothing is refined until it is acked.
+    #[cfg(not(feature = "tiles-off"))]
+    #[test]
+    fn a_keyframe_in_flight_holds_refinement_until_its_ack() {
+        let script = || vec![(0, start10(1)), (700_000, ack(0, 0))];
+        let (early, _) = run_until(699_999, (64, 32), false, vec![], script());
+        assert!(tile_rows(&early).is_empty(), "not under the keyframe");
+        let (got, _) = run_until(800_001, (64, 32), false, vec![], script());
+        assert_eq!(tile_rows(&got), [(0, 0, 0, 0, 64, 32)]);
     }
 
     /// With `tiles-off` the floor's noise screen gets no tile.
