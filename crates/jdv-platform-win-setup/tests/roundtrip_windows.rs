@@ -376,7 +376,7 @@ fn the_windows_round_trip() {
     let copy = protected_copy(&source);
     assert!(tool("icacls.exe", &[utf8(&copy.0), "/grant", "*S-1-5-32-545:(OI)(CI)W", "/Q"]).0, "grant Users write");
     let ask = ["--self-signed-ok", "--remote-address", &scope()];
-    refused_with(&copy.0, &ask, "a source folder Users may write", "is writable by S-1-5-32-545");
+    refused_with(&copy.0, &ask, "a source folder Users may write", r"is writable by BUILTIN\Users (S-1-5-32-545)");
 
     // A source file owned by a standard user, its access list admin-only (inherited from the protected copy):
     let copy = protected_copy(&source);
@@ -385,7 +385,7 @@ fn the_windows_round_trip() {
     assert!(tool("net.exe", &["user", &user, &password, "/add"]).0, "a standard user");
     let result = std::panic::catch_unwind(|| {
         set_owner(&copy.0.join("jdvd.exe"), &user, false);
-        refused_with(&copy.0, &ask, "a source file owned by a user", "jdvd.exe is owned by");
+        refused_with(&copy.0, &ask, "a source file owned by a user", &format!(r"jdvd.exe is owned by {}\{user} (S-1-5-21-", std::env::var("COMPUTERNAME").unwrap_or_default()));
     });
     tool("net.exe", &["user", &user, "/delete"]);
     assert!(result.is_ok(), "icacls /setowner to a standard user, or the refusal, failed (its message is above)");

@@ -54,10 +54,23 @@ pub fn writers(owner: Principal, dacl: Option<&[Ace]>) -> Security {
     Security { owner, writers, owner_rights_withhold_write_dac: rights && !rights_dac, readers }
 }
 
+/// `s` with its owner and each writer that is another principal's SID named by `lookup` (`DOMAIN\name`, or the
+/// local name), the SID kept after it in brackets; a SID `lookup` can't name stays alone. Readers are never printed,
+/// so never looked up.
+#[rustfmt::skip]
+pub fn name_accounts(mut s: Security, mut lookup: impl FnMut(&str) -> Option<String>) -> Security {
+    let mut name = |p: &mut Principal| if let Principal::Other(sid) = p && sid.starts_with("S-1-") && let Some(account) = lookup(sid) {
+        *sid = format!("{account} ({sid})");
+    };
+    name(&mut s.owner);
+    s.writers.iter_mut().for_each(|w| name(&mut w.principal));
+    s
+}
+
 #[cfg(test)]
 #[rustfmt::skip]
 mod tests {
-    use super::{Ace, principal, writers};
+    use super::{Ace, name_accounts, principal, writers};
     use crate::system::{Principal, Principal::Other, Writer};
 
     fn ace(kind: u8, inherit_only: bool, mask: u32, sid: &str) -> Ace { Ace { kind, inherit_only, mask, sid: sid.into() } }
@@ -92,5 +105,25 @@ mod tests {
         assert!(!writers(owner.clone(), Some(&[ace(0, false, 0x4_0000, "S-1-3-4")])).owner_rights_withhold_write_dac);
         let s = writers(owner, Some(&[ace(0, true, 0x1200a9, "S-1-3-4")]));
         assert!(!s.owner_rights_withhold_write_dac && s.writers.is_empty());
+    }
+
+    /// A refusal names the account beside its SID, as `LookupAccountSidW` gives it; a SID it can't name stays alone.
+    #[test]
+    fn an_owner_or_a_writer_is_named_beside_its_sid() {
+        let (admin, user) = ("S-1-5-21-1-2-3-500", "S-1-5-21-1-2-3-1001");
+        let mut asked = Vec::new();
+        let lookup = |sid: &str| { asked.push(sid.to_owned()); (sid == admin || sid == "S-1-5-32-545").then(|| if sid == admin { r"EXAMPLE\Administrator" } else { r"BUILTIN\Users" }.to_owned()) };
+        let aces = [ace(0, false, 0x1f01ff, "S-1-5-18"), ace(0, false, 0x2, "S-1-5-32-545"), ace(0, false, 0x2, user),
+            ace(0, false, 0x1200a9, "S-1-5-11"), ace(9, false, 0, "")];
+        let s = name_accounts(writers(Other(admin.into()), Some(&aces)), lookup);
+        assert_eq!(s.owner, Other(r"EXAMPLE\Administrator (S-1-5-21-1-2-3-500)".into()));
+        assert_eq!(s.writers, [who(Principal::System, false), who(Other(r"BUILTIN\Users (S-1-5-32-545)".into()), false),
+            who(Other(user.into()), false), who(Other("an entry of type 9".into()), false)]);
+        assert_eq!(s.readers, [Other("S-1-5-11".into())], "a reader is never looked up");
+        assert_eq!(asked, [admin, "S-1-5-32-545", user], "only another principal's SID is looked up");
+        let refused = crate::plan::refuse_writable(r"C:\ProgramData\JollyDV\log\jdvd.log", &s).unwrap_err().to_string();
+        assert_eq!(refused, r"C:\ProgramData\JollyDV\log\jdvd.log is owned by EXAMPLE\Administrator (S-1-5-21-1-2-3-500), not by SYSTEM, Administrators or TrustedInstaller");
+        let none = name_accounts(writers(Other("(none)".into()), None), |_| Some("never".into()));
+        assert_eq!((none.owner, &none.writers[0].principal), (Other("(none)".into()), &Other("everyone (a NULL access list)".into())));
     }
 }

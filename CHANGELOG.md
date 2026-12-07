@@ -10,8 +10,11 @@ All notable changes to JollyDV are listed here. To install it, see
 - `jdvd` no longer logs the session agent's once-a-second `RATE` and `AUDIO` statistics as warnings: they appear
   only with `JDV_LOG=debug`. The agent's own warnings are still logged.
 - `jdvd` logs a line at start when `--clipboard off` or `--file-transfer off` is set.
-
-
+- On Windows, when the installer refuses a file or folder for its owner or for an account that can write it, the
+  message names that account beside its SID, for example `EXAMPLE\Administrator (S-1-5-21-…-500)`, instead of the
+  SID alone. INSTALL.md says how to give a kept data directory back to Administrators.
+- `jdv-setup.exe` no longer looks for any DLL in the folder it runs from. It imported `newdev.dll`, whose own DLLs
+  were still looked for there first; it now loads `newdev.dll` from System32 when it installs the virtual display.
 
 ### Web client
 
