@@ -1006,6 +1006,9 @@ async fn main() -> std::io::Result<()> {
         let line = lifecycle::quota_line(&cfg.lifecycle.file_quota);
         ::log::info!(target: "jdv::file", "{line}");
     }
+    for line in lifecycle::off_lines(&cfg.lifecycle) {
+        ::log::info!("{line}");
+    }
     // jdvd runs the worker as root, so only a file root alone can change will do.
     #[cfg(unix)]
     if let Some(why) = worker_refusal(&worker) {
@@ -1987,6 +1990,25 @@ mod tests {
         assert_eq!(
             lifecycle::quota_line(&QuotaLimits::new(3, 2).unwrap()),
             "file quota: 3 transfers and 2 GiB per session per rolling hour"
+        );
+    }
+
+    /// With `--clipboard off` or `--file-transfer off` the start log says so; on, it says nothing more.
+    #[test]
+    fn off_lines_name_what_is_off() {
+        let on = lifecycle::Config::default();
+        assert!(lifecycle::off_lines(&on).is_empty());
+        let off = lifecycle::Config {
+            clipboard: false,
+            file_transfer: false,
+            ..on
+        };
+        assert_eq!(
+            lifecycle::off_lines(&off),
+            [
+                "clipboard off (--clipboard off): no clipboard text is relayed either way",
+                "file transfer off (--file-transfer off): every upload and download is refused",
+            ]
         );
     }
 

@@ -64,6 +64,18 @@ pub fn quota_line(l: &QuotaLimits) -> String {
     )
 }
 
+/// jdvd's start lines for the relays `--clipboard off` and `--file-transfer off` turn off; none for those on.
+pub fn off_lines(c: &Config) -> Vec<&'static str> {
+    let mut lines = Vec::new();
+    if !c.clipboard {
+        lines.push("clipboard off (--clipboard off): no clipboard text is relayed either way");
+    }
+    if !c.file_transfer {
+        lines.push("file transfer off (--file-transfer off): every upload and download is refused");
+    }
+    lines
+}
+
 /// jdv_proto's two codec enums have no conversion.
 fn media_codec(c: ctl::Codec) -> Codec {
     match c {

@@ -289,8 +289,8 @@ jdvd).
   excess is drained and dropped, with one warning a minute on `jdv::agent`, `[<id>] N agent stderr lines
   suppressed`. Lines are capped at 1 KiB
   and logged to their own target (`jdv::agent`), with control characters and invalid UTF-8 escaped. That way a
-  hostile agent can't flood root's log or hide jdvd's own audit lines. Lines starting `HOP ` (the latency trace at
-  `JDV_LOG=debug`) have a budget of their own: 120 lines a second, a burst of 240 and 16 MiB an hour (two monitors at
+  hostile agent can't flood root's log or hide jdvd's own audit lines. Lines starting `HOP `, `RATE ` or `AUDIO `
+  (the latency trace and the once-a-second statistics, logged only at `JDV_LOG=debug`) have a budget of their own: 120 lines a second, a burst of 240 and 16 MiB an hour (two monitors at
   the 60 fps ceiling), counted with the suppressed lines when over it.
 
 ## 3. Messages
