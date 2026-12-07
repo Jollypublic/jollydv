@@ -3,7 +3,7 @@
 All notable changes to JollyDV are listed here. To install it, see
 [docs/INSTALL.md](docs/INSTALL.md). To use it, see [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
-## v0.2.0 (unreleased)
+## v0.2.0 (7 Dec 2026)
 
 This is the v0.2.0 release. The entries here are the changes since v0.2.0-rc.1; the [changelog](CHANGELOG.md)'s
 pre-release sections, v0.2.0-beta.1 to v0.2.0-rc.1, list the earlier ones.
