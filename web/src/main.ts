@@ -170,7 +170,8 @@ export async function mount(env: MountEnv): Promise<void> {
   const audioHook = () => {
     const m = player?.metrics();
     return {
-      offered, running: player?.running() ?? false, played: m?.played ?? 0, underruns: m?.underruns ?? 0,
+      // `running`: sound is on its way, so false on a host that offers none whatever the context's state.
+      offered, running: offered && (player?.running() ?? false), played: m?.played ?? 0, underruns: m?.underruns ?? 0,
       reanchors: m?.reanchors ?? 0, gaps: m?.gaps ?? 0, level: player?.level() ?? 0,
       latency_us: measured.latency_us, skew_us: measured.skew_us,
     };

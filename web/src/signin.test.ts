@@ -86,6 +86,19 @@ test("logo.svg: presentation attributes only, nothing the CSP or an <img> would 
   }
 });
 
+// The page declares its own icon, so the browser asks for no /favicon.ico (which jdvd doesn't have).
+test("index.html declares /favicon.svg as its icon, and the bundle has it", () => {
+  const links = [...read("index.html").matchAll(/<link [^>]*rel="icon"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(links.length, 1);
+  assert.match(links[0]!, /href="\/favicon\.svg"/);
+  assert.match(links[0]!, /type="image\/svg\+xml"/);
+  const icon = read("public/favicon.svg");
+  assert.match(icon, /^<svg [^>]*viewBox="0 0 64 64"/);
+  for (const bad of ["<script", "<style", "style=", "<text", "href"]) {
+    assert.ok(!icon.includes(bad), `favicon.svg has ${bad}`);
+  }
+});
+
 // ---- the sign-in card (fake DOM) ----
 class El {
   children: El[] = [];

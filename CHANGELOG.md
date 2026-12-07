@@ -3,6 +3,16 @@
 All notable changes to JollyDV are listed here. To install it, see
 [docs/INSTALL.md](docs/INSTALL.md). To use it, see [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
+## v0.2.0-rc.2 (unreleased)
+
+- A Windows host's `jdvd` offers the page no sound, whatever `--audio` says: the Sound control is off and the page's
+  audio state no longer says sound is offered and running. Its `--help` says the flag has no effect there.
+
+### Web client
+
+- The page declares its own icon, so the browser no longer asks for a `/favicon.ico` the server doesn't have and logs
+  no error on the sign-in page.
+
 ## v0.2.0-rc.1 (unreleased)
 
 - `jdvd` logs a warning at start for each `--trusted-source` range wider than a /8 (IPv4) or a /32 (IPv6), naming
