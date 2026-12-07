@@ -3,7 +3,10 @@
 All notable changes to JollyDV are listed here. To install it, see
 [docs/INSTALL.md](docs/INSTALL.md). To use it, see [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
-## v0.2.0-rc.2 (unreleased)
+## v0.2.0 (unreleased)
+
+This is the v0.2.0 release. The entries here are the changes since v0.2.0-rc.1; the [changelog](CHANGELOG.md)'s
+pre-release sections, v0.2.0-beta.1 to v0.2.0-rc.1, list the earlier ones.
 
 - `jdvd` logs a line at start when `--clipboard off` or `--file-transfer off` is set.
 - Text and images that stop moving turn sharp again sooner on slow or lossy links. The lossless refresh of a

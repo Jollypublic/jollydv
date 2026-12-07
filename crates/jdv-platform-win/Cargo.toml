@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-jdv-proto = { version = "0.2.0-rc.1", path = "../jdv-proto" } # userfile_plan (file_name::suffixed)
+jdv-proto = { version = "0.2.0", path = "../jdv-proto" } # userfile_plan (file_name::suffixed)
 zeroize = "1" # logon (the password's writes the compiler cannot remove)
 
 # Only the features holding the Win32 calls the modules' doc comments name; `cargo doc --target

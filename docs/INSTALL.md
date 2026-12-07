@@ -22,8 +22,8 @@ sudo apt update
 sudo apt install ./jollydv_<version>_amd64.deb
 ```
 
-The file's name carries the release's version: the release candidate's is `jollydv_0.2.0-rc.1_amd64.deb`. The package
-inside it is version `0.2.0~rc.1`, which is what `dpkg -l jollydv` shows.
+The file's name carries the release's version: this release's is `jollydv_0.2.0_amd64.deb`. The package inside it is
+version `0.2.0`, which is what `dpkg -l jollydv` shows.
 
 0.2.0-beta.2 recommended `firefox`, which on Ubuntu installs a snap. If an install of it stopped with an error from
 `firefox`, run `sudo apt remove firefox`, then install this release as above.
@@ -500,7 +500,7 @@ sudo apt install ./jollydv_<version>_amd64.deb
   self-signed pair, and the start after you set `--listen` makes another, because the names change. So note the
   fingerprint after your last change of `--listen`, not before; browsers warn again for each new pair.
 - **Over an internal development build.** Development builds are versioned `0.2.0~git…`, or a release's version
-  followed by `~git…`. Each sorts below `0.2.0~rc.1`, so apt upgrades it as it upgrades an earlier release.
+  followed by `~git…`. Each sorts below `0.2.0`, so apt upgrades it as it upgrades an earlier release.
 
 Remove the package over SSH, **never from inside a JollyDV session**. The removal ends that session, and the removal with
 it.
@@ -648,7 +648,7 @@ provider's change. Do not open port 8443 to the whole internet.
 - Windows 11 (24H2 and later) is not known to be broken and is untested. The installer says "untested" and goes on.
   Smart App Control, if it is on, blocks unsigned code there (see the closing notes).
 - ARM64 is not supported.
-- Browsers: tested in Chrome; Edge (Chromium) is expected to work but not tested in this pre-release. The preview
+- Browsers: tested in Chrome; Edge (Chromium) is expected to work but not tested in this release. The preview
   streams H.264 only. Firefox gets it when its test decode of H.264 passes, but H.264 is unreliable there and
   untested on a Windows host: use Chrome.
 - No sound and no WebTransport on a Windows host, and one connection at a time: a new one takes over.

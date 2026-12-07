@@ -16,4 +16,4 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-jdv-proto = { version = "0.2.0-rc.1", path = "../jdv-proto" }
+jdv-proto = { version = "0.2.0", path = "../jdv-proto" }
