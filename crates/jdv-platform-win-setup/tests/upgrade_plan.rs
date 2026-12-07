@@ -22,8 +22,8 @@ const OLD: &str = r"web\assets\old.js";
 #[rustfmt::skip]
 fn at(dir: &str, rel: &str) -> String { format!(r"{dir}\{rel}") }
 
-/// An extracted 0.2.0 zip at `SRC`, and 0.1.0 installed with `SCOPE`, OpenH264 as `openh264` records it and the
-/// service's SID type unrestricted.
+/// An extracted zip at `SRC`, and 0.1.0 installed from it with `SCOPE`, OpenH264 as `openh264` records it and the
+/// service's SID type unrestricted; OpenH264's file there when on.
 #[rustfmt::skip]
 fn machine(openh264: Record) -> Machine {
     let mut m = Machine::clean();
@@ -40,10 +40,12 @@ fn machine(openh264: Record) -> Machine {
         m.dir(&at(DIR, d), admin_only());
         records.push(Record::Dir(at(DIR, d)));
     }
+    // Each shipped file as the zip has it, so the same build again finds nothing to repair.
     for f in files.iter().chain([&OLD]) {
-        m.file(&at(DIR, f), "0.1.0", admin_only());
+        m.file(&at(DIR, f), f, admin_only());
         records.push(Record::File(at(DIR, f)));
     }
+    if let Record::OpenH264 { on: true, sha256: Some(pin) } = &openh264 { m.file(&at(DIR, "openh264.dll"), pin, admin_only()); }
     m.dir(DATA, admin_only());
     records.extend([
         Record::Dir(DATA.into()), Record::Service("jdvd".into()), Record::Rule("jollydv-tcp-8443-in".into()),
@@ -255,6 +257,78 @@ fn a_reconfigure_with_nothing_to_change_has_no_step() {
     assert_eq!(steps(machine(on), &o), Vec::new(), "the same values given");
 }
 
+/// The same build again repairs what is gone or changed on the machine, whatever the manifest records: a missing or
+/// changed file is written again from the zip, and nothing else is; then a run again has nothing to change.
+#[test]
+#[rustfmt::skip]
+fn the_same_build_again_writes_back_a_missing_or_changed_file() {
+    let mut m = machine(off());
+    m.entries.remove(&at(DIR, "jdvd.exe"));
+    m.file(&at(DIR, r"web\index.html"), "changed", admin_only());
+    let mut f = Fake::new(m);
+    let obs = plan::observe(&mut f, SRC).expect("observe");
+    let mut manifest = obs.manifest.clone().expect("a manifest");
+    let s = plan::upgrade(&obs, &manifest, &opts("0.1.0")).expect("a plan");
+    let written: Vec<&Step> = s.iter().filter(|s| matches!(s, Step::WriteFile { .. })).collect();
+    assert_eq!(written, [&Step::WriteFile { from: at(SRC, "jdvd.exe"), to: at(DIR, "jdvd.exe") },
+        &Step::WriteFile { from: at(SRC, r"web\index.html"), to: at(DIR, r"web\index.html") }], "{s:?}");
+    assert!(s[0] == Step::StopService && s.last() == Some(&Step::StartService), "{s:?}");
+    assert!(!s.iter().any(|s| matches!(s, Step::DeleteFile { .. })), "{s:?}");
+    assert_eq!(plan::run(&s, &mut f, &mut manifest), Outcome::Done);
+    assert_eq!(f.machine.file_text(&at(DIR, "jdvd.exe")), Some("jdvd.exe"));
+    assert_eq!(steps(f.machine, &opts("0.1.0")), Vec::new());
+}
+
+/// The same build again creates a deleted service, with no stop first, and adds a deleted rule; a service or a rule
+/// changed by hand is set back, the rule removed and added again. Then a run again has nothing to change.
+#[test]
+#[rustfmt::skip]
+fn the_same_build_again_puts_back_the_service_the_rule_and_the_key() {
+    let line = args::command_line(DIR, DATA, &[OK.into()]);
+    let rule = Step::AddRule { program: at(DIR, "jdvd.exe"), scope: Scope::List(vec![SCOPE.into()]) };
+    let key = Step::WriteUninstallKey { version: "0.1.0".into(), commit: "abc1234".into(), install_dir: DIR.into() };
+    for (gone, want) in [(true, vec![Step::CreateService { command_line: line.clone() }, rule.clone(), key.clone()]),
+                         (false, vec![Step::ReconfigureService { command_line: line.clone() }, Step::RemoveRule, rule.clone(), key.clone()])] {
+        let mut m = machine(off());
+        if gone {
+            (m.service, m.rule, m.uninstall_key) = (None, None, None);
+        } else {
+            m.service.as_mut().expect("the service").command_line = format!("{line} --evil");
+            m.rule.as_mut().expect("the rule").enabled = false;
+            m.uninstall_key = Some(("0.0.9".into(), DIR.into()));
+        }
+        let mut f = Fake::new(m);
+        let obs = plan::observe(&mut f, SRC).expect("observe");
+        let mut manifest = obs.manifest.clone().expect("a manifest");
+        let s = plan::upgrade(&obs, &manifest, &opts("0.1.0")).expect("a plan");
+        assert!(want.iter().all(|w| s.contains(w)), "{s:?}");
+        assert_eq!(s.contains(&Step::StopService), f.machine.service.is_some(), "{s:?}");
+        assert!(!s.iter().any(|s| matches!(s, Step::WriteFile { .. } | Step::UpdateRule { .. })), "{s:?}");
+        assert_eq!(plan::run(&s, &mut f, &mut manifest), Outcome::Done);
+        assert!(f.machine.service.as_ref().is_some_and(|s| s.running && s.command_line == line));
+        assert!(f.machine.rule.as_ref().is_some_and(|r| r.enabled));
+        assert_eq!(steps(f.machine, &opts("0.1.0")), Vec::new());
+    }
+}
+
+/// OpenH264 recorded on, its file gone: the same build again fetches it again.
+#[test]
+fn the_same_build_again_fetches_a_missing_openh264() {
+    let on = || Record::OpenH264 {
+        on: true,
+        sha256: Some(OPENH264_PIN.into()),
+    };
+    let o = Options {
+        openh264: true,
+        ..opts("0.1.0")
+    };
+    let target = at(DIR, "openh264.dll");
+    let mut m = machine(on());
+    assert_eq!(steps(m.clone(), &o), Vec::new());
+    m.entries.remove(&target);
+    assert!(steps(m, &o).contains(&Step::EnableOpenH264 { target }));
+}
+
 #[test]
 #[rustfmt::skip]
 fn a_reconfigure_writes_no_file_and_reconfigures_in_place() {
@@ -402,8 +476,13 @@ mod virtual_display {
         m.file(MANIFEST, &manifest.to_text().expect("a manifest"), admin_only());
         m
     }
-    /// `trusted()` as an undo that failed part-way left it: Off recorded, every item still there and recorded.
-    fn leftover() -> Machine { edited(trusted(), |r| r.iter_mut().for_each(|x| if matches!(x, Record::Vdd { .. }) { *x = OFF })) }
+    /// `trusted()` as an undo that failed part-way left it: Off recorded, every item still there and recorded, the
+    /// service reconfigured without the mode.
+    fn leftover() -> Machine {
+        let mut m = edited(trusted(), |r| r.iter_mut().for_each(|x| if matches!(x, Record::Vdd { .. }) { *x = OFF }));
+        m.service.as_mut().expect("the service").command_line = line(false);
+        m
+    }
 
     /// The four transitions, each with the service stopped first and started last.
     #[test]

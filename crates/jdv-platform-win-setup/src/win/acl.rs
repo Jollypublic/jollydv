@@ -12,7 +12,7 @@ use windows::Win32::Security::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::core::{BOOL, Owned, PCWSTR, PWSTR, w};
 
-use crate::access::{Ace, name_accounts, principal, writers};
+use crate::access::{Ace, principal, writers};
 use crate::system::{DirAccess, Security, SysResult, SystemError, Walk, vdd_dir_seen};
 
 /// The descriptors: owner Administrators, protected, one entry per principal inherited by everything inside.
@@ -181,7 +181,7 @@ pub fn read(path: &str) -> SysResult<Option<(u32, Security)>> {
     let _free = unsafe { Owned::new(HLOCAL(sd.0)) };
     // SAFETY: the owner is NULL or a SID in the live descriptor.
     let owner = principal(&unsafe { sid_text(owner, path) }?);
-    if dacl.is_null() { return Ok(Some((attributes, name_accounts(writers(owner, None), account)))); }
+    if dacl.is_null() { return Ok(Some((attributes, writers(owner, None)))); }
     let mut aces = Vec::new();
     // SAFETY: a non-NULL ACL in the live descriptor.
     for index in 0..u32::from(unsafe { (*dacl).AceCount }) {
@@ -199,7 +199,7 @@ pub fn read(path: &str) -> SysResult<Option<(u32, Security)>> {
             }
         });
     }
-    Ok(Some((attributes, name_accounts(writers(owner, Some(&aces)), account))))
+    Ok(Some((attributes, writers(owner, Some(&aces)))))
 }
 
 /// `dir` and everything below it, each with its owner and writers, never entering a reparse point; and every reparse
@@ -226,10 +226,11 @@ pub fn walk(dir: &str) -> SysResult<Walk> {
     Ok((objects, reparse))
 }
 
-/// The account a SID's text names, `DOMAIN\name` (the local name alone when there is no domain), for a refusal to
-/// print beside the SID; `None` when either call fails, a SID no account maps to (1332) included.
+/// The account a SID's text names, `DOMAIN\name` (the local name alone when there is no domain), for a message to
+/// print beside the SID (`access::principal_name`); `None` when either call fails, a SID no account maps to (1332)
+/// included.
 #[rustfmt::skip]
-fn account(sid: &str) -> Option<String> {
+pub(crate) fn account(sid: &str) -> Option<String> {
     let text: Vec<u16> = sid.encode_utf16().chain([0]).collect();
     let mut psid = PSID::default();
     // SAFETY: `text` is NUL-terminated UTF-16 that outlives the call; `psid` is a live local the call writes.

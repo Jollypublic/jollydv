@@ -183,6 +183,23 @@ fn a_source_writable_or_owned_by_others_refuses() {
     }
 }
 
+/// An install that nothing refuses looks up no account, however many objects name another principal; a refusal
+/// looks up the one it prints.
+#[test]
+#[rustfmt::skip]
+fn only_a_printed_principal_is_looked_up() {
+    use std::sync::{Arc, Mutex};
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&asked);
+    jdv_platform_win_setup::access::set_account_lookup(move |sid: &str| { log.lock().unwrap().push(sid.to_owned()); Some(r"EXAMPLE\someone".into()) });
+    let readable = |m: &mut Machine| m.entries.iter_mut().filter(|(p, _)| p.starts_with(SRC)).for_each(|(_, e)| e.security.readers.push(user()));
+    let (_, result) = plan_on(with(readable), &opts());
+    assert!(result.is_ok() && asked.lock().unwrap().is_empty(), "{result:?} {:?}", asked.lock().unwrap());
+    let r = refused(with(|m| { readable(m); m.entries.get_mut(&at(SRC, "jdvd.exe")).unwrap().security = writable_by(USER, false); }), &opts(), USER);
+    assert!(r.to_string().contains(&format!(r"EXAMPLE\someone ({USER})")), "{r}");
+    assert_eq!(*asked.lock().unwrap(), [USER]);
+}
+
 #[test]
 fn an_inherit_only_entry_for_another_principal_is_accepted() {
     let m = with(|m| m.entries.get_mut(SRC).unwrap().security = writable_by(USERS, true));

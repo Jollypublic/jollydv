@@ -3,6 +3,9 @@
 //! Pure, so the Linux suite tests it; `win/acl.rs` decodes a descriptor's entries into [`Ace`]s and calls
 //! [`writers`].
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use crate::system::{Principal, Security, Writer};
 
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
@@ -54,23 +57,49 @@ pub fn writers(owner: Principal, dacl: Option<&[Ace]>) -> Security {
     Security { owner, writers, owner_rights_withhold_write_dac: rights && !rights_dac, readers }
 }
 
-/// `s` with its owner and each writer that is another principal's SID named by `lookup` (`DOMAIN\name`, or the
-/// local name), the SID kept after it in brackets; a SID `lookup` can't name stays alone. Readers are never printed,
-/// so never looked up.
+/// Names an account SID for a message: `DOMAIN\name`, or the local name; `None` when it can't.
+type Lookup = Box<dyn FnMut(&str) -> Option<String>>;
+
+/// The lookup set for this thread (`None`: the platform's), and what it gave each SID so far.
+type Names = (Option<Lookup>, HashMap<String, Option<String>>);
+
+thread_local! {
+    static NAMES: RefCell<Names> = RefCell::new((None, HashMap::new()));
+}
+
+/// Sets the lookup [`principal_name`] uses on this thread, in place of the platform's, and forgets earlier answers.
+pub fn set_account_lookup(lookup: impl FnMut(&str) -> Option<String> + 'static) {
+    NAMES.with_borrow_mut(|n| *n = (Some(Box::new(lookup)), HashMap::new()));
+}
+
+#[cfg(windows)]
+fn platform(sid: &str) -> Option<String> {
+    crate::win::account(sid)
+}
+
+#[cfg(not(windows))]
+fn platform(_: &str) -> Option<String> {
+    None
+}
+
+/// A principal as a message prints it. Another principal's SID is named by the lookup beside it in brackets, looked up
+/// only here, so only for what is printed, and once per SID: a domain SID's lookup can wait on a domain controller. A
+/// SID the lookup can't name stays alone.
 #[rustfmt::skip]
-pub fn name_accounts(mut s: Security, mut lookup: impl FnMut(&str) -> Option<String>) -> Security {
-    let mut name = |p: &mut Principal| if let Principal::Other(sid) = p && sid.starts_with("S-1-") && let Some(account) = lookup(sid) {
-        *sid = format!("{account} ({sid})");
+pub fn principal_name(p: &Principal) -> String {
+    let sid = match p {
+        Principal::System => return "SYSTEM".into(), Principal::Administrators => return "Administrators".into(),
+        Principal::TrustedInstaller => return "TrustedInstaller".into(), Principal::Other(s) if !s.starts_with("S-1-") => return s.clone(),
+        Principal::Other(sid) => sid,
     };
-    name(&mut s.owner);
-    s.writers.iter_mut().for_each(|w| name(&mut w.principal));
-    s
+    let account = NAMES.with_borrow_mut(|(lookup, seen)| seen.entry(sid.clone()).or_insert_with(|| lookup.as_mut().map_or_else(|| platform(sid), |f| f(sid))).clone());
+    account.map_or_else(|| sid.clone(), |a| format!("{a} ({sid})"))
 }
 
 #[cfg(test)]
 #[rustfmt::skip]
 mod tests {
-    use super::{Ace, name_accounts, principal, writers};
+    use super::{Ace, principal, principal_name, writers};
     use crate::system::{Principal, Principal::Other, Writer};
 
     fn ace(kind: u8, inherit_only: bool, mask: u32, sid: &str) -> Ace { Ace { kind, inherit_only, mask, sid: sid.into() } }
@@ -108,22 +137,26 @@ mod tests {
     }
 
     /// A refusal names the account beside its SID, as `LookupAccountSidW` gives it; a SID it can't name stays alone.
+    /// Reading the access list looks nothing up; a message looks up what it prints, each SID once.
     #[test]
     fn an_owner_or_a_writer_is_named_beside_its_sid() {
+        use std::{cell::RefCell, rc::Rc};
         let (admin, user) = ("S-1-5-21-1-2-3-500", "S-1-5-21-1-2-3-1001");
-        let mut asked = Vec::new();
-        let lookup = |sid: &str| { asked.push(sid.to_owned()); (sid == admin || sid == "S-1-5-32-545").then(|| if sid == admin { r"EXAMPLE\Administrator" } else { r"BUILTIN\Users" }.to_owned()) };
+        let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+        let log = Rc::clone(&asked);
+        super::set_account_lookup(move |sid: &str| { log.borrow_mut().push(sid.to_owned()); (sid == admin || sid == "S-1-5-32-545").then(|| if sid == admin { r"EXAMPLE\Administrator" } else { r"BUILTIN\Users" }.to_owned()) });
         let aces = [ace(0, false, 0x1f01ff, "S-1-5-18"), ace(0, false, 0x2, "S-1-5-32-545"), ace(0, false, 0x2, user),
             ace(0, false, 0x1200a9, "S-1-5-11"), ace(9, false, 0, "")];
-        let s = name_accounts(writers(Other(admin.into()), Some(&aces)), lookup);
-        assert_eq!(s.owner, Other(r"EXAMPLE\Administrator (S-1-5-21-1-2-3-500)".into()));
-        assert_eq!(s.writers, [who(Principal::System, false), who(Other(r"BUILTIN\Users (S-1-5-32-545)".into()), false),
-            who(Other(user.into()), false), who(Other("an entry of type 9".into()), false)]);
-        assert_eq!(s.readers, [Other("S-1-5-11".into())], "a reader is never looked up");
-        assert_eq!(asked, [admin, "S-1-5-32-545", user], "only another principal's SID is looked up");
+        let s = writers(Other(admin.into()), Some(&aces));
+        assert!(asked.borrow().is_empty(), "nothing is looked up when the access list is read");
         let refused = crate::plan::refuse_writable(r"C:\ProgramData\JollyDV\log\jdvd.log", &s).unwrap_err().to_string();
         assert_eq!(refused, r"C:\ProgramData\JollyDV\log\jdvd.log is owned by EXAMPLE\Administrator (S-1-5-21-1-2-3-500), not by SYSTEM, Administrators or TrustedInstaller");
-        let none = name_accounts(writers(Other("(none)".into()), None), |_| Some("never".into()));
-        assert_eq!((none.owner, &none.writers[0].principal), (Other("(none)".into()), &Other("everyone (a NULL access list)".into())));
+        let named: Vec<String> = s.writers.iter().map(|w| principal_name(&w.principal)).collect();
+        assert_eq!(named, ["SYSTEM", r"BUILTIN\Users (S-1-5-32-545)", user, "an entry of type 9"]);
+        assert_eq!(principal_name(&Other(admin.into())), r"EXAMPLE\Administrator (S-1-5-21-1-2-3-500)");
+        assert_eq!(*asked.borrow(), [admin, "S-1-5-32-545", user], "only a printed SID, each once");
+        let none = writers(Other("(none)".into()), None);
+        assert_eq!((principal_name(&none.owner), principal_name(&none.writers[0].principal)), ("(none)".into(), "everyone (a NULL access list)".into()));
+        assert_eq!(asked.borrow().len(), 3, "a principal that isn't a SID is never looked up");
     }
 }
