@@ -19,7 +19,7 @@
 // `?codec=h264` and `?codec=vp9`; on `--host windows`, Chrome's two H.264 cases alone. supersede signs a second browser of the same kind in with the same account and checks the first is told
 // it was superseded while the second keeps the session. toolbar checks
 // the one JDV toolbar in both browsers: its corner, opacity and controls, the local pointer over it, a drag, and the
-// corner kept over a reload and a new sign-in. session, Chrome only
+// corner kept over a reload, which resumes the session without a sign-in. session, Chrome only
 // and last, runs one shell line in xfce4-terminal: the desktop must be a logind session of the jdv service with a
 // runtime directory, where the Firefox snap starts; XFCE's logout then ends it.
 // file-quota (Linux, Chrome only) needs a jdvd started with `--file-quota-transfers 3`, so only `--only file-quota`
@@ -354,8 +354,7 @@ async function run(name: Name, browserName: string, pw: typeof import("playwrigh
       await cornerIs(page, "drag", "top-left");
       await paced();
       await page.reload();
-      await signIn(page, c);
-      await firstFrame(page);
+      await firstFrame(page); // the tab's token resumes the session: no sign-in card
       await cornerIs(page, "after reload", "top-left");
     } finally { await browser.close(); }
   } else if (name === "files") {

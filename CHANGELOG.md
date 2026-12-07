@@ -9,6 +9,10 @@ All notable changes to JollyDV are listed here. To install it, see
 
 ### Web client
 
+- Reloading the page returns to the same desktop without a new sign-in, as a reconnect after a broken link does.
+  Before, a reload showed the sign-in page. A page that ended (sign-out, another window took the desktop, or the
+  server refused the sign-in) still shows the sign-in page after its reload, and so do a new, copied, reopened or
+  restored tab.
 - The page declares its own icon, so the browser no longer asks for a `/favicon.ico` the server doesn't have and logs
   no error on the sign-in page.
 

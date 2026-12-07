@@ -105,7 +105,10 @@ your account.
 - **Sign out** leaves the desktop. The desktop keeps running, with your programs and open files as you left them. Sign
   in again to return to it. The sign-in page then says: "You signed out. Your desktop should still be running: sign in
   to return to it."
-- **Closing the browser tab** does the same as signing out. Your desktop keeps running.
+- **Closing the browser tab** does the same as signing out. Your desktop keeps running. Reopening the closed tab, or
+  a browser that restores its tabs when it starts, shows the sign-in page.
+- **Reloading the page** does not sign you out: the tab returns to the same desktop without asking you to sign in, as
+  after a broken link (see [Reconnect](#reconnect)). A copy of the tab, or a new one, asks you to sign in.
 - **The desktop ends** when your administrator closes it, or when the idle timeout runs out, if your administrator set
   one. Unsaved work in the desktop is lost. The page returns to the sign-in page with a notice that starts with
   "Disconnected" and gives the reason in brackets.

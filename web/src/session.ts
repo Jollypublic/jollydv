@@ -240,6 +240,7 @@ export class Session {
         break;
       case "bye":
         if (m.reason === "superseded") {
+          this.o.storage.removeItem(TOKEN_KEY); // the page ends at the sign-in card; nothing resumes this token
           this.state = "superseded";
           this.notice = "superseded: this session was opened in another browser";
         } else {
