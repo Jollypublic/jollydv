@@ -33,21 +33,24 @@ pub enum Flag {
 /// The agent's standard input, output and error; `launch` maps it to `STARTUPINFOW`'s flag and its three handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StdHandles {
-    /// `STARTF_USESTDHANDLES` with three NULL handles: nothing of `jdvd`'s (spec/local-channel.md §1.2, "No standard
-    /// handles"). Without the flag the launch doesn't say what the child gets, and a child can be left with `jdvd`'s
-    /// handle values but, under the handle list, no handle behind them; a handle it opens later can get such a
-    /// value, and its `eprintln!` would then write into that file (#1790 item 1). A NULL one is "not present" to
-    /// Rust's std, or becomes the child's own windowless console's (Microsoft: `GetStdHandle`, "Attach/detach").
-    None,
+    /// `STARTF_USESTDHANDLES` with NULL input and output and the plan's stderr pipe as the error handle, the only
+    /// one of `jdvd`'s (spec/local-channel.md §1.2, "Standard handles"), which `jdvd` drains to its log. Without the
+    /// flag the launch doesn't say what the child gets, and a child can be left with `jdvd`'s handle values but,
+    /// under the handle list, no handle behind them; a handle it opens later can get such a value, and its
+    /// `eprintln!` would then write into that file (#1790 item 1). A NULL one is "not present" to Rust's std, or
+    /// becomes the child's own windowless console's (Microsoft: `GetStdHandle`, "Attach/detach").
+    ErrorOnly,
 }
 
-/// The agent's two pipe ends, as handle values in `jdvd`, which the child inherits with the same values.
+/// The agent's three pipe ends, as handle values in `jdvd`, which the child inherits with the same values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pipes {
     /// The end the agent reads from.
     pub read: usize,
     /// The end the agent writes to.
     pub write: usize,
+    /// The end the agent's standard error writes to.
+    pub stderr: usize,
 }
 
 /// What `jdvd` knows of its own process: its variables and the system directory (`GetSystemDirectoryW`).
@@ -69,8 +72,8 @@ pub struct Plan {
     pub environment: Vec<u16>,
     /// The install directory: the agent's own.
     pub current_dir: Vec<u16>,
-    /// The handle list: exactly the two pipe ends.
-    pub handles: [usize; 2],
+    /// The handle list: exactly the three pipe ends, its read end, its write end and its standard error.
+    pub handles: [usize; 3],
     /// The console session the child must run in.
     pub session: u32,
 }
@@ -81,7 +84,7 @@ pub enum PlanError {
     Relative,
     /// A path or a variable holds a NUL, or the path a quote, which no command line can carry.
     Unquotable,
-    /// A pipe end is null, a pseudo-handle, or the same as the other.
+    /// A pipe end is null, a pseudo-handle, or the same as another.
     Handles,
 }
 
@@ -134,7 +137,9 @@ pub fn plan(
         return Err(PlanError::Relative);
     }
     let real = |h: usize| (h as isize) > 0;
-    if !real(pipes.read) || !real(pipes.write) || pipes.read == pipes.write {
+    let ends = [pipes.read, pipes.write, pipes.stderr];
+    let distinct = ends[0] != ends[1] && ends[1] != ends[2] && ends[0] != ends[2];
+    if !ends.into_iter().all(real) || !distinct {
         return Err(PlanError::Handles);
     }
     let program: Vec<u16> = agent_path.encode_utf16().collect();
@@ -175,10 +180,10 @@ pub fn plan(
             Flag::CreateUnicodeEnvironment,
             Flag::CreateSuspended,
         ],
-        std_handles: StdHandles::None,
+        std_handles: StdHandles::ErrorOnly,
         environment,
         current_dir: wide(directory(agent_path)),
-        handles: [pipes.read, pipes.write],
+        handles: [pipes.read, pipes.write, pipes.stderr],
         session,
     })
 }
@@ -282,6 +287,7 @@ mod tests {
     const PIPES: Pipes = Pipes {
         read: 0x1a4,
         write: 0x1b8,
+        stderr: 0x1c0,
     };
 
     const OPENH264: &str = r"C:\Program Files\jdv\openh264.dll";
@@ -486,8 +492,8 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_gets_no_standard_handles() {
-        assert_eq!(ok().std_handles, StdHandles::None);
+    fn the_agents_only_standard_handle_is_its_stderr_pipe() {
+        assert_eq!(ok().std_handles, StdHandles::ErrorOnly);
     }
 
     #[test]
@@ -541,15 +547,27 @@ mod tests {
     }
 
     #[test]
-    fn the_handle_list_is_exactly_the_two_pipes() {
-        assert_eq!(ok().handles, [PIPES.read, PIPES.write]);
-        let bad = [(0, 8), (8, 8), (usize::MAX, 8), (8, usize::MAX - 1)];
-        for (read, write) in bad {
-            let pipes = Pipes { read, write };
+    fn the_handle_list_is_exactly_the_three_pipes() {
+        assert_eq!(ok().handles, [PIPES.read, PIPES.write, PIPES.stderr]);
+        let bad = [
+            (0, 8, 12),
+            (8, 8, 12),
+            (usize::MAX, 8, 12),
+            (8, usize::MAX - 1, 12),
+            (8, 12, 0),
+            (8, 12, 8),
+            (8, 12, 12),
+        ];
+        for (read, write, stderr) in bad {
+            let pipes = Pipes {
+                read,
+                write,
+                stderr,
+            };
             assert_eq!(
                 plan(AGENT, pipes, 3, &host(), OPENH264, None),
                 Err(PlanError::Handles),
-                "{read} {write}"
+                "{read} {write} {stderr}"
             );
         }
     }

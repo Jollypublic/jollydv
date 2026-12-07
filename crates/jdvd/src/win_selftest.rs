@@ -610,7 +610,7 @@ fn judge_launch(first: Option<u32>, then: Option<u32>, said: &str) -> Checked {
     let wants: Vec<String> = [first, then]
         .into_iter()
         .flatten()
-        .map(|s| format!("session={s} user={SYSTEM} inherited=2"))
+        .map(|s| format!("session={s} user={SYSTEM} inherited=3"))
         .collect();
     if line.name == "handles" && line.verdict == Verdict::Pass && wants.contains(&line.detail) {
         let show = |r: Option<u32>| r.map_or("none".to_owned(), |s| s.to_string());
@@ -1523,7 +1523,7 @@ mod tests {
     #[derive(PartialEq)]
     enum Fault {
         None,
-        ThreeHandles,
+        FourHandles,
         WrongNonce,
         /// The `handles` agent says nothing and never ends.
         Hang,
@@ -1805,7 +1805,7 @@ mod tests {
                 });
                 return Ok((Box::new(read), Box::new(io::sink()), kill));
             }
-            let inherited = if self.1 == Fault::ThreeHandles { 3 } else { 2 };
+            let inherited = if self.1 == Fault::FourHandles { 4 } else { 3 };
             let session = if self.4.clock.2.lock().unwrap().is_some() {
                 2
             } else {
@@ -2043,16 +2043,16 @@ mod tests {
         let named = |(line, name): (&String, &str)| line.starts_with(&format!("SELFTEST {name} "));
         assert!(lines.iter().zip(names()).all(named), "{lines:#?}");
         // After the sign-out, in the new console session.
-        let launch = "SELFTEST launch PASS session=2 user=S-1-5-18 inherited=2";
+        let launch = "SELFTEST launch PASS session=2 user=S-1-5-18 inherited=3";
         assert_eq!(lines[at("launch")], launch);
     }
 
     #[test]
-    fn three_handles_fail_the_launch_line() {
-        let (lines, verdicts) = ran(Fault::ThreeHandles);
+    fn four_handles_fail_the_launch_line() {
+        let (lines, verdicts) = ran(Fault::FourHandles);
         assert_eq!(verdicts, failing(&[at("launch")]), "{lines:#?}");
         assert!(
-            lines[at("launch")].contains(" inherited=3, not "),
+            lines[at("launch")].contains(" inherited=4, not "),
             "{lines:#?}"
         );
     }
@@ -2294,7 +2294,7 @@ mod tests {
         )
     }
 
-    const GOOD: &str = "session=1 user=S-1-5-18 inherited=2";
+    const GOOD: &str = "session=1 user=S-1-5-18 inherited=3";
 
     #[test]
     fn a_console_change_is_named() {
