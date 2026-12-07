@@ -6,6 +6,10 @@ All notable changes to JollyDV are listed here. To install it, see
 ## v0.2.0-rc.2 (unreleased)
 
 - `jdvd` logs a line at start when `--clipboard off` or `--file-transfer off` is set.
+- Text and images that stop moving turn sharp again sooner on slow or lossy links. The lossless refresh of a
+  still area no longer waits until every video frame sent has been acknowledged, so another part of the screen that
+  keeps changing, such as a clock or a video, no longer holds it back. One burst of refresh is now at most half a
+  second of the current bitrate, so it delays the picture and input behind it less.
 
 ### Web client
 

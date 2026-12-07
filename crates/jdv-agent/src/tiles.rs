@@ -114,13 +114,15 @@ impl Router {
     /// At most `limit` tiles idle for 500 ms (or re-queued after a drop), encoded from the
     /// current frame, stopping once their payloads total `max_bytes` or more (checked after each
     /// tile, so a call goes over by at most one tile and none is encoded in vain); the rest wait
-    /// in the backlog, in order, for the next call.
+    /// in the backlog, in order, for the next call. A tile touching a `busy` rectangle (a video
+    /// frame still in flight, whose decode would clear it on the client) also waits there.
     pub fn refine(
         &mut self,
         now: Duration,
         f: FrameRef<'_>,
         limit: usize,
         max_bytes: usize,
+        busy: &[Rect],
     ) -> Vec<TileOut> {
         if cfg!(feature = "tiles-off") {
             return Vec::new();
@@ -128,8 +130,15 @@ impl Router {
         self.backlog.extend(self.sched.due(now));
         let mut out = Vec::new();
         let mut bytes = 0;
+        let mut waiting = VecDeque::new();
         for _ in 0..limit {
-            let Some(t) = self.backlog.pop_front() else {
+            let t = loop {
+                match self.backlog.pop_front() {
+                    Some(t) if busy.iter().any(|b| overlaps(b, &t)) => waiting.push_back(t),
+                    t => break t,
+                }
+            };
+            let Some(t) = t else {
                 break;
             };
             if let Some(p) = encode_tile(f, t) {
@@ -140,6 +149,8 @@ impl Router {
                 }
             }
         }
+        waiting.append(&mut self.backlog);
+        self.backlog = waiting;
         out
     }
 
@@ -178,6 +189,10 @@ impl Router {
             payload,
         }
     }
+}
+
+fn overlaps(a: &Rect, b: &Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
 fn rects(damage: &[CaptureRect]) -> Vec<Rect> {
@@ -267,7 +282,7 @@ mod tests {
             }
         );
         assert!(
-            r.refine(ms(5000), fr(&b), 64, MAX).is_empty(),
+            r.refine(ms(5000), fr(&b), 64, MAX, &[]).is_empty(),
             "nothing owed"
         );
     }
@@ -329,14 +344,14 @@ mod tests {
         let mut r = Router::new();
         r.route(ms(0), fr(&b), &[dmg(0, 0, 10, 10)]);
         r.route(ms(300), fr(&b), &[dmg(0, 0, 10, 10)]);
-        assert!(r.refine(ms(799), fr(&b), 64, MAX).is_empty());
-        let t = r.refine(ms(800), fr(&b), 64, MAX);
+        assert!(r.refine(ms(799), fr(&b), 64, MAX, &[]).is_empty());
+        let t = r.refine(ms(800), fr(&b), 64, MAX, &[]);
         assert_eq!(t.len(), 1);
         assert_eq!(
             lossless::decode(&t[0].payload, 64, 64).unwrap().len(),
             64 * 64 * 4
         );
-        assert!(r.refine(ms(5000), fr(&b), 64, MAX).is_empty());
+        assert!(r.refine(ms(5000), fr(&b), 64, MAX, &[]).is_empty());
     }
 
     #[test]
@@ -351,7 +366,7 @@ mod tests {
         }
         r.on_tile_dropped(ms(10), 0);
         seqs.extend(
-            r.refine(ms(600), fr(&b), 64, MAX)
+            r.refine(ms(600), fr(&b), 64, MAX, &[])
                 .iter()
                 .map(|t| t.tile_seq),
         );
@@ -366,16 +381,16 @@ mod tests {
         r.route(ms(0), fr(&b), &[dmg(0, 0, 10, 10)]); // seq 0 at (0,0)
         r.route(ms(0), fr(&b), &[dmg(64, 0, 10, 10)]); // seq 1 at (64,0)
         r.on_tile_dropped(ms(100), 1);
-        assert!(r.refine(ms(599), fr(&b), 64, MAX).is_empty());
+        assert!(r.refine(ms(599), fr(&b), 64, MAX, &[]).is_empty());
         let rects: Vec<_> = r
-            .refine(ms(600), fr(&b), 64, MAX)
+            .refine(ms(600), fr(&b), 64, MAX, &[])
             .iter()
             .map(|t| t.rect.x)
             .collect();
         assert_eq!(rects, vec![0, 64]);
         // A repeat report for the same range owes nothing new.
         r.on_tile_dropped(ms(700), 1);
-        assert!(r.refine(ms(2000), fr(&b), 64, MAX).is_empty());
+        assert!(r.refine(ms(2000), fr(&b), 64, MAX, &[]).is_empty());
     }
 
     #[test]
@@ -383,8 +398,8 @@ mod tests {
         let b = flat();
         let mut r = Router::new();
         r.note(ms(0), fr(&b), &[dmg(70, 3, 10, 10)]);
-        assert!(r.refine(ms(499), fr(&b), 64, MAX).is_empty());
-        let t = r.refine(ms(500), fr(&b), 64, MAX);
+        assert!(r.refine(ms(499), fr(&b), 64, MAX, &[]).is_empty());
+        let t = r.refine(ms(500), fr(&b), 64, MAX, &[]);
         assert_eq!((t.len(), t[0].rect.x, t[0].tile_seq), (1, 64, 0));
     }
 
@@ -399,7 +414,7 @@ mod tests {
             width: 64,
             height: 64,
         };
-        assert!(r.refine(ms(500), f, 64, MAX).is_empty());
+        assert!(r.refine(ms(500), f, 64, MAX, &[]).is_empty());
     }
 
     /// `refine` sends at most `limit` a call, and a backlogged tile that changes
@@ -410,11 +425,11 @@ mod tests {
         let mut r = Router::new();
         r.note(ms(0), fr(&b), &[dmg(0, 0, 192, 10)]); // tiles at x 0, 64, 128
         let x = |t: Vec<TileOut>| t.iter().map(|t| t.rect.x).collect::<Vec<_>>();
-        assert_eq!(x(r.refine(ms(500), fr(&b), 1, MAX)), [0]);
+        assert_eq!(x(r.refine(ms(500), fr(&b), 1, MAX, &[])), [0]);
         r.note(ms(600), fr(&b), &[dmg(64, 0, 10, 10)]);
-        assert_eq!(x(r.refine(ms(700), fr(&b), 64, MAX)), [128]);
-        assert!(r.refine(ms(1099), fr(&b), 64, MAX).is_empty());
-        assert_eq!(x(r.refine(ms(1100), fr(&b), 64, MAX)), [64]);
+        assert_eq!(x(r.refine(ms(700), fr(&b), 64, MAX, &[])), [128]);
+        assert!(r.refine(ms(1099), fr(&b), 64, MAX, &[]).is_empty());
+        assert_eq!(x(r.refine(ms(1100), fr(&b), 64, MAX, &[])), [64]);
     }
 
     /// A 640x448 frame (10x7 tiles): seeded noise in all four bytes of each pixel, or flat.
@@ -441,7 +456,7 @@ mod tests {
         let mut order = Router::new();
         order.note(ZERO, f, &[dmg(0, 0, 640, 448)]);
         let order: Vec<_> = order
-            .refine(ms(500), f, MAX, MAX)
+            .refine(ms(500), f, MAX, MAX, &[])
             .iter()
             .map(|t| t.rect)
             .collect();
@@ -450,7 +465,7 @@ mod tests {
         r.note(ZERO, f, &[dmg(0, 0, 640, 448)]);
         let mut calls = Vec::new();
         loop {
-            let t = r.refine(ms(500), f, 64, max_bytes);
+            let t = r.refine(ms(500), f, 64, max_bytes, &[]);
             if t.is_empty() {
                 break;
             }
@@ -518,7 +533,7 @@ mod tests_off {
         }];
         assert_eq!(r.route(Duration::ZERO, f, &d), Route::Video);
         assert!(
-            r.refine(Duration::from_secs(9), f, 64, usize::MAX)
+            r.refine(Duration::from_secs(9), f, 64, usize::MAX, &[])
                 .is_empty()
         );
     }
