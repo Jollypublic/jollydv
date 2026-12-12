@@ -21,10 +21,12 @@ docs/THIRD_PARTY.md docs,rust
 spec/protocol.md docs,rust
 spec/local-channel.md docs,rust
 spec/adr/ADR-001-architecture.md docs,rust
-spec/win32-contract.md docs
+spec/win32-contract.md docs,rust
+spec/adr/ADR-004-clipboard.md docs,rust
+docs/NAMING.md docs,rust
 ROADMAP.md docs
-web/src/main.ts behaviour,web
-web/index.html behaviour,web
+web/src/main.ts behaviour,rust,web
+web/index.html behaviour,rust,web
 tests/behaviour/clipboard.test.ts behaviour
 tests/behaviour/jdv.spec.ts behaviour
 tests/behaviour/selftest-client.sh behaviour

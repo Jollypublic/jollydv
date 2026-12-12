@@ -25,6 +25,10 @@ rust docs/THIRD_PARTY.md
 rust spec/protocol.md
 rust spec/local-channel.md
 rust spec/adr/ADR-001-architecture.md
+# docs_content's retired-names, old-name and code-span checks read all of docs/, spec/ and web/
+rust docs/*
+rust spec/*
+rust web/*
 
 web web/*
 web crates/jdv-proto/tests/vectors/*  # the cbor, files, framer, keyboard, pointer and proto web tests
