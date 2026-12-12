@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 jdv-capture = { version = "0.2.0", path = "../jdv-capture" }
+jdv-clock = { version = "0.2.0", path = "../jdv-clock" }
 jdv-codec = { version = "0.2.0", path = "../jdv-codec" }
 jdv-input = { version = "0.2.0", path = "../jdv-input" }
 jdv-proto = { version = "0.2.0", path = "../jdv-proto" }

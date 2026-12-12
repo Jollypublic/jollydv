@@ -5,6 +5,7 @@ mod agent_log;
 mod agent_relay;
 mod agent_video;
 mod auth;
+mod bounded_map;
 mod bundle;
 mod capability;
 mod clipboard;
@@ -13,6 +14,7 @@ mod conn_limits;
 #[cfg(unix)]
 mod control;
 mod control_rate;
+mod failure_budget;
 mod handshake;
 mod headers;
 mod input;

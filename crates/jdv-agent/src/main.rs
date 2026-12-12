@@ -15,6 +15,7 @@ mod cursor;
 mod file_bridge;
 mod files;
 mod files_out;
+mod geometry;
 mod input;
 mod io;
 mod platform;
