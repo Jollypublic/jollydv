@@ -141,10 +141,10 @@ async fn attach_one<C: Client>(
             // The wait for an agent may outlast the 10 s, so the `clock` answers are read. `bye logout` signs
             // out as it does before an attach; nothing else has an agent to go to.
             m = ws.recv(), if waiting.load(Relaxed) => match m {
-                Ok(Some(m)) if (m.header.channel, m.header.msg_type) == (0, TYPE_CLOCK) => {
+                Ok(Some(m)) if (m.header.channel, m.header.message_type) == (0, TYPE_CLOCK) => {
                     let _ = n.authed.liveness.answered(TYPE_CLOCK, &m.body);
                 }
-                Ok(Some(m)) if is_logout(m.header.channel, m.header.msg_type, &m.body) => {
+                Ok(Some(m)) if is_logout(m.header.channel, m.header.message_type, &m.body) => {
                     left(&mut a.leaving, Event::ByeLogout);
                     return log_out(&ws, &n.authed, n.peer);
                 }
@@ -431,7 +431,7 @@ pub(crate) mod tests {
         let h = Header::decode(&hb).unwrap();
         let mut body = vec![0; h.length as usize];
         a.read_exact(&mut body).await.unwrap();
-        (h.msg_type, body)
+        (h.message_type, body)
     }
 
     #[cfg(unix)]
@@ -1046,7 +1046,7 @@ pub(crate) mod tests {
             if a.read_exact(&mut body).await.is_err() {
                 return got;
             }
-            got.push(h.msg_type);
+            got.push(h.message_type);
         }
     }
 
@@ -1055,7 +1055,7 @@ pub(crate) mod tests {
         let body = [0u8, 0, 1, 0, 4, b'K', b'e', b'y', b'A'];
         let h = Header {
             channel: 3,
-            msg_type: 0x0300,
+            message_type: 0x0300,
             flags: 0,
             length: body.len() as u32,
         };

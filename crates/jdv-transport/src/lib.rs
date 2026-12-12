@@ -118,7 +118,7 @@ pub(crate) fn video_msg(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8>
     .unwrap();
     let h = Header {
         channel: 1,
-        msg_type: 0x0100,
+        message_type: 0x0100,
         flags: 0,
         length: body.len() as u32,
     };
@@ -143,10 +143,10 @@ mod tests {
         (server, client)
     }
 
-    fn msg(channel: u8, msg_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+    fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
         let h = Header {
             channel,
-            msg_type,
+            message_type,
             flags,
             length: body.len() as u32,
         };
@@ -183,11 +183,11 @@ mod tests {
         server.send(msg(0, 0x0006, 1, b"\xa0")).unwrap(); // layout
         server.send(msg(0, 0x000B, 1, b"\xa0")).unwrap(); // cursor
         let first = client.recv().await.unwrap().unwrap();
-        assert_eq!(first.header.msg_type, 0x0006, "layout is the barrier");
+        assert_eq!(first.header.message_type, 0x0006, "layout is the barrier");
         let second = client.recv().await.unwrap().unwrap();
         assert_eq!(second.header.channel, 1);
         let third = client.recv().await.unwrap().unwrap();
-        assert_eq!(third.header.msg_type, 0x000B);
+        assert_eq!(third.header.message_type, 0x000B);
         let s = *ev
             .wait_for(|s| s.layout_written == 1 && s.drained == 1)
             .await

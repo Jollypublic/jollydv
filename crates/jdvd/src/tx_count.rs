@@ -43,13 +43,13 @@ const BP: usize = 4;
 /// `video_frame`'s keyframe byte: after frame_seq, capture_us, monitor_id and codec.
 const KEYFRAME_AT: usize = HEADER_LEN + 19;
 
-fn msg_type(m: &[u8]) -> u16 {
+fn message_type(m: &[u8]) -> u16 {
     m.get(1..3).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))
 }
 
 /// The kind a whole client message (header and body) is counted as: an index into `KINDS`.
 fn kind(m: &[u8]) -> usize {
-    match msg_type(m) {
+    match message_type(m) {
         0x0100 if m.get(KEYFRAME_AT) == Some(&1) => 0,
         0x0100 => 1,
         0x0200 => TILE,
@@ -105,7 +105,7 @@ impl TxCount {
 
     /// A message jdvd queues for the agent: its `keyframe_request`s and `backpressure` changes.
     pub fn to_agent(&self, m: &[u8]) {
-        match msg_type(m) {
+        match message_type(m) {
             jdv_proto::local::KEYFRAME_REQUEST => self.event(KEY_REQ),
             jdv_proto::local::BACKPRESSURE => self.event(BP),
             _ => {}

@@ -1668,7 +1668,7 @@ mod tests {
             let (screen, desktop) = (&self.0.screen, |name: &str| {
                 InputDesktop { name: name.into() }.encode()
             });
-            if h.msg_type == 0x7F01 {
+            if h.message_type == 0x7F01 {
                 let epoch = Start::decode(body).unwrap().epoch;
                 says(screen, "input_desktop", &desktop("Before"));
                 says(screen, "started", &Started { epoch }.encode());
@@ -1677,7 +1677,7 @@ mod tests {
             }
             let state =
                 |flags| *self.0.state.lock().unwrap() = Some(Ok(Console::read(USER, flags)));
-            if h.msg_type == 0x7F0C {
+            if h.message_type == 0x7F0C {
                 let (waited_ms, code) = (0, 5);
                 let reply = match *self.0.refused.lock().unwrap() {
                     true => LockResult::Refused { waited_ms, code },
@@ -1688,7 +1688,7 @@ mod tests {
                     state(0);
                 }
             }
-            if h.msg_type == crate::input::KEY {
+            if h.message_type == crate::input::KEY {
                 let key = jdv_proto::input::Key::decode(body).unwrap();
                 if (key.code, key.pressed) == ("Enter", true)
                     && !*self.0.stays_locked.lock().unwrap()

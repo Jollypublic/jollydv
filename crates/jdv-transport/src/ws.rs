@@ -484,10 +484,10 @@ pub(crate) mod tests {
     use std::time::Duration;
     use tokio::io::duplex;
 
-    fn msg(channel: u8, msg_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+    fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
         let h = Header {
             channel,
-            msg_type,
+            message_type,
             flags,
             length: body.len() as u32,
         };
@@ -569,7 +569,7 @@ pub(crate) mod tests {
         // Declared length 100 on a 64-byte-limit input channel: refused from the header alone.
         let mut m = Header {
             channel: 3,
-            msg_type: 0x0301,
+            message_type: 0x0301,
             flags: 0,
             length: 100,
         }
@@ -896,7 +896,7 @@ pub(crate) mod tests {
             let Some(Ok(Message::Binary(b))) = peer.next().await else {
                 panic!("type {ty:#06x}: the reply must reach the peer");
             };
-            assert_eq!(Header::decode(&b).unwrap().msg_type, 0x000E);
+            assert_eq!(Header::decode(&b).unwrap().message_type, 0x000E);
             match peer.next().await {
                 Some(Ok(Message::Close(Some(f)))) => {
                     assert_eq!(u16::from(f.code), 1002, "type {ty:#06x}");

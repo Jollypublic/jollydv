@@ -2708,7 +2708,7 @@ pub(crate) mod tests {
         // The auth message in one masked binary frame.
         let head = jdv_proto::frame::Header {
             channel: 0,
-            msg_type: 1,
+            message_type: 1,
             flags: 0,
             length: 32,
         };
@@ -2726,7 +2726,7 @@ pub(crate) mod tests {
         }
         let mut msg = vec![0; len];
         t.read_exact(&mut msg).await.map_err(at("auth_ok"))?;
-        let got = jdv_proto::frame::Header::decode(&msg).map(|h| h.msg_type);
+        let got = jdv_proto::frame::Header::decode(&msg).map(|h| h.message_type);
         (fh[0] == 0x82 && got == Ok(2))
             .then_some(())
             .ok_or(format!("{i} auth_ok: {fh:?} {got:?}"))

@@ -116,10 +116,10 @@ impl Revoker {
     }
 }
 
-pub(crate) fn frame(msg_type: u16, body: &[u8]) -> Vec<u8> {
+pub(crate) fn frame(message_type: u16, body: &[u8]) -> Vec<u8> {
     let h = Header {
         channel: 0,
-        msg_type,
+        message_type,
         flags: FLAG_CBOR,
         length: body.len() as u32,
     };
@@ -155,7 +155,8 @@ pub async fn authenticate<C: Client>(
     // Only the token's hash outlives this block; both copies of the token are wiped here.
     let mut token = <[u8; 32]>::try_from(msg.body.as_slice()).ok();
     msg.body.zeroize();
-    let well_formed = h.channel == 0 && h.msg_type == TYPE_AUTH && h.flags == 0 && h.length == 32;
+    let well_formed =
+        h.channel == 0 && h.message_type == TYPE_AUTH && h.flags == 0 && h.length == 32;
     let hash = (token.as_ref())
         .filter(|_| well_formed)
         .map(crate::tokens::hash);
@@ -250,10 +251,10 @@ mod tests {
         (server, client)
     }
 
-    fn raw(msg_type: u16, flags: u8, length: u32, body: &[u8]) -> Message {
+    fn raw(message_type: u16, flags: u8, length: u32, body: &[u8]) -> Message {
         let h = Header {
             channel: 0,
-            msg_type,
+            message_type,
             flags,
             length,
         };
@@ -341,7 +342,7 @@ mod tests {
             panic!("expected the error message");
         };
         let h = Header::decode(&b).unwrap();
-        assert_eq!(h.msg_type, TYPE_ERROR);
+        assert_eq!(h.message_type, TYPE_ERROR);
         let e = Error::decode(&b[HEADER_LEN..]).unwrap();
         assert_eq!(e.code, ErrorCode::AuthFailed);
         assert!(!matches!(client.next().await, Some(Ok(Message::Binary(_)))));
@@ -363,7 +364,7 @@ mod tests {
         let Some(Ok(Message::Binary(b))) = client.next().await else {
             panic!("expected auth_ok");
         };
-        assert_eq!(Header::decode(&b).unwrap().msg_type, TYPE_AUTH_OK);
+        assert_eq!(Header::decode(&b).unwrap().message_type, TYPE_AUTH_OK);
         let ok = AuthOk::decode(&b[HEADER_LEN..]).unwrap();
         assert_eq!(
             ok,
@@ -386,7 +387,7 @@ mod tests {
             .await
             .unwrap();
         let m = ws.recv().await.unwrap().unwrap();
-        assert_eq!((m.header.msg_type, m.body.len()), (0x0020, 92));
+        assert_eq!((m.header.message_type, m.body.len()), (0x0020, 92));
     }
 
     #[tokio::test(start_paused = true)]
@@ -461,7 +462,7 @@ mod tests {
             panic!("expected bye");
         };
         let h = Header::decode(&b).unwrap();
-        assert_eq!((h.channel, h.msg_type, h.flags), (0, 0x000F, FLAG_CBOR));
+        assert_eq!((h.channel, h.message_type, h.flags), (0, 0x000F, FLAG_CBOR));
         assert_eq!(Bye::decode(&b[HEADER_LEN..]).unwrap().reason, "busy");
         assert!(!matches!(client.next().await, Some(Ok(Message::Binary(_)))));
         // One connection closes: the token still works.
@@ -471,7 +472,7 @@ mod tests {
         let Some(Ok(Message::Binary(b))) = c.next().await else {
             panic!("expected auth_ok");
         };
-        assert_eq!(Header::decode(&b).unwrap().msg_type, TYPE_AUTH_OK);
+        assert_eq!(Header::decode(&b).unwrap().message_type, TYPE_AUTH_OK);
     }
 
     #[tokio::test(start_paused = true)]
@@ -511,7 +512,7 @@ mod tests {
             let Some(Ok(Message::Binary(b))) = client.next().await else {
                 panic!("expected an answer");
             };
-            assert_eq!(Header::decode(&b).unwrap().msg_type, want);
+            assert_eq!(Header::decode(&b).unwrap().message_type, want);
             if want == TYPE_ERROR {
                 let e = Error::decode(&b[HEADER_LEN..]).unwrap();
                 assert_eq!(e.code, ErrorCode::AuthFailed);

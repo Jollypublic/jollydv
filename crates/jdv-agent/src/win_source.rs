@@ -1035,7 +1035,7 @@ mod tests {
         while !rest.is_empty() {
             let header = Header::decode(&rest[..HEADER_LEN]).unwrap();
             let (body, next) = rest[HEADER_LEN..].split_at(header.length as usize);
-            got.push((header.msg_type, body.to_vec()));
+            got.push((header.message_type, body.to_vec()));
             rest = next;
         }
         got

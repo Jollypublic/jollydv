@@ -26,10 +26,10 @@ use wtransport::{ClientConfig, Connection, Endpoint, Identity, RecvStream, SendS
 const WAIT: Duration = Duration::from_millis(200);
 const LONG: Duration = Duration::from_secs(10);
 
-fn msg(channel: u8, msg_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
     let h = Header {
         channel,
-        msg_type,
+        message_type,
         flags,
         length: body.len() as u32,
     };
@@ -55,8 +55,8 @@ fn auth() -> Vec<u8> {
     msg(0, 0x0003, 1, &[0xa0; 32])
 }
 
-fn msg_type(m: &[u8]) -> u16 {
-    Header::decode(m).unwrap().msg_type
+fn message_type(m: &[u8]) -> u16 {
+    Header::decode(m).unwrap().message_type
 }
 
 /// The client end of a pair: whole messages in, whole messages out, `None` once it is over.
@@ -122,7 +122,7 @@ async fn start<S: Session + Send>(mut server: S, mut peer: Peer) -> Rig<S> {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(got.header.msg_type, 0x0003);
+    assert_eq!(got.header.message_type, 0x0003);
     Rig { server, peer }
 }
 
@@ -171,7 +171,7 @@ impl Build for WtTransport {
             .unwrap()
             .unwrap();
         let got = timeout(LONG, t.recv()).await.unwrap().unwrap().unwrap();
-        assert_eq!(got.header.msg_type, 0x0003);
+        assert_eq!(got.header.message_type, 0x0003);
         Rig { server: t, peer }
     }
 }
@@ -230,11 +230,11 @@ async fn drained_and_written_events<S: Build>() {
     server.send(msg(0, 0x0006, 1, b"\xa0")).unwrap(); // layout
     server.send(msg(0, 0x000B, 1, b"\xa0")).unwrap(); // cursor
     let first = peer.read().await.unwrap();
-    assert_eq!(msg_type(&first), 0x0006, "layout is the barrier");
+    assert_eq!(message_type(&first), 0x0006, "layout is the barrier");
     let second = peer.read().await.unwrap();
     assert_eq!(second[0], 1, "then the video");
     let third = peer.read().await.unwrap();
-    assert_eq!(msg_type(&third), 0x000B);
+    assert_eq!(message_type(&third), 0x000B);
     let wait = ev.wait_for(|s| s.layout_written == 1 && s.drained == 1);
     let s = *timeout(LONG, wait).await.unwrap().unwrap();
     assert!(!s.full);
@@ -284,7 +284,7 @@ async fn oversize_is_too_large<S: Build>() {
     // Declared length 100 on a 64-byte-limit input channel: refused from the header alone.
     let mut m = Header {
         channel: 3,
-        msg_type: 0x0301,
+        message_type: 0x0301,
         flags: 0,
         length: 100,
     }
@@ -345,7 +345,7 @@ async fn registry_failures_leave_the_connection_open_for_one_reply<S: Build>() {
         server.send(msg(0, 0x000E, 1, b"\xa0")).unwrap(); // the one reply
         server.close(CloseReason::BadMessage);
         let reply = peer.read().await.expect("the reply reaches the peer");
-        assert_eq!(msg_type(&reply), 0x000E, "type {ty:#06x}");
+        assert_eq!(message_type(&reply), 0x000E, "type {ty:#06x}");
         assert_eq!(peer.read().await, None, "then the close");
     }
 }

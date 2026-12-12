@@ -1454,7 +1454,7 @@ mod tests {
         while !rest.is_empty() {
             let h = Header::decode(&rest[..HEADER_LEN]).unwrap();
             let end = HEADER_LEN + h.length as usize;
-            got.push((h.msg_type, rest[HEADER_LEN..end].to_vec()));
+            got.push((h.message_type, rest[HEADER_LEN..end].to_vec()));
             rest = &rest[end..];
         }
         got
@@ -3694,7 +3694,7 @@ mod tests {
                 let length = b.len() as u32;
                 let h = Header {
                     channel: 7,
-                    msg_type: 0x0600,
+                    message_type: 0x0600,
                     flags: 0,
                     length,
                 };

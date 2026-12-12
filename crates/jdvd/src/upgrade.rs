@@ -232,7 +232,7 @@ mod tests {
         let mut server = rx.await.unwrap();
         let h = Header {
             channel: 4,
-            msg_type: 0x0400,
+            message_type: 0x0400,
             flags: 1,
             length: (len - 8) as u32,
         };

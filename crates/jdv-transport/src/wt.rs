@@ -230,10 +230,10 @@ pub(crate) mod tests {
     pub(crate) const WAIT: Duration = Duration::from_millis(200);
     pub(crate) const LONG: Duration = Duration::from_secs(5);
 
-    pub(crate) fn msg(channel: u8, msg_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+    pub(crate) fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
         let h = jdv_proto::frame::Header {
             channel,
-            msg_type,
+            message_type,
             flags,
             length: body.len() as u32,
         };

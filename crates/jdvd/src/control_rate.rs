@@ -31,14 +31,14 @@ impl ControlRate {
 
     /// Counts one received message; `false` once it is over a cap. A skipped message (`known`
     /// false) counts only as skipped; acks and messages off channel 0 count as neither.
-    pub fn count(&mut self, channel: u8, msg_type: u16, known: bool) -> bool {
+    pub fn count(&mut self, channel: u8, message_type: u16, known: bool) -> bool {
         let now = Instant::now();
         if now.duration_since(self.start) >= WINDOW {
             (self.start, self.control, self.skipped) = (now, 0, 0);
         }
         let (n, max) = if !known {
             (&mut self.skipped, MAX_SKIPPED)
-        } else if channel == 0 && msg_type != TYPE_FRAME_ACK && msg_type != TYPE_TILE_ACK {
+        } else if channel == 0 && message_type != TYPE_FRAME_ACK && message_type != TYPE_TILE_ACK {
             (&mut self.control, MAX_CONTROL)
         } else {
             return true;
