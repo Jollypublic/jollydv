@@ -1028,16 +1028,32 @@ pub(crate) mod tests {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let unix = unix_only(&std::fs::read_to_string(src.join("main.rs")).unwrap());
         let known = [
-            "control.rs",
+            "control_socket.rs",
+            "no_sign_in_relay.rs",
+            "no_sign_in_server.rs",
             "platform.rs",
-            "spike_relay.rs",
-            "spike_server.rs",
         ];
         assert_eq!(unix, known, "a new Unix-only module is added here");
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&src).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // Every source file, subfolders included, by its path under src/ with `/` between the parts.
+        let mut dirs = vec![src.clone()];
+        let mut files = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        for path in files {
+            let parts = path.strip_prefix(&src).unwrap().components();
+            let name = parts
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
             if name.ends_with(".rs") && !unix.contains(&name) {
                 let src = std::fs::read_to_string(&path).unwrap();
                 found.extend(names_the_spawner(&src).map(|line| format!("{name}: {line}")));

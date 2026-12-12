@@ -198,7 +198,7 @@ mod tests {
     /// such an expectation is unfulfilled and clippy's `-D warnings` fails.
     #[test]
     fn ratelimit_expects_no_dead_code() {
-        let src = include_str!("ratelimit.rs");
+        let src = include_str!("sign_in_rate_limit.rs");
         assert!(!src.contains("expect(dead_code"));
     }
 }

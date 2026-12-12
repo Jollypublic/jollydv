@@ -1,31 +1,24 @@
 //! Per-session agent: capture, encode, input, clipboard
 #![forbid(unsafe_code)]
 
+mod agent_loop;
 #[cfg(target_os = "linux")]
 mod audio_bridge;
 mod audio_frames;
 mod audio_gate;
-mod clip_bridge;
-#[cfg(unix)]
-mod clipboard;
-#[cfg(unix)]
-mod clipboard_owner;
-mod control;
-mod cursor;
+mod bitrate_control;
+mod clipboard_bridge;
 mod file_bridge;
-mod files;
-mod files_out;
+mod file_download;
+mod file_upload;
 mod geometry;
-mod input;
 mod io;
+mod linux;
 mod platform;
-mod rate;
 #[cfg(any(windows, test))]
 mod repeat;
-mod resize;
-mod send;
-mod storage;
-mod tiles;
+mod send_window;
+mod tile_router;
 #[cfg(any(windows, test))]
 mod win_clipboard;
 #[cfg(any(windows, test))]
@@ -41,6 +34,19 @@ mod win_selftest;
 mod win_source;
 #[cfg(any(windows, test))]
 mod win_store;
+
+// The moved modules' old names, kept for the files that still use them.
+use agent_loop as control;
+use bitrate_control as rate;
+use clipboard_bridge as clip_bridge;
+use file_download as files_out;
+use file_upload as files;
+use linux::file_store as storage;
+#[cfg(unix)]
+use linux::{clipboard, clipboard_owner};
+use linux::{cursor, input, resize};
+use send_window as send;
+use tile_router as tiles;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -642,7 +648,13 @@ mod tests {
         );
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut faults = Vec::new();
-        for file in ["main.rs", "control.rs", "tiles.rs", "input.rs", "io.rs"] {
+        for file in [
+            "main.rs",
+            "agent_loop.rs",
+            "tile_router.rs",
+            "linux/input.rs",
+            "io.rs",
+        ] {
             let text = std::fs::read_to_string(src.join(file)).unwrap();
             let body = before_tests(&text);
             assert!(body.len() < text.len(), "{file}: no test module found");

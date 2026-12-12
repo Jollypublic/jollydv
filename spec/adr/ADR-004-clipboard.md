@@ -48,8 +48,8 @@ in code or in a test is marked *unverified*.
      `clip_data` chunk unsolicited, then Ctrl+V (ControlLeft, KeyV, released in reverse) on the input channel
      (`web/src/clipboard.ts:104-118`, `web/src/keyboard.ts:141-153`).
    - jdvd relays in order on the one queue to the agent (`crates/jdvd/src/agent_relay.rs:653-669`, `:888-910`); the
-     agent's bridge thread takes CLIPBOARD with the text (`crates/jdv-agent/src/clip_bridge.rs:160-164`,
-     `crates/jdv-agent/src/clipboard_owner.rs:66-92`) and the remote app's Ctrl+V reads it from there.
+     agent's bridge thread takes CLIPBOARD with the text (`crates/jdv-agent/src/clipboard_bridge.rs:160-164`,
+     `crates/jdv-agent/src/linux/clipboard_owner.rs:66-92`) and the remote app's Ctrl+V reads it from there.
    - *Rationale:* the `paste` event is the only permission-free way to read the local clipboard, and it ties every
      read to a user action.
    - *Specified in:* protocol §4.3's second order
@@ -57,8 +57,8 @@ in code or in a test is marked *unverified*.
    - *Amended:* the page no longer sends the Ctrl+V; the agent presses it once it owns the text (Amendment 1).
 2. **Remote → local goes through a Ctrl+C window, with the `copy` event as fallback.**
    - The agent watches CLIPBOARD owner changes with XFixes and fetches each new owner's text
-     (`crates/jdv-agent/src/clipboard.rs:93-112`, `:172-216`), then offers it with a new even id
-     (`clip_bridge.rs:44-51`). It never offers back its own ownership (`clipboard.rs:86-89`, `:104-108`).
+     (`crates/jdv-agent/src/linux/clipboard.rs:93-112`, `:172-216`), then offers it with a new even id
+     (`clipboard_bridge.rs:44-51`). It never offers back its own ownership (`clipboard.rs:86-89`, `:104-108`).
    - The page requests every text offer at once (`web/src/clipboard.ts:45-52`) and keeps the last text. Ctrl+C or
      Cmd+C opens a 4 s window (`:17`, `:93-96`); text completed inside it is written with `writeText`
      (`:37-43`). Text that completes later is put on the clipboard by the next `copy` event (`:97-102`).
@@ -75,22 +75,22 @@ in code or in a test is marked *unverified*.
      the behaviour; whether to change it is open question 1.
 4. **Text only, 16 MiB, 32 KiB chunks.**
    - Only `text/plain;charset=utf-8` is relayed. jdvd accepts `text/plain` in any case or spacing and re-encodes
-     the MIME list to that one type (`crates/jdvd/src/clipboard.rs:90-94`, `:166-182`); an offer with no text is
+     the MIME list to that one type (`crates/jdvd/src/clipboard_relay.rs:90-94`, `:166-182`); an offer with no text is
      dropped and still replaces the previous one. The page and the agent check the type again
-     (`web/src/clipboard.ts:49`, `clip_bridge.rs:59`) and require valid UTF-8 (`web/src/clipboard.ts:69-73`,
+     (`web/src/clipboard.ts:49`, `clipboard_bridge.rs:59`) and require valid UTF-8 (`web/src/clipboard.ts:69-73`,
      `clipboard.rs:215`).
-   - The cap is 16 MiB per transfer at every hop (`web/src/clipboard.ts:14`, `crates/jdvd/src/clipboard.rs:18`,
-     `crates/jdv-agent/src/clipboard.rs:17`). Data must come in sequence from offset 0, end exactly at the offer's
-     `size`, and is cut into chunks of at most 32768 bytes (`web/src/clipboard.ts:15`, `clip_bridge.rs:19`).
-   - Rates: 50 clipboard messages a second per direction (`crates/jdvd/src/clipboard.rs:20`); the agent paces
-     itself to that (`crates/jdv-agent/src/control.rs:33`, `:488-507`).
+   - The cap is 16 MiB per transfer at every hop (`web/src/clipboard.ts:14`, `crates/jdvd/src/clipboard_relay.rs:18`,
+     `crates/jdv-agent/src/linux/clipboard.rs:17`). Data must come in sequence from offset 0, end exactly at the offer's
+     `size`, and is cut into chunks of at most 32768 bytes (`web/src/clipboard.ts:15`, `clipboard_bridge.rs:19`).
+   - Rates: 50 clipboard messages a second per direction (`crates/jdvd/src/clipboard_relay.rs:20`); the agent paces
+     itself to that (`crates/jdv-agent/src/agent_loop.rs:33`, `:488-507`).
    - *Specified in:* protocol §1.1 (`spec/protocol.md:44`, `:65`, `:72`), the CDDL (`:281-283`), §4.1 (`:300-302`)
      and §4.3 (`:316-329`); local-channel §2–§3
      (`spec/local-channel.md:63-67`, `:103`, `:116`).
 5. **Only CLIPBOARD is bridged; PRIMARY is not.**
-   - The reader watches and fetches CLIPBOARD only (`crates/jdv-agent/src/clipboard.rs:59`, `:105`); the owner
+   - The reader watches and fetches CLIPBOARD only (`crates/jdv-agent/src/linux/clipboard.rs:59`, `:105`); the owner
      serves only CLIPBOARD, with the targets TARGETS, TIMESTAMP, UTF8_STRING and STRING (Latin-1)
-     (`crates/jdv-agent/src/clipboard_owner.rs:128-145`). The reader asks only for UTF8_STRING (`clipboard.rs:178`).
+     (`crates/jdv-agent/src/linux/clipboard_owner.rs:128-145`). The reader asks only for UTF8_STRING (`clipboard.rs:178`).
    - *Rationale:* the browser has one clipboard, and the copy and paste keys map to CLIPBOARD.
    - *Specified in:* nowhere.
 6. **The session's terminal pastes on Ctrl+V.**
@@ -121,9 +121,9 @@ The known gaps, each with its status.
 - **PRIMARY** (select, then middle-click) stays inside the remote session; a remote selection never reaches the
   browser. *Not planned for v0.1.*
 - **Large pastes.** *Defect, filed as #849:* the page sends the offer and every chunk at once
-  (`web/src/clipboard.ts:112-116`, through `web/src/session.ts:132-134`, which does not pace), while jdvd closes the
+  (`web/src/clipboard.ts:112-116`, through `web/src/connection.ts:132-134`, which does not pace), while jdvd closes the
   connection with `bad_message` on a client's 51st clipboard message in a second
-  (`crates/jdvd/src/clipboard.rs:151-154`, `spec/protocol.md:65`). A paste of more than 49 chunks,
+  (`crates/jdvd/src/clipboard_relay.rs:151-154`, `spec/protocol.md:65`). A paste of more than 49 chunks,
   1,605,632 bytes, that reaches jdvd within a second therefore drops the connection and is lost; the 16 MiB cap is
   reachable only on a slow link. A round trip of 1 MB stays under it. The fix is
   client pacing under the 50-a-second cap, plus a `bufferedAmount` gate like the one `web/src/files.ts:65-75`
@@ -135,16 +135,16 @@ The known gaps, each with its status.
   6 MB cannot complete inside the 4 s window and needs the `copy` fallback. A remote copy over 16 MiB, or not
   UTF-8, is not offered at all, so the page keeps the previous text (`clipboard.rs:206-215`).
 - **Paste ordering.** *Defect, fixed by Amendment 1:* the agent injects input on its control thread at
-  once (`crates/jdv-agent/src/control.rs:286-290`) but hands clipboard messages to the bridge thread
-  (`:277-284`), which looks at them only between X waits of up to 10 ms each (`clip_bridge.rs:23`, `:153-170`), or
+  once (`crates/jdv-agent/src/agent_loop.rs:286-290`) but hands clipboard messages to the bridge thread
+  (`:277-284`), which looks at them only between X waits of up to 10 ms each (`clipboard_bridge.rs:23`, `:153-170`), or
   after a fetch of up to 5 s (`clipboard.rs:19`). Nothing makes the injected Ctrl+V wait until the agent owns
   CLIPBOARD, so the remote app can paste the previous clipboard. *Open:* question 7 (issue #850). A full bridge queue (64,
-  `clip_bridge.rs:21`) drops the message and with it the transfer (`control.rs:278-283`).
+  `clipboard_bridge.rs:21`) drops the message and with it the transfer (`agent_loop.rs:278-283`).
 - **Held Ctrl.** *Minor defect, fixed by Amendment 1 (the agent presses Ctrl only if it is up):* the injected combo releases ControlLeft (`web/src/keyboard.ts:148-151`) while the
   user may still hold Ctrl, so Ctrl+V followed by Ctrl+A without lifting Ctrl sends a plain `a`.
 - **A copy made while no client is attached is lost.** The agent offers on every owner change, attached or not
-  (`control.rs:559-560`), and jdvd drops the agent's messages outside an open epoch
-  (`crates/jdvd/src/clipboard.rs:148-150`). The next client sees nothing until the next remote copy.
+  (`agent_loop.rs:559-560`), and jdvd drops the agent's messages outside an open epoch
+  (`crates/jdvd/src/clipboard_relay.rs:148-150`). The next client sees nothing until the next remote copy.
 - **Shortcuts that skip the sync.** Shift+Insert is sent to the remote with its default prevented
   (`web/src/keyboard.ts:69`), so no `paste` is raised and the remote pastes its own, stale CLIPBOARD. Ctrl+V on a
   Mac (Control, not Cmd) is left to the browser like Cmd+V (`skipForClipboard` accepts either,
@@ -158,7 +158,7 @@ The known gaps, each with its status.
     attached at a time, and the relay's clipboard state is reset at every attach and detach
     (`crates/jdvd/src/agent_relay.rs:546`, `:562`), so no transfer crosses from one client to the next.
   - jdvd decodes and re-encodes every clipboard body, checks id parity, sequence, size and type, and forwards only
-    text (`crates/jdvd/src/clipboard.rs:138-224`, `agent_relay.rs:864-910`). A client fault gets `error` and keeps
+    text (`crates/jdvd/src/clipboard_relay.rs:138-224`, `agent_relay.rs:864-910`). A client fault gets `error` and keeps
     the connection; a bad body or the rate gets `bad_message` and a close. An agent's undecodable body or odd offer is fatal; its other
     faults are dropped unlogged so it cannot fill jdvd's log (`agent_relay.rs:878-881`).
   - The page reads the local clipboard only inside a user's paste, and writes it only inside a Ctrl+C window or a
@@ -166,7 +166,7 @@ The known gaps, each with its status.
   - On the remote, the text the agent owns is readable by any X client of the session, as any copied text is.
   - There is no operator switch to turn clipboard off, or one direction of it. *Open:* question 6.
 - No clipboard code is borrowed: `docs/THIRD_PARTY.md` lists none.
-- Tests: unit tests at each hop (`web/src/clipboard.test.ts`, `crates/jdvd/src/clipboard.rs:227-`, the agent's
+- Tests: unit tests at each hop (`web/src/clipboard.test.ts`, `crates/jdvd/src/clipboard_relay.rs:227-`, the agent's
   X fixtures) and the `clipboard` behaviour test, Chrome only, Ctrl+V then Ctrl+A, Ctrl+C into a focused remote
   text field (`tests/behaviour/jdv.spec.ts:119-133`). Firefox is a hand check before the tag and Safari is v0.2.
   Nothing tests the macOS keys.
@@ -178,8 +178,8 @@ releases Super first; large pastes paced) found that Cmd+V and Ctrl+V still past
 terminal program, while right click and paste did. xfce4-terminal 1.1.3 was checked to honour the system
 `accels.scm` (under Xvfb, Ctrl+V pasted with the file and not without it), so the terminal binding is not the cause.
 The cause is the ordering in Consequences, "Paste ordering": the agent's control thread injects the page's Ctrl+V
-at once (`crates/jdv-agent/src/control.rs:286-290`), while the bridge thread takes CLIPBOARD only between its X
-waits of 10 ms each (`clip_bridge.rs:23`, `:153-170`) or after a fetch of up to 5 s. So the remote app reads
+at once (`crates/jdv-agent/src/agent_loop.rs:286-290`), while the bridge thread takes CLIPBOARD only between its X
+waits of 10 ms each (`clipboard_bridge.rs:23`, `:153-170`) or after a fetch of up to 5 s. So the remote app reads
 CLIPBOARD before the agent owns the new text, and pastes the previous one, or nothing if there was none. A
 right-click Paste comes later, when the agent owns it, so it works.
 

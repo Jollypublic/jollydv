@@ -1,6 +1,6 @@
 // Browser reconnect: dead-link detection from server silence, backoff,
 // re-auth with the token from memory or sessionStorage, a keyframe gate for video and a reconnecting overlay.
-import { savedToken, type Options, type Session } from "./session.ts";
+import { savedToken, type Options, type Session } from "./connection.ts";
 
 export const SILENCE_MS = 3000;
 /** Server `error`s retried in a row; 30 s of `active` resets the count. */
