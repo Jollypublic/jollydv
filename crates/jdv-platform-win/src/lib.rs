@@ -37,19 +37,17 @@
 //! value and its recovery at service start, builds everywhere with no OS call.
 // unsafe is allowed in this crate; every unsafe block needs a // SAFETY: comment.
 
-pub mod account;
+pub mod account_name;
 pub mod audio_probe;
-pub mod budget;
 pub mod budget_table;
-pub mod clip_gate;
-pub mod clip_text;
 pub mod clipboard;
-pub mod cmdline;
-pub mod console;
+pub mod clipboard_gate;
+pub mod clipboard_text;
+pub mod command_line;
 pub mod console_query;
-pub mod datadir;
+pub mod console_tracker;
+pub mod data_dir;
 pub mod desktop;
-pub mod desktops;
 #[cfg(windows)]
 pub mod display;
 pub mod display_plan;
@@ -57,14 +55,17 @@ pub mod display_plan;
 pub mod dll;
 pub mod domain;
 pub mod eventlog;
+pub mod followed_desktops;
 pub mod follower;
 #[cfg(windows)]
 pub mod launch;
 pub mod launch_plan;
 pub mod leave;
+pub mod line_grammar;
 pub mod lock;
 pub mod lock_confirm;
 pub mod lock_plan;
+pub mod lockout_policy;
 pub mod logon;
 pub mod membership;
 #[cfg(windows)]
@@ -84,9 +85,23 @@ pub mod service;
 pub mod session_state;
 pub mod supervisor;
 pub mod trusted;
-pub mod userfile;
-pub mod userfile_fs;
-pub mod userfile_plan;
+pub mod user_file;
+pub mod user_file_fs;
+pub mod user_file_plan;
+
+// The modules' old paths, kept for their users.
+pub use account_name as account;
+pub use clipboard_gate as clip_gate;
+pub use clipboard_text as clip_text;
+pub use command_line as cmdline;
+pub use console_tracker as console;
+pub use data_dir as datadir;
+pub use followed_desktops as desktops;
+pub use lockout_policy as budget;
+pub use user_file as userfile;
+#[cfg(windows)]
+pub use user_file_fs as userfile_fs;
+pub use user_file_plan as userfile_plan;
 
 /// The UTF-16 text in `buffer` up to its first NUL, or all of it.
 #[cfg(windows)]

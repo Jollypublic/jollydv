@@ -1,8 +1,8 @@
 // The WebTransport wire: channels 0 to 3 on one bidirectional live
 // stream (and the server's audio, channel 7; the page sends none), channels 4 and 5 each on a unidirectional stream per direction, every stream read through framer.ts.
-import { createFramer, FramerError, type Framer } from "./framer.ts";
+import { createFramer, FramerError, type Framer } from "./stream_framer.ts";
 import { maxBody } from "./proto.ts";
-import type { Wire } from "./wire.ts";
+import type { Wire } from "./transport.ts";
 
 /** A wire that also knows when bulk streams may be read: `allowBulk()` at the first `layout` (protocol §1). */
 export interface WtWire extends Wire {

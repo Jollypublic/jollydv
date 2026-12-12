@@ -3,8 +3,8 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, HEADER_LEN, decodeHeader, encodeMessage, type Codec } from "./proto.ts";
-import { Session, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken } from "./session.ts";
-import type { Transport, Wire } from "./wire.ts";
+import { Session, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken } from "./connection.ts";
+import type { Transport, Wire } from "./transport.ts";
 
 const TOKEN = Buffer.alloc(32, 7).toString("base64url");
 const T = { auth_ok: 2, welcome: 4, layout: 6, clock: 8, stats: 9, error: 0xe, bye: 0xf };

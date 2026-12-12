@@ -22,17 +22,14 @@ on:
     paths:
       - "crates/jdv-platform-win/**"
       - "crates/jdv-win-probe/**"
-      - "crates/jdvd/src/win_*.rs"
-      - "crates/jdv-agent/src/win_*.rs"
       - "crates/jdv-capture/src/dxgi/**"
       - "crates/jdv-input/src/sendinput/**"
       - "crates/jdv-codec/Cargo.toml"
       - "crates/*/src/**/windows.rs"
       - "crates/*/src/**/windows/**"
-      # Windows-only files outside that layout: the setup crate and jdvd's Windows platform module. A new
-      # Windows-only file elsewhere needs its path added here.
+      # Windows-only files outside that layout: the setup crate. A new Windows-only file elsewhere needs its path
+      # added here.
       - "crates/jdv-platform-win-setup/**"
-      - "crates/jdvd/src/platform_win.rs"
       # The vendored openh264 is compiled into the msvc build (vpx-encode isn't: VP9 is cfg(not(windows))).
       - "third_party/openh264/**"
       - ".github/workflows/windows.yml"
