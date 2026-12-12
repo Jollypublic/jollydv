@@ -2,7 +2,7 @@
 //!
 //! An operator-supplied certificate and key are used as given. Otherwise a self-signed pair is made
 //! with rcgen for this host's names and kept (mode 0600) in the TLS directory, `/var/lib/jdv/tls` by default; on
-//! Windows each of its files is judged through the trusted-files seam (win_tls.rs). On unix a private key that
+//! Windows each of its files is judged through the trusted-files seam (windows/tls.rs). On unix a private key that
 //! group or others can use, or that another user owns, stops the start, whichever pair it belongs to.
 //! The QUIC listener's pinned certificate is made in memory and never written.
 
@@ -146,7 +146,7 @@ fn host_name() -> Option<String> {
 /// Builds the server config from `operator` (certificate and key PEM paths) if given, else from the self-signed
 /// pair in `dir`. That pair is made for the host's name, `localhost` and the `listen` addresses ([`own_names`]):
 /// on unix it is made when it is not there and again when the names it was made for, listed in the file `names`
-/// beside it, are not these; on Windows it is made when it is not there (win_tls.rs). The answer says whose
+/// beside it, are not these; on Windows it is made when it is not there (windows/tls.rs). The answer says whose
 /// certificate it is, whether this call made it, and its fingerprint.
 pub fn server_config(
     operator: Option<(&Path, &Path)>,
@@ -317,7 +317,7 @@ fn private_key(key: &Path) -> io::Result<Vec<u8>> {
     Ok(pem)
 }
 
-/// On Windows the operator's key is read as it is; the built-in key's access list is win_tls.rs's.
+/// On Windows the operator's key is read as it is; the built-in key's access list is windows/tls.rs's.
 #[cfg(windows)]
 fn private_key(key: &Path) -> io::Result<Vec<u8>> {
     read_named("TLS key", key)

@@ -160,7 +160,7 @@ fn read_message(r: &mut impl Read) -> (u16, Vec<u8>) {
     let h = Header::decode(&h).unwrap();
     let mut body = vec![0; h.length as usize];
     r.read_exact(&mut body).unwrap();
-    (h.msg_type, body)
+    (h.message_type, body)
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn real_binary_sends_ready_then_layout_report() {
     // shutdown: the agent exits 0 within 2 s, though its reader is still blocked on the socket.
     let shutdown = Header {
         channel: 0,
-        msg_type: 0x7F03,
+        message_type: 0x7F03,
         flags: 0,
         length: 0,
     };

@@ -780,20 +780,20 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
         let m = match m {
             Ok(Some(m)) => m,
             Ok(None) => return ws.close(CloseReason::Normal),
-            Err(TransportError::Frame(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
+            Err(TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
                 return refuse(&ws, ErrorCode::BadMessage, CloseReason::BadMessage);
             }
             Err(e) => return ws.close(CloseReason::for_error(&e)),
         };
         let h = m.header;
         // The handshake's window carries on: over a cap is `bad_message`.
-        let bad = if !n.authed.rate.count(h.channel, h.msg_type, m.known) {
+        let bad = if !n.authed.rate.count(h.channel, h.message_type, m.known) {
             true
         } else if !m.known {
             false // an unknown type within a known channel is skipped (protocol §1)
-        } else if h.channel == 0 && h.msg_type == TYPE_CLOCK {
-            n.authed.liveness.answered(h.msg_type, &m.body) == Answer::Malformed
-        } else if (h.channel, h.msg_type) == (0, TYPE_SESSION_SELECT) {
+        } else if h.channel == 0 && h.message_type == TYPE_CLOCK {
+            n.authed.liveness.answered(h.message_type, &m.body) == Answer::Malformed
+        } else if (h.channel, h.message_type) == (0, TYPE_SESSION_SELECT) {
             // One select per connection.
             match SessionSelect::decode(&m.body) {
                 Ok(req) if selecting.is_none() => {
@@ -813,7 +813,7 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
                 }
                 _ => true,
             }
-        } else if crate::handshake::is_logout(h.channel, h.msg_type, &m.body) {
+        } else if crate::handshake::is_logout(h.channel, h.message_type, &m.body) {
             // A pending select is dropped; the registry still finishes its create.
             return crate::handshake::log_out(&ws, &n.authed, n.peer);
         } else {
@@ -1338,7 +1338,7 @@ pub(crate) mod tests {
     }
 
     /// The connection path takes any `Client`. The upgrade (upgrade.rs), the
-    /// impls (liveness.rs, tx_count.rs) and the spike (spike_server.rs, main.rs's `run_spike`) may
+    /// impls (liveness.rs, sent_message_count.rs) and the spike (no_sign_in_server.rs, main.rs's `run_spike`) may
     /// name the WebSocket type; these files' code above their tests may not.
     #[test]
     fn connection_path_never_names_the_websocket() {
@@ -1385,10 +1385,10 @@ pub(crate) mod tests {
 
         pub(crate) type Client = WebSocketStream<DuplexStream>;
 
-        pub(crate) fn msg(msg_type: u16, flags: u8, body: &[u8]) -> Message {
+        pub(crate) fn msg(message_type: u16, flags: u8, body: &[u8]) -> Message {
             let h = Header {
                 channel: 0,
-                msg_type,
+                message_type,
                 flags,
                 length: body.len() as u32,
             };
@@ -1396,7 +1396,7 @@ pub(crate) mod tests {
         }
 
         fn ty(b: &[u8]) -> u16 {
-            Header::decode(b).unwrap().msg_type
+            Header::decode(b).unwrap().message_type
         }
 
         /// Answers a `clock` frame.

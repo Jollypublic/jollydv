@@ -107,7 +107,7 @@ impl WtTransport {
     }
 
     /// The control-queue state; `paused` is the stop-reading state.
-    pub fn link(&self) -> watch::Receiver<LinkState> {
+    pub fn control_queue_state(&self) -> watch::Receiver<LinkState> {
         self.link.clone()
     }
 
@@ -119,7 +119,7 @@ impl WtTransport {
     pub async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
         match self.read_one().await {
             Err(
-                e @ TransportError::Frame(FrameError::LocalType | FrameError::WrongChannelOrDir),
+                e @ TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir),
             ) => Err(e),
             Err(e) if e != TransportError::Closed => {
                 self.failed = true;
@@ -191,7 +191,7 @@ impl WtTransport {
                 _ = self.auth_rx.changed() => continue,
                 // The live stream is the only bidirectional one a client may open.
                 b = self.conn.accept_bi() => return match b {
-                    Ok(_) => Err(TransportError::Ws("second bidirectional stream".into())),
+                    Ok(_) => Err(TransportError::WebSocket("second bidirectional stream".into())),
                     Err(_) => Ok(None),
                 },
                 b = self.bulk.wait(&self.conn), if !self.pre_auth => match b? {
@@ -207,12 +207,12 @@ impl WtTransport {
                     }
                 }
                 // The client may not end the live stream while the session is open.
-                Ok(None) => return Err(TransportError::Ws("live stream finished".into())),
+                Ok(None) => return Err(TransportError::WebSocket("live stream finished".into())),
                 Err(StreamReadError::Reset(_)) => {
-                    return Err(TransportError::Ws("live stream reset".into()));
+                    return Err(TransportError::WebSocket("live stream reset".into()));
                 }
                 Err(StreamReadError::NotConnected) => return Ok(None),
-                Err(e) => return Err(TransportError::Ws(e.to_string())),
+                Err(e) => return Err(TransportError::WebSocket(e.to_string())),
             }
         }
     }
@@ -230,10 +230,10 @@ pub(crate) mod tests {
     pub(crate) const WAIT: Duration = Duration::from_millis(200);
     pub(crate) const LONG: Duration = Duration::from_secs(5);
 
-    pub(crate) fn msg(channel: u8, msg_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+    pub(crate) fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
         let h = jdv_proto::frame::Header {
             channel,
-            msg_type,
+            message_type,
             flags,
             length: body.len() as u32,
         };
@@ -300,7 +300,7 @@ pub(crate) mod tests {
             .unwrap()
             .push(0, full, Instant::now())
             .unwrap();
-        assert!(t.link().borrow().paused);
+        assert!(t.control_queue_state().borrow().paused);
     }
 
     pub(crate) async fn next(t: &mut WtTransport) -> Result<Option<Incoming>, TransportError> {
@@ -339,7 +339,7 @@ pub(crate) mod tests {
         assert_eq!(next_msg(&mut l.t).await, second);
         // a first `length` over 56 is refused, and ends the connection
         let mut l = live(&msg(0, 0x0003, 1, &[0xa0; 57])).await;
-        let too_large = TransportError::Frame(FrameError::TooLarge);
+        let too_large = TransportError::Header(FrameError::TooLarge);
         assert_eq!(next(&mut l.t).await, Err(too_large));
         assert_eq!(l.t.close_reason(), Some(CloseReason::TooLarge));
     }
@@ -351,7 +351,7 @@ pub(crate) mod tests {
         assert!(timeout(WAIT, l.t.recv()).await.is_err(), "paused");
         assert_eq!(l.t.read, 0, "nothing read while paused");
         l.t.shared.q.lock().unwrap().pop_control(Instant::now());
-        assert!(!l.t.link().borrow().paused);
+        assert!(!l.t.control_queue_state().borrow().paused);
         assert_eq!(next_msg(&mut l.t).await, auth());
     }
 
@@ -365,7 +365,7 @@ pub(crate) mod tests {
             assert_eq!(next_msg(&mut l.t).await, auth());
             l.t.auth_done();
             l.tx.write_all(&bad).await.unwrap();
-            assert_eq!(next(&mut l.t).await, Err(TransportError::Frame(e)));
+            assert_eq!(next(&mut l.t).await, Err(TransportError::Header(e)));
             assert_eq!(l.t.close_reason(), None, "still open");
             l.t.shared.send(msg(0, 0x0004, 1, b"\xa0")).unwrap(); // the one reply
             l.t.close(CloseReason::BadMessage);
@@ -385,7 +385,7 @@ pub(crate) mod tests {
                 l.tx.finish().await.unwrap();
             }
             let r = next(&mut l.t).await;
-            assert!(matches!(r, Err(TransportError::Ws(_))), "{r:?}");
+            assert!(matches!(r, Err(TransportError::WebSocket(_))), "{r:?}");
             assert_eq!(l.t.close_reason(), Some(CloseReason::BadMessage));
         }
     }

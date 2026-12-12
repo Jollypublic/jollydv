@@ -37,7 +37,7 @@ pub fn client_frame(data: &[u8]) {
     };
     for ext in [None, Some(MAX_EXTENSION_BODY)] {
         if let Ok(info) = h.validate(FrameDir::ClientToServer, ext) {
-            assert!(!LOCAL_TYPES.contains(&h.msg_type));
+            assert!(!LOCAL_TYPES.contains(&h.message_type));
             if let Some(i) = info {
                 assert_eq!(i.channel, h.channel);
                 assert!(matches!(i.dir, TypeDir::ClientToServer | TypeDir::Both));
