@@ -240,7 +240,7 @@ fn reencode(id: u16, b: &[u8]) -> Result<Vec<u8>, ChannelError> {
         0x7F11 => CaptureState::decode(b).map_err(bad)?.encode(),
         // Windows host only: the attention sequence's outcome.
         INPUT_DESKTOP => InputDesktop::decode(b).map_err(bad)?.encode(),
-        // Windows host only: win_lock.rs reads it during a leave's lock; an attach drops it.
+        // Windows host only: windows/lock.rs reads it during a leave's lock; an attach drops it.
         0x7F14 => local::LockResult::decode(b).map_err(bad)?.encode(),
         0x000B => Cursor::decode(b).map_err(bad)?.encode(),
         0x0400 => ClipOffer::decode(b).map_err(clip_bad)?.encode(),
@@ -310,7 +310,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
 fn end_client<C: Session>(client: &C, e: &TransportError) {
     if matches!(
         e,
-        TransportError::Frame(FrameError::LocalType | FrameError::WrongChannelOrDir)
+        TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)
     ) {
         bad_message(client, "a local-only type, or a wrong channel or direction");
     }
@@ -320,8 +320,8 @@ fn end_client<C: Session>(client: &C, e: &TransportError) {
 /// False for a `resize`, `keyframe_request`, `tile_ack`, `bye`, `hello`, `session_select`,
 /// `stats` or `error` body that doesn't decode: that
 /// is `bad_message`, where a well-formed one the relay doesn't act on is dropped.
-fn is_well_formed(msg_type: u16, body: &[u8]) -> bool {
-    match msg_type {
+fn is_well_formed(message_type: u16, body: &[u8]) -> bool {
+    match message_type {
         RESIZE => ctl::Resize::decode(body).is_ok(),
         KEYFRAME_REQUEST => ctl::KeyframeRequest::decode(body).is_ok(),
         TILE_ACK => ctl::TileAck::decode(body).is_ok(),
@@ -957,12 +957,12 @@ impl AgentChannel {
                     Ok(Some(m)) => {
                         let h = m.header;
                         // Without `welcome.audio`, `audio_request` is skipped.
-                        let known = m.known && (audio || h.msg_type != AUDIO_REQUEST);
-                        if !rate.count(h.channel, h.msg_type, known) {
+                        let known = m.known && (audio || h.message_type != AUDIO_REQUEST);
+                        if !rate.count(h.channel, h.message_type, known) {
                             bad_message(client, "over the control or skipped-message cap");
                             return Ok(());
                         }
-                        if m.header.msg_type == TYPE_CLOCK {
+                        if m.header.message_type == TYPE_CLOCK {
                             match live.answered(TYPE_CLOCK, &m.body) {
                                 Answer::Malformed => {
                                     bad_message(client, "a malformed clock answer");
@@ -971,11 +971,11 @@ impl AgentChannel {
                                 Answer::Counted => self.on_clock_echo().await,
                                 Answer::Ignored => {}
                             }
-                        } else if known && !is_well_formed(h.msg_type, &m.body) {
+                        } else if known && !is_well_formed(h.message_type, &m.body) {
                             bad_message(client, "a malformed resize, request, ack or bye");
                             return Ok(());
                         } else if known {
-                            match m.header.msg_type {
+                            match m.header.message_type {
                                 KEYFRAME_REQUEST => {
                                     self.on_client_keyframe_request(&m.body).await
                                 }
@@ -2090,8 +2090,8 @@ pub(crate) mod tests {
         let next = async {
             loop {
                 let m = client.recv().await.ok()??;
-                if ![TYPE_LAYOUT, TYPE_STATS].contains(&m.header.msg_type) {
-                    return Some((m.header.msg_type, m.body));
+                if ![TYPE_LAYOUT, TYPE_STATS].contains(&m.header.message_type) {
+                    return Some((m.header.message_type, m.body));
                 }
             }
         };
@@ -2324,13 +2324,13 @@ pub(crate) mod tests {
         fn close_reason(&self) -> Option<CloseReason> {
             None
         }
-        fn link(&self) -> watch::Receiver<jdv_transport::queues::LinkState> {
+        fn control_queue_state(&self) -> watch::Receiver<jdv_transport::queues::LinkState> {
             unreachable!()
         }
         fn slot_events(&self) -> watch::Receiver<SlotState> {
             unreachable!()
         }
-        fn connection(&self) -> watch::Receiver<Option<CloseReason>> {
+        fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
             unreachable!()
         }
     }
@@ -2356,7 +2356,7 @@ pub(crate) mod tests {
         let sent = &client.0.lock().unwrap().1;
         assert_eq!(sent.len(), 1, "the retry was dropped");
         let h = Header::decode(sent[0][..HEADER_LEN].try_into().unwrap()).unwrap();
-        assert_eq!(h.msg_type, REQUEST);
+        assert_eq!(h.message_type, REQUEST);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2386,7 +2386,7 @@ pub(crate) mod tests {
         let h = Header::decode(&h).unwrap();
         let mut b = vec![0; h.length as usize];
         agent.read_exact(&mut b).await.unwrap();
-        (h.msg_type, b)
+        (h.message_type, b)
     }
 
     async fn killable(first: &[Vec<u8>]) -> (AgentChannel, DuplexStream, Arc<AtomicBool>) {
@@ -2402,10 +2402,10 @@ pub(crate) mod tests {
 
     async fn expect_fatal_messages(client: &mut Ws) {
         let m = client.recv().await.unwrap().unwrap();
-        assert_eq!(m.header.msg_type, crate::auth::TYPE_ERROR);
+        assert_eq!(m.header.message_type, crate::auth::TYPE_ERROR);
         assert_eq!(Error::decode(&m.body).unwrap().code, ErrorCode::Internal);
         let m = client.recv().await.unwrap().unwrap();
-        assert_eq!(m.header.msg_type, TYPE_BYE);
+        assert_eq!(m.header.message_type, TYPE_BYE);
         assert_eq!(Bye::decode(&m.body).unwrap().reason, "shutdown");
         assert!(
             !matches!(client.recv().await, Ok(Some(_))),
@@ -2492,7 +2492,7 @@ pub(crate) mod tests {
         assert_eq!(r, Err(ChannelError::Video("frame_seq")));
         assert!(killed.load(SeqCst) && !ch.runs() && ch.violated());
         let got = drain(&mut client).await;
-        let error = |m: &jdv_transport::Incoming| m.header.msg_type == crate::auth::TYPE_ERROR;
+        let error = |m: &jdv_transport::Incoming| m.header.message_type == crate::auth::TYPE_ERROR;
         assert!(!got.is_empty() && !got.iter().any(error));
     }
 
@@ -2674,7 +2674,7 @@ pub(crate) mod tests {
     async fn recv_media(client: &mut Ws) -> jdv_transport::Incoming {
         loop {
             let m = client.recv().await.unwrap().unwrap();
-            if m.header.msg_type != TYPE_STATS {
+            if m.header.message_type != TYPE_STATS {
                 return m;
             }
         }
@@ -2682,7 +2682,7 @@ pub(crate) mod tests {
 
     async fn recv_layout(client: &mut Ws) -> Layout {
         let m = recv_media(client).await;
-        assert_eq!(m.header.msg_type, TYPE_LAYOUT);
+        assert_eq!(m.header.message_type, TYPE_LAYOUT);
         Layout::decode(&m.body).unwrap()
     }
 
@@ -2708,7 +2708,7 @@ pub(crate) mod tests {
 
     async fn recv_seq(client: &mut Ws) -> u64 {
         let m = recv_media(client).await;
-        assert_eq!(m.header.msg_type, VIDEO_FRAME);
+        assert_eq!(m.header.message_type, VIDEO_FRAME);
         VideoFrame::decode(&m.body).unwrap().frame_seq
     }
 
@@ -2851,7 +2851,7 @@ pub(crate) mod tests {
         let mut last = 0;
         while let Ok(m) = timeout(Duration::from_millis(1), client.recv()).await {
             let m = m.unwrap().unwrap();
-            assert_eq!(m.header.msg_type, TYPE_LAYOUT);
+            assert_eq!(m.header.message_type, TYPE_LAYOUT);
             last = Layout::decode(&m.body).unwrap().monitors[0].w;
         }
         assert_eq!(last, 1010);
@@ -2884,7 +2884,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn clocks(got: &[jdv_transport::Incoming]) -> Vec<Clock> {
-        let c = got.iter().filter(|m| m.header.msg_type == TYPE_CLOCK);
+        let c = got.iter().filter(|m| m.header.message_type == TYPE_CLOCK);
         c.map(|m| Clock::decode(&m.body).unwrap()).collect()
     }
 
@@ -2940,7 +2940,7 @@ pub(crate) mod tests {
         let got = drain(&mut client).await;
         let mut errors = got
             .iter()
-            .filter(|m| m.header.msg_type == crate::auth::TYPE_ERROR);
+            .filter(|m| m.header.message_type == crate::auth::TYPE_ERROR);
         let e = Error::decode(&errors.next().unwrap().body).unwrap();
         assert_eq!((e.code, errors.next()), (ErrorCode::BadMessage, None));
     }
@@ -2975,7 +2975,7 @@ pub(crate) mod tests {
         assert!(r.await.is_err());
         w.await.unwrap();
         let got = drain(&mut client).await;
-        let stats = got.iter().filter(|m| m.header.msg_type == TYPE_STATS);
+        let stats = got.iter().filter(|m| m.header.message_type == TYPE_STATS);
         let stats: Vec<_> = stats.map(|m| Stats::decode(&m.body).unwrap()).collect();
         let want = Stats {
             rtt_us: Some(t4 - c.t1_us),
@@ -3026,7 +3026,7 @@ pub(crate) mod tests {
         let until = async {
             loop {
                 let m = recv_media(client).await;
-                if m.header.msg_type == VIDEO_FRAME
+                if m.header.message_type == VIDEO_FRAME
                     && VideoFrame::decode(&m.body).unwrap().frame_seq == last
                 {
                     return;
@@ -3205,7 +3205,7 @@ pub(crate) mod tests {
         let until = async {
             loop {
                 let m = recv_media(&mut client).await;
-                if m.header.msg_type == 0x000B {
+                if m.header.message_type == 0x000B {
                     return m.body;
                 }
             }
@@ -3271,7 +3271,7 @@ pub(crate) mod tests {
         let got = drain(client).await;
         let mut errors = got
             .iter()
-            .filter(|m| m.header.msg_type == crate::auth::TYPE_ERROR);
+            .filter(|m| m.header.message_type == crate::auth::TYPE_ERROR);
         let e = Error::decode(&errors.next().unwrap().body).unwrap();
         assert_eq!((e.code, errors.next()), (ErrorCode::BadMessage, None));
         true
@@ -3379,8 +3379,8 @@ pub(crate) mod tests {
                 let h = Header::decode(&h).unwrap();
                 let mut b = vec![0; h.length as usize];
                 agent.read_exact(&mut b).await.ok()?;
-                if (KEY..=TOUCH).contains(&h.msg_type) {
-                    return Some((h.channel, h.msg_type, b));
+                if (KEY..=TOUCH).contains(&h.message_type) {
+                    return Some((h.channel, h.message_type, b));
                 }
             }
         };
@@ -3451,7 +3451,7 @@ pub(crate) mod tests {
         let (mut server, mut client) = authed_pair().await;
         let script = async {
             let first = client.recv().await.unwrap().unwrap();
-            assert_eq!(first.header.msg_type, TYPE_LAYOUT);
+            assert_eq!(first.header.message_type, TYPE_LAYOUT);
             let (ty, b) = to_client(&mut client).await.unwrap();
             let s = ConsoleState::decode(&b).unwrap();
             let want = (
@@ -3718,7 +3718,7 @@ pub(crate) mod tests {
             assert_eq!(r, Err(ChannelError::Closed));
             let got = drain(&mut client).await;
             let cancels: Vec<_> = (got.iter())
-                .filter(|m| m.header.msg_type == FILE_CANCEL)
+                .filter(|m| m.header.message_type == FILE_CANCEL)
                 .map(|m| FileCancel::decode(&m.body).unwrap())
                 .map(|c| (c.id, c.reason))
                 .collect();
@@ -4401,7 +4401,7 @@ pub(crate) mod tests {
                 let got = drain(&mut client).await;
                 let e = got
                     .iter()
-                    .find(|m| m.header.msg_type == crate::auth::TYPE_ERROR)
+                    .find(|m| m.header.message_type == crate::auth::TYPE_ERROR)
                     .unwrap();
                 assert_eq!(Error::decode(&e.body).unwrap().code, ErrorCode::BadMessage);
                 let mut b = [0u8; 1];
@@ -4461,7 +4461,7 @@ pub(crate) mod tests {
                 let got = drain(&mut client).await;
                 let e = got
                     .iter()
-                    .find(|m| m.header.msg_type == crate::auth::TYPE_ERROR)
+                    .find(|m| m.header.message_type == crate::auth::TYPE_ERROR)
                     .unwrap();
                 assert_eq!(Error::decode(&e.body).unwrap().code, ErrorCode::BadMessage);
                 let mut b = [0u8; 1];
@@ -4635,7 +4635,7 @@ pub(crate) mod tests {
             loop {
                 let m = client.recv().await.ok()??;
                 let (h, b) = (m.header, m.body);
-                match h.msg_type {
+                match h.message_type {
                     AUDIO => got.push((h.channel, Audio::decode(&b).unwrap().audio_seq, b[17])),
                     OFFER => return Some(()),
                     _ => {} // `layout`, `stats`
@@ -4718,7 +4718,7 @@ pub(crate) mod tests {
             assert_eq!(r, Ok(Err(ChannelError::Audio(why))), "{why}");
             assert_eq!(to_agent(&mut agent).await.unwrap().0, SHUTDOWN);
             let first = client.recv().await.unwrap().unwrap();
-            assert_eq!(first.header.msg_type, TYPE_LAYOUT); // the attach's, before any media
+            assert_eq!(first.header.message_type, TYPE_LAYOUT); // the attach's, before any media
             expect_fatal_messages(&mut client).await;
         }
     }
@@ -4876,7 +4876,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .unwrap()
                 .unwrap();
-            got.push(m.header.msg_type);
+            got.push(m.header.message_type);
         }
         let (l, e) = (TYPE_LAYOUT, crate::auth::TYPE_ERROR);
         assert_eq!(got, [l, VIDEO_FRAME, e, AUDIO, AUDIO, AUDIO]);
@@ -4891,7 +4891,7 @@ pub(crate) mod tests {
         let next = async {
             loop {
                 let m = client.recv().await.ok()??;
-                if m.header.msg_type == TYPE_STATS {
+                if m.header.message_type == TYPE_STATS {
                     return Stats::decode(&m.body).ok();
                 }
             }

@@ -48,13 +48,18 @@ pub enum TransportError {
     Full,
     /// A text WebSocket message arrived.
     NotBinary,
-    Frame(FrameError),
-    Ws(String),
+    Header(FrameError),
+    WebSocket(String),
 }
 
 impl std::fmt::Display for TransportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+        // The text keeps the variants' earlier names, `Frame` and `Ws`.
+        match self {
+            Self::Header(e) => write!(f, "Frame({e:?})"),
+            Self::WebSocket(e) => write!(f, "Ws({e:?})"),
+            _ => write!(f, "{self:?}"),
+        }
     }
 }
 
@@ -72,13 +77,13 @@ pub trait Session: Transport {
     fn close(&self, reason: CloseReason);
     fn close_reason(&self) -> Option<CloseReason>;
     /// The control-queue state; `paused` is the stop-reading state.
-    fn link(&self) -> watch::Receiver<LinkState>;
+    fn control_queue_state(&self) -> watch::Receiver<LinkState>;
     /// The drained (`drained`), written (`layout_written`) and `full` state of the slots.
     fn slot_events(&self) -> watch::Receiver<SlotState>;
     /// Drops `monitor`'s unsent video and tiles (a geometry change); no-op by default.
     fn discard_monitor(&self, _monitor: u16) {}
     /// The connection event: `Some(reason)` once it is ending locally.
-    fn connection(&self) -> watch::Receiver<Option<CloseReason>>;
+    fn close_events(&self) -> watch::Receiver<Option<CloseReason>>;
     /// How many `audio` messages the queue dropped; 0 by default.
     fn audio_dropped(&self) -> u64 {
         0
@@ -118,7 +123,7 @@ pub(crate) fn video_msg(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8>
     .unwrap();
     let h = Header {
         channel: 1,
-        msg_type: 0x0100,
+        message_type: 0x0100,
         flags: 0,
         length: body.len() as u32,
     };
@@ -143,10 +148,10 @@ mod tests {
         (server, client)
     }
 
-    fn msg(channel: u8, msg_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+    fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
         let h = Header {
             channel,
-            msg_type,
+            message_type,
             flags,
             length: body.len() as u32,
         };
@@ -183,11 +188,11 @@ mod tests {
         server.send(msg(0, 0x0006, 1, b"\xa0")).unwrap(); // layout
         server.send(msg(0, 0x000B, 1, b"\xa0")).unwrap(); // cursor
         let first = client.recv().await.unwrap().unwrap();
-        assert_eq!(first.header.msg_type, 0x0006, "layout is the barrier");
+        assert_eq!(first.header.message_type, 0x0006, "layout is the barrier");
         let second = client.recv().await.unwrap().unwrap();
         assert_eq!(second.header.channel, 1);
         let third = client.recv().await.unwrap().unwrap();
-        assert_eq!(third.header.msg_type, 0x000B);
+        assert_eq!(third.header.message_type, 0x000B);
         let s = *ev
             .wait_for(|s| s.layout_written == 1 && s.drained == 1)
             .await
@@ -198,7 +203,7 @@ mod tests {
     #[tokio::test]
     async fn close_with_a_reason_is_an_event_and_ends_the_peer() {
         let (server, mut client) = pair().await;
-        let mut conn = server.connection();
+        let mut conn = server.close_events();
         assert_eq!(Session::close_reason(&server), None);
         Session::close(&server, CloseReason::TooLarge);
         Session::close(&server, CloseReason::Normal); // the first reason wins
@@ -215,7 +220,7 @@ mod tests {
     #[tokio::test]
     async fn auth_done_lifts_the_pre_auth_cap_and_link_starts_clear() {
         let (mut server, client) = pair().await;
-        assert_eq!(*server.link().borrow(), LinkState::default());
+        assert_eq!(*server.control_queue_state().borrow(), LinkState::default());
         Session::auth_done(&server);
         client.send(msg(4, 0x0400, 1, &[0xa0; 100])).unwrap();
         assert_eq!(server.recv().await.unwrap().unwrap().body.len(), 100);

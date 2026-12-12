@@ -11,6 +11,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+jdv-clock = { version = "0.2.0", path = "../jdv-clock" } # audio_pulse (the chunks' times)
+
 [dev-dependencies]
 proptest = "1.12.0"
 

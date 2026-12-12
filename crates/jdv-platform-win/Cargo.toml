@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+jdv-clock = { version = "0.2.0", path = "../jdv-clock" } # console_query (the clock's trait and fake)
 jdv-proto = { version = "0.2.0", path = "../jdv-proto" } # userfile_plan (file_name::suffixed)
 zeroize = "1" # logon (the password's writes the compiler cannot remove)
 
