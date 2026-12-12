@@ -222,6 +222,9 @@ jobs:
         run: git ls-files -z '*.sh' | xargs -0 -r shellcheck -S warning
       - name: JSON is valid
         run: git ls-files -z '*.json' | xargs -0 -r -n1 jq -e . > /dev/null
+      # Spelling, by the words and exclusions of _typos.toml.
+      - name: Run crate-ci/typos@v1.53.0
+        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
       # Every action a workflow uses is pinned by a full commit SHA, its version in a comment.
       - name: actions pinned by SHA
         run: |
