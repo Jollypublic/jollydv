@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createFramer, FramerError, type Framer } from "./framer.ts";
+import { createFramer, FramerError, type Framer } from "./stream_framer.ts";
 import { encodeMessage, FLAG_CBOR, maxBody } from "./proto.ts";
 
 const s2c = (channel: number) => maxBody(channel, "s2c");

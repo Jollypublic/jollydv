@@ -3,7 +3,7 @@
 // sessionStorage only: never in a URL, a cookie or localStorage.
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, decodeConsoleState, encodeMessage, parseMessage, type Codec, type ConsoleState } from "./proto.ts";
-import { wsWire, type Transport, type Wire } from "./wire.ts";
+import { wsWire, type Transport, type Wire } from "./transport.ts";
 
 const TYPE = { auth: 0x1, hello: 0x3, session_select: 0x5, clock: 0x8, bye: 0xf } as const;
 export const TOKEN_KEY = "jdv.token";

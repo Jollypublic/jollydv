@@ -3,47 +3,46 @@
 
 mod agent_log;
 mod agent_relay;
-mod agent_video;
 mod auth;
 mod bounded_map;
 mod bundle;
 mod capability;
-mod clipboard;
+mod clipboard_relay;
 mod clock;
-mod conn_limits;
+mod connection_limits;
+mod control_rate_window;
 #[cfg(unix)]
-mod control;
-mod control_rate;
+mod control_socket;
 mod failure_budget;
 mod handshake;
 mod headers;
-mod input;
+mod input_relay;
 mod lifecycle;
 mod liveness;
 mod log;
-mod login;
-mod login_budget;
+// The spike runs its agent over a Unix socketpair.
+#[cfg(all(feature = "spike", unix))]
+mod no_sign_in_relay;
+#[cfg(all(feature = "spike", unix))]
+mod no_sign_in_server;
 #[cfg(unix)]
 mod platform;
 // On Windows, the stand-in for platform.rs.
 #[cfg(windows)]
 #[path = "platform_win.rs"]
 mod platform;
-mod ratelimit;
-mod resize;
+mod resize_relay;
+mod sent_message_count;
 mod server;
 mod sessions;
-// The spike runs its agent over a Unix socketpair.
-#[cfg(all(feature = "spike", unix))]
-mod spike_relay;
-#[cfg(all(feature = "spike", unix))]
-mod spike_server;
-mod tiles;
+mod sign_in;
+mod sign_in_rate_limit;
+mod tile_relay;
 mod tls;
 mod tokens;
 mod trusted_source;
-mod tx_count;
 mod upgrade;
+mod video_relay;
 // The service: on Windows, and in tests on every target against its fakes.
 #[cfg(any(windows, test))]
 mod win_service;
@@ -86,9 +85,31 @@ mod win_sas;
 mod wt_accept;
 // The WebTransport listener: only with the `webtransport` feature.
 #[cfg(feature = "webtransport")]
-mod wt_conn;
+mod wt_connection;
 #[cfg(feature = "webtransport")]
 mod wt_server;
+
+// The moved modules' old names, kept for the files that still use them.
+use clipboard_relay as clipboard;
+use connection_limits as conn_limits;
+use control_rate_window as control_rate;
+#[cfg(unix)]
+use control_socket as control;
+#[cfg(unix)]
+use failure_budget::hashed_buckets as login_budget;
+use input_relay as input;
+#[cfg(all(feature = "spike", unix))]
+use no_sign_in_relay as spike_relay;
+#[cfg(all(feature = "spike", unix))]
+use no_sign_in_server as spike_server;
+use resize_relay as resize;
+use sent_message_count as tx_count;
+use sign_in as login;
+use sign_in_rate_limit as ratelimit;
+use tile_relay as tiles;
+use video_relay as agent_video;
+#[cfg(feature = "webtransport")]
+use wt_connection as wt_conn;
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::PathBuf;

@@ -2,7 +2,7 @@
 // overlay for the server's once-a-second `stats` (spec/protocol.md §4). Rendering only; no timers of its own.
 import { encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, encodeMessage } from "./proto.ts";
-import type { Transport } from "./wire.ts";
+import type { Transport } from "./transport.ts";
 
 export const RESIZE_DEBOUNCE_MS = 300;
 const TYPE_RESIZE = 0x0007;

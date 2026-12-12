@@ -15,12 +15,12 @@ import {
 import { KeyframeGate, Reconnector, overlay, type ReconnectOptions } from "./reconnect.ts";
 import {
   Session, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken, signInForm, type Options,
-} from "./session.ts";
+} from "./connection.ts";
 import { createToolbar, type Toolbar } from "./toolbar.ts";
 import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
 import { WT_BUDGET_MS, choose, fetchTransports, type Transports } from "./transport_choice.ts";
-import type { Transport, Wire } from "./wire.ts";
-import { wtWire, type WtWire } from "./wt_wire.ts";
+import type { Transport, Wire } from "./transport.ts";
+import { wtWire, type WtWire } from "./wt_transport.ts";
 
 type Hooks = Parameters<ReconnectOptions["create"]>[0];
 

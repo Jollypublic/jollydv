@@ -1,7 +1,7 @@
 // Unit tests for the pure helpers in spike.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { wsUrl, ackFor, pickCodec } from "./spike.ts";
+import { wsUrl, ackFor, pickCodec } from "./no_sign_in.ts";
 import * as p from "./proto.ts";
 
 test("pickCodec: first probed codec, or the ?codec= override if it was probed", () => {

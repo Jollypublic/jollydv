@@ -3,9 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
-import { wtWire } from "./wt_wire.ts";
+import { wtWire } from "./wt_transport.ts";
 import { encodeMessage, FLAG_CBOR } from "./proto.ts";
-import { Session } from "./session.ts";
+import { Session } from "./connection.ts";
 
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 const msg = (channel: number, type: number, n: number) => encodeMessage(channel, type, new Uint8Array(n).fill(channel + 1));

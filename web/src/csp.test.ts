@@ -44,7 +44,7 @@ function scan(file: string, text: string, rules: Rule[]): string[] {
 const srcDir = new URL(".", import.meta.url).pathname;
 const webDir = join(srcDir, "..");
 const tsFiles = readdirSync(srcDir).filter(
-  (f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "spike.ts",
+  (f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "no_sign_in.ts",
 );
 
 test("the app page and client sources fit the CSP", () => {
