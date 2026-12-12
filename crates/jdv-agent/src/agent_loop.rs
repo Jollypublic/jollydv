@@ -220,7 +220,7 @@ pub struct Agent<S: Source, W: Write, E: Encode + ?Sized> {
     press_gate: Option<Box<dyn FnMut() -> bool>>,
 }
 
-/// The lock thread's link (win_lock.rs): one `()` per jdvd `lock`, and their `lock_result`s in order.
+/// The lock thread's link (windows/lock.rs): one `()` per jdvd `lock`, and their `lock_result`s in order.
 pub type LockLink = (Sender<()>, Receiver<LockResult>);
 
 /// Makes the audio thread: `audio_bridge::spawn` in the agent, a fake in tests.

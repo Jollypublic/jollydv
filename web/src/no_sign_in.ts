@@ -4,7 +4,7 @@ import {
   TYPE_FRAME_ACK, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeCodecs,
   type Codec,
 } from "./proto.ts";
-import { codecList } from "./session.ts";
+import { codecList } from "./connection.ts";
 import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
 
 /** The spike's codec: the first probed one, or `?codec=`'s if probed; undefined if none. */

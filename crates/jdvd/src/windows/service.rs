@@ -174,7 +174,7 @@ fn watch<C: Control>(controls: &Receiver<C>, console: &dyn ConsoleQuery, clock: 
         if tracker.next_query(now) == 0
             && let Some(seen) = tracker.on_query(now, console.current())
         {
-            // Logged only: each console session's supervisor (win_supervise.rs) asks the console itself.
+            // Logged only: each console session's supervisor (windows/supervise.rs) asks the console itself.
             log::info!("console session: {seen:?}");
         }
         let wait = Duration::from_micros(tracker.next_query(clock.now_us()));

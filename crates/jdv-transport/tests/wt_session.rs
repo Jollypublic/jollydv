@@ -242,7 +242,7 @@ async fn drained_and_written_events<S: Build>() {
 
 async fn close_with_a_reason_is_an_event_and_ends_the_peer<S: Build>() {
     let Rig { server, mut peer } = S::rig().await;
-    let mut conn = server.connection();
+    let mut conn = server.close_events();
     assert_eq!(server.close_reason(), None);
     server.close(CloseReason::TooLarge);
     server.close(CloseReason::Normal); // the first reason wins
@@ -264,7 +264,7 @@ async fn auth_done_lifts_the_pre_auth_cap<S: Build>() {
         mut server,
         mut peer,
     } = S::rig().await;
-    assert_eq!(*server.link().borrow(), LinkState::default());
+    assert_eq!(*server.control_queue_state().borrow(), LinkState::default());
     server.auth_done();
     peer.write(msg(0, 0x0003, 1, &[0xa0; 100])).await;
     let got = timeout(LONG, server.recv())
@@ -293,7 +293,7 @@ async fn oversize_is_too_large<S: Build>() {
     m.extend_from_slice(&[0; 100]);
     peer.write(m).await;
     let r = timeout(LONG, server.recv()).await.unwrap();
-    assert_eq!(r, Err(TransportError::Frame(FrameError::TooLarge)));
+    assert_eq!(r, Err(TransportError::Header(FrameError::TooLarge)));
     assert_eq!(server.close_reason(), Some(CloseReason::TooLarge));
 }
 
@@ -306,7 +306,7 @@ async fn reads_pause_while_control_is_full_and_resume_when_it_drains<S: Build>()
     // A frame the peer's windows can't take, which it doesn't read: the writer blocks in it.
     server.send(video(0, true, &vec![0u8; 4 << 20])).unwrap();
     sleep(WAIT).await;
-    let link = server.link();
+    let link = server.control_queue_state();
     for n in 0.. {
         if link.borrow().paused {
             break;
@@ -340,7 +340,7 @@ async fn registry_failures_leave_the_connection_open_for_one_reply<S: Build>() {
         server.auth_done();
         peer.write(msg(0, ty, 0, b"")).await;
         let r = timeout(LONG, server.recv()).await.unwrap();
-        assert_eq!(r, Err(TransportError::Frame(want)), "type {ty:#06x}");
+        assert_eq!(r, Err(TransportError::Header(want)), "type {ty:#06x}");
         assert_eq!(server.close_reason(), None, "still open");
         server.send(msg(0, 0x000E, 1, b"\xa0")).unwrap(); // the one reply
         server.close(CloseReason::BadMessage);

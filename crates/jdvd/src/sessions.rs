@@ -780,7 +780,7 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
         let m = match m {
             Ok(Some(m)) => m,
             Ok(None) => return ws.close(CloseReason::Normal),
-            Err(TransportError::Frame(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
+            Err(TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
                 return refuse(&ws, ErrorCode::BadMessage, CloseReason::BadMessage);
             }
             Err(e) => return ws.close(CloseReason::for_error(&e)),
@@ -1338,7 +1338,7 @@ pub(crate) mod tests {
     }
 
     /// The connection path takes any `Client`. The upgrade (upgrade.rs), the
-    /// impls (liveness.rs, tx_count.rs) and the spike (spike_server.rs, main.rs's `run_spike`) may
+    /// impls (liveness.rs, sent_message_count.rs) and the spike (no_sign_in_server.rs, main.rs's `run_spike`) may
     /// name the WebSocket type; these files' code above their tests may not.
     #[test]
     fn connection_path_never_names_the_websocket() {

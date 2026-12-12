@@ -141,8 +141,8 @@ impl CloseReason {
             TransportError::Closed => Self::Normal,
             TransportError::Full => Self::ControlStall,
             TransportError::NotBinary => Self::NotBinary,
-            TransportError::Frame(FrameError::TooLarge) => Self::TooLarge,
-            TransportError::Frame(_) | TransportError::Ws(_) => Self::BadMessage,
+            TransportError::Header(FrameError::TooLarge) => Self::TooLarge,
+            TransportError::Header(_) | TransportError::WebSocket(_) => Self::BadMessage,
         }
     }
 }
@@ -372,7 +372,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session for WsTransport
         WsTransport::close_reason(self)
     }
 
-    fn link(&self) -> watch::Receiver<LinkState> {
+    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
         self.link.clone()
     }
 
@@ -384,7 +384,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session for WsTransport
         self.shared.slots.lock().unwrap().discard_monitor(monitor);
     }
 
-    fn connection(&self) -> watch::Receiver<Option<CloseReason>> {
+    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
         self.shared.ended.subscribe()
     }
 
@@ -414,7 +414,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Transport for WsTranspo
             // with `error` `bad_message` (§1, §2) and then `close`: the stream is still in sync,
             // so the connection stays open for that one reply (§1).
             Err(
-                e @ TransportError::Frame(FrameError::LocalType | FrameError::WrongChannelOrDir),
+                e @ TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir),
             ) => Err(e),
             Err(e) if e != TransportError::Closed => {
                 self.failed = true;
@@ -448,15 +448,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> WsTransport<S> {
                 None | Some(Ok(Message::Close(_))) => return Ok(None),
                 Some(Err(WsError::ConnectionClosed | WsError::AlreadyClosed)) => return Ok(None),
                 Some(Err(WsError::Capacity(_))) => {
-                    return Err(TransportError::Frame(FrameError::TooLarge));
+                    return Err(TransportError::Header(FrameError::TooLarge));
                 }
-                Some(Err(e)) => return Err(TransportError::Ws(e.to_string())),
+                Some(Err(e)) => return Err(TransportError::WebSocket(e.to_string())),
                 Some(Ok(Message::Binary(b))) => b,
                 Some(Ok(Message::Text(_))) => return Err(TransportError::NotBinary),
                 Some(Ok(_)) => continue, // ping, pong
             };
             if bytes.len() > PRE_AUTH_MSG && !self.cap.lock().unwrap().authed {
-                return Err(TransportError::Frame(FrameError::TooLarge));
+                return Err(TransportError::Header(FrameError::TooLarge));
             }
             let h = Header::decode(&bytes)?;
             let info = h.validate(opposite(self.own), self.ext_limit)?;
@@ -472,7 +472,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> WsTransport<S> {
 
 impl From<FrameError> for TransportError {
     fn from(e: FrameError) -> Self {
-        TransportError::Frame(e)
+        TransportError::Header(e)
     }
 }
 
@@ -559,7 +559,7 @@ pub(crate) mod tests {
         peer.send(Message::Binary(big.into())).await.unwrap();
         assert!(matches!(
             server.recv().await,
-            Err(TransportError::Ws(_) | TransportError::Frame(_))
+            Err(TransportError::WebSocket(_) | TransportError::Header(_))
         ));
 
         let (a, b) = duplex(1 << 20);
@@ -579,13 +579,13 @@ pub(crate) mod tests {
         peer.send(Message::Binary(m.into())).await.unwrap();
         assert_eq!(
             server.recv().await.unwrap_err(),
-            TransportError::Frame(FrameError::TooLarge)
+            TransportError::Header(FrameError::TooLarge)
         );
         peer.send(Message::Text("hi".into())).await.unwrap();
         assert_eq!(server.recv().await.unwrap_err(), TransportError::NotBinary);
     }
 
-    const TOO_LARGE: TransportError = TransportError::Frame(FrameError::TooLarge);
+    const TOO_LARGE: TransportError = TransportError::Header(FrameError::TooLarge);
 
     async fn raw_server() -> (
         WsTransport<tokio::io::DuplexStream>,
@@ -738,7 +738,7 @@ pub(crate) mod tests {
         let (server, _client) = pair().await;
         assert_eq!(
             server.send(msg(2, 0x0200, 0, b"short")),
-            Err(TransportError::Frame(FrameError::Short))
+            Err(TransportError::Header(FrameError::Short))
         );
     }
 
@@ -890,7 +890,7 @@ pub(crate) mod tests {
             server.auth_done();
             let m = msg(0, ty, 0, b"");
             peer.send(Message::Binary(m.into())).await.unwrap();
-            assert_eq!(server.recv().await, Err(TransportError::Frame(want)));
+            assert_eq!(server.recv().await, Err(TransportError::Header(want)));
             server.send(msg(0, 0x000E, 1, b"\xa0")).unwrap();
             server.close(CloseReason::BadMessage);
             let Some(Ok(Message::Binary(b))) = peer.next().await else {
@@ -941,7 +941,7 @@ pub(crate) mod tests {
                     peer.send(Message::Binary(bad.into())).await.unwrap();
                     assert_eq!(
                         server.recv().await,
-                        Err(TransportError::Frame(FrameError::BadChannel))
+                        Err(TransportError::Header(FrameError::BadChannel))
                     );
                 }
                 Path::Text => {
@@ -1057,11 +1057,11 @@ pub(crate) mod tests {
         let cases = [
             (TransportError::Closed, Normal, 1000),
             (
-                TransportError::Frame(FrameError::BadChannel),
+                TransportError::Header(FrameError::BadChannel),
                 BadMessage,
                 1002,
             ),
-            (TransportError::Ws("x".into()), BadMessage, 1002),
+            (TransportError::WebSocket("x".into()), BadMessage, 1002),
             (TransportError::NotBinary, CloseReason::NotBinary, 1003),
             (TransportError::Full, ControlStall, 1008),
             (TOO_LARGE, CloseReason::TooLarge, 1009),

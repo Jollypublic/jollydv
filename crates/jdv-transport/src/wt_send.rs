@@ -123,8 +123,8 @@ impl Session for WtTransport {
         WtTransport::close_reason(self)
     }
 
-    fn link(&self) -> watch::Receiver<LinkState> {
-        WtTransport::link(self)
+    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
+        WtTransport::control_queue_state(self)
     }
 
     fn slot_events(&self) -> watch::Receiver<SlotState> {
@@ -135,7 +135,7 @@ impl Session for WtTransport {
         self.shared.slots.lock().unwrap().discard_monitor(monitor);
     }
 
-    fn connection(&self) -> watch::Receiver<Option<CloseReason>> {
+    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
         self.shared.ended.subscribe()
     }
 
@@ -250,7 +250,7 @@ pub(crate) mod tests {
             l.t.send(big_ctrl()).unwrap();
         }
         let filled = Instant::now();
-        assert!(l.t.link().borrow().paused);
+        assert!(l.t.control_queue_state().borrow().paused);
         tokio::time::pause();
         // Datagrams keep QUIC's idle timer from ending the connection first.
         let at = |ms| filled + Duration::from_millis(ms);
@@ -364,7 +364,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn clients_audio_is_refused_before_and_after_auth() {
-        let wrong = Err(TransportError::Frame(FrameError::WrongChannelOrDir));
+        let wrong = Err(TransportError::Header(FrameError::WrongChannelOrDir));
         let mut l = live(&audio(1)).await;
         assert_eq!(next(&mut l.t).await, wrong, "before auth_done");
         assert_eq!(l.t.close_reason(), None, "open for the one reply");
