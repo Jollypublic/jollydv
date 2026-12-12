@@ -359,7 +359,8 @@ within these stream counts, the counts change by an amendment to this table, not
      The choice becomes `welcome.default_codec` and every `layout.monitors[].codec`. With no common codec the result
      is `error unsupported`, then a close. If the agent's `ready` (`spec/local-channel.md` §1) can't encode the
      chosen codec, the client also gets `error unsupported`.
-   - **Version rule:** jdvd compares `hello.protocol_version` with its own, which is 2. On a difference it answers
+   - **Version rule:** jdvd checks the version before the codecs. It compares `hello.protocol_version` with its own,
+     which is 2. On a difference it answers
      `error` `unsupported` with `detail` `protocol_version`, then closes, as with no common codec. On that `detail`
      the page reloads once, which fetches the matching page from the same jdvd, and shows the error on a second
      refusal, so it can't loop. The agent's version is checked as before (`ready`, `spec/local-channel.md` §1).
