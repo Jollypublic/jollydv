@@ -30,7 +30,7 @@ in code or in a test is marked *unverified*.
 - *Writing* it: `navigator.clipboard.writeText()` needs transient user activation (a recent key press or click),
   whose length is browser-defined (about 5 s in Chrome: *unverified*). The `copy` event's
   `clipboardData.setData()` needs no permission, but fires only when the user copies through the browser.
-- `navigator.clipboard` exists only in a secure context; jdv is served over HTTPS.
+- `navigator.clipboard` exists only in a secure context; JollyDV is served over HTTPS.
 - **Permissions:** the page never calls `readText`, so it needs no `clipboard-read` permission and never causes a
   prompt for it. It calls only `writeText` (`web/src/clipboard.ts:41`), inside a key press's activation. The
   permissions Chrome lists for the site are not needed by the design. The behaviour test grants `clipboard-read`
@@ -220,7 +220,7 @@ right-click Paste comes later, when the agent owns it, so it works.
    `gnome-terminal | xterm | x-terminal-emulator`. So a fresh install gets gnome-terminal, which pastes on
    Ctrl+Shift+V, and decision 6's `accels.scm` configures a terminal that isn't there. XFCE launches its terminal
    through `/etc/xdg/xfce4/helpers.rc`, whose `TerminalEmulator=debian-x-terminal-emulator` runs the
-   `x-terminal-emulator` alternative. That file is a conffile of `xfce4-helpers`, so jdv can't ship it. The package
+   `x-terminal-emulator` alternative. That file is a conffile of `xfce4-helpers`, so JollyDV can't ship it. The package
    instead depends on `xfce4-terminal` and registers it as that alternative above gnome-terminal's priority.
 
 **Versions.** There is no version field for this, and no `proto` change: the page is served by the jdvd it talks

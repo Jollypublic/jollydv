@@ -124,6 +124,7 @@ the script refuses any other.
 - **`unsafe`.** Only in the capture, input and platform crates and in `third_party/`. Every `unsafe` block carries a
   `// SAFETY:` comment.
 - **Tests first.** Write the failing test, then the code that passes it.
+- **Names.** Name things as [docs/NAMING.md](docs/NAMING.md) says, and use its glossary's terms.
 - **Small changes.** Keep a change small enough to review in one sitting. Split a large one.
 - **No secrets.** Never put a credential, token, account ID, instance ID or IP address in the tree.
 - **Nothing from proprietary products.** No code, traffic captures or SDK material from any proprietary

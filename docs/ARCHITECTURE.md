@@ -4,6 +4,7 @@ This document is for contributors. It explains how JollyDV is put together, so y
 a change belongs. The decisions behind it are in [ADR-001](../spec/adr/ADR-001-architecture.md). The wire protocol is
 in [spec/protocol.md](../spec/protocol.md), and the channel between the daemon and the agent is in
 [spec/local-channel.md](../spec/local-channel.md). Where this document and those files differ, those files win.
+The terms it uses, and the rules for new names, are in [NAMING.md](NAMING.md).
 
 ## The parts at a glance
 

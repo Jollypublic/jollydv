@@ -12,6 +12,7 @@ const DOCS: &[&str] = &[
     "docs/USER-GUIDE.md",
     "docs/ARCHITECTURE.md",
     "docs/branding.md",
+    "docs/NAMING.md",
 ];
 
 const PREFIXES: &[&str] = &[
