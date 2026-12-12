@@ -829,6 +829,7 @@ name = "jdv-agent"
 version = "0.2.0"
 dependencies = [
  "jdv-capture",
+ "jdv-clock",
  "jdv-codec",
  "jdv-input",
  "jdv-platform-win",
@@ -842,6 +843,7 @@ dependencies = [
 name = "jdv-capture"
 version = "0.2.0"
 dependencies = [
+ "jdv-clock",
  "libc",
  "libpulse-binding",
  "proptest",
@@ -855,6 +857,13 @@ name = "jdv-cli"
 version = "0.2.0"
 dependencies = [
  "jdv-proto",
+]
+
+[[package]]
+name = "jdv-clock"
+version = "0.2.0"
+dependencies = [
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -889,6 +898,7 @@ dependencies = [
 name = "jdv-platform-win"
 version = "0.2.0"
 dependencies = [
+ "jdv-clock",
  "jdv-proto",
  "proptest",
  "windows",
@@ -948,6 +958,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jdv-clock",
  "jdv-platform-linux",
  "jdv-platform-win",
  "jdv-platform-win-setup",
