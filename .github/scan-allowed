@@ -17,13 +17,13 @@ crates/jdv-platform-win-setup/tests/args.rs ipv4
 crates/jdv-platform-win-setup/tests/check.rs ipv4
 crates/jdv-platform-win-setup/tests/cli_parse.rs ipv4
 crates/jdv-platform-win-setup/tests/manifest.rs ipv4
-crates/jdvd/src/lifecycle.rs ipv4
-crates/jdvd/src/sign_in.rs ipv4
-crates/jdvd/src/sign_in_rate_limit.rs ipv4
-crates/jdvd/src/sessions.rs ipv4
-crates/jdvd/src/windows/sign_in.rs ipv4
+crates/jdvd/src/lifecycle/tests.rs ipv4
+crates/jdvd/src/sign_in/tests.rs ipv4
+crates/jdvd/src/sign_in_rate_limit/tests.rs ipv4
+crates/jdvd/src/sessions/tests.rs ipv4
+crates/jdvd/src/windows/sign_in/tests.rs ipv4
 # Loopback sources other than the usual one (RFC 1122's 127/8), named by the connection-limit log lines tests expect.
-crates/jdvd/src/server.rs ipv4
+crates/jdvd/src/server/tests.rs ipv4
 
 # IPv6 test fixtures and examples in the documentation prefixes of RFC 3849 and RFC 9637, and one link-local
 # address (RFC 4291) with a zone: firewall scopes, address parsing, peer addresses, rate-limit buckets. These files
@@ -37,9 +37,9 @@ crates/jdv-platform-win-setup/tests/lifecycle.rs ipv6
 crates/jdv-platform-win-setup/tests/manifest.rs ipv6
 crates/jdv-platform-win-setup/tests/system.rs ipv6
 crates/jdv-platform-win-setup/tests/upgrade_plan.rs ipv6
-crates/jdvd/src/sign_in.rs ipv6
-crates/jdvd/src/sign_in_rate_limit.rs ipv6
-crates/jdvd/src/windows/sign_in.rs ipv6
+crates/jdvd/src/sign_in/tests.rs ipv6
+crates/jdvd/src/sign_in_rate_limit/tests.rs ipv6
+crates/jdvd/src/windows/sign_in/tests.rs ipv6
 # The IPv6 loopback address, as a remote host in tests and in a URL test, and, not an address, the start of a
 # cgroup v2 line of /proc/self/cgroup (hierarchy 0, no controllers).
 crates/jdv-platform-linux/src/spawn.rs ipv6
@@ -52,7 +52,7 @@ crates/jdv-platform-win-setup/src/win/trust.rs uuid
 
 # User principal names in the reserved .example domain (RFC 2606), as test fixtures for account-name parsing.
 crates/jdv-platform-win/src/account_name.rs email
-crates/jdvd/src/windows/sign_in.rs email
+crates/jdvd/src/windows/sign_in/tests.rs email
 # The package's Maintainer field: the project's GitHub noreply address, which receives no mail. control.in sets it;
 # the transitional package's test asserts the same field.
 crates/jdv-platform-linux/deb/control.in email
