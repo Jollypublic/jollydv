@@ -44,8 +44,8 @@ in code or in a test is marked *unverified*.
 
 1. **Local → remote goes through the `paste` event, then an injected Ctrl+V.**
    - Ctrl+V and Cmd+V are left to the browser (`skipForClipboard`, `web/src/clipboard.ts:24-26`, wired in
-     `web/src/page_input.ts:84-88`). On `paste` the page reads `text/plain`, sends `clip_offer`, then every
-     `clip_data` chunk unsolicited, then Ctrl+V (ControlLeft, KeyV, released in reverse) on the input channel
+     `web/src/page_input.ts:84-88`). On `paste` the page reads `text/plain`, sends `clipboard_offer`, then every
+     `clipboard_data` chunk unsolicited, then Ctrl+V (ControlLeft, KeyV, released in reverse) on the input channel
      (`web/src/clipboard.ts:104-118`, `web/src/keyboard.ts:141-153`).
    - jdvd relays in order on the one queue to the agent (`crates/jdvd/src/agent_relay.rs:653-669`, `:888-910`); the
      agent's bridge thread takes CLIPBOARD with the text (`crates/jdv-agent/src/clipboard_bridge.rs:160-164`,
@@ -128,7 +128,7 @@ The known gaps, each with its status.
   reachable only on a slow link. A round trip of 1 MB stays under it. The fix is
   client pacing under the 50-a-second cap, plus a `bufferedAmount` gate like the one `web/src/files.ts:65-75`
   defines (not yet wired to a socket). Client pacing cannot remove the risk entirely, since jdvd counts on receipt;
-  exempting sequential `clip_data` from the count, as `file_chunk` is, would need a protocol change (question 8).
+  exempting sequential `clipboard_data` from the count, as `file_chunk` is, would need a protocol change (question 8).
   Also: a paste over 16 MiB does nothing, with no
   notice (`web/src/clipboard.ts:109`).
 - **Large remote copies.** The agent sends at most 50 chunks a second, about 1.6 MB/s, so a copy larger than about
@@ -184,7 +184,7 @@ CLIPBOARD before the agent owns the new text, and pastes the previous one, or no
 right-click Paste comes later, when the agent owns it, so it works.
 
 **Options compared.**
-- **(a) The page marks the paste, the agent presses it.** The last `clip_data` of a paste carries `paste: true`;
+- **(a) The page marks the paste, the agent presses it.** The last `clipboard_data` of a paste carries `paste: true`;
   the page sends no Ctrl+V. The agent presses Ctrl+V only after `own` has returned for that text. One optional
   key on an existing message, no new type, no round trip. The agent already sees every key it injects, so it
   can press only the modifiers that are up, which also fixes "Held Ctrl".
@@ -197,7 +197,7 @@ right-click Paste comes later, when the agent owns it, so it works.
   Ctrl+V from other keys, so on a failed transfer it would still paste the old text.
 
 **Decision: (a).** Exactly, as `spec/protocol.md` §4.3 and `spec/local-channel.md` §3.1 now say:
-1. **The page.** On `paste` it sends `clip_offer` and the chunks as before, paced, and sets `paste: true`
+1. **The page.** On `paste` it sends `clipboard_offer` and the chunks as before, paced, and sets `paste: true`
    on the chunk with `last: true`. It sends no Ctrl+V. On a Cmd+V paste it still lifts the remote Super
    at once, on the input channel, between a ControlLeft press and release so that Super is never tapped alone.
    A new paste still ends one still being sent; the ended one's last chunk, and so its `paste`, is never sent.
@@ -223,9 +223,9 @@ right-click Paste comes later, when the agent owns it, so it works.
    `x-terminal-emulator` alternative. That file is a conffile of `xfce4-helpers`, so JollyDV can't ship it. The package
    instead depends on `xfce4-terminal` and registers it as that alternative above gnome-terminal's priority.
 
-**Versions.** There is no version field for this, and no `proto` change: the page is served by the jdvd it talks
-to, and jdvd and the agent ship in one package and check `ready.proto` (`spec/local-channel.md` §1). The one
-mixed case is a tab opened before an upgrade: it sends its own Ctrl+V and no `paste`, and the agent injects that
+**Versions.** There is no version field for this, and no `protocol_version` change: the page is served by the jdvd it
+talks to, and jdvd and the agent ship in one package and check `ready.protocol_version` (`spec/local-channel.md` §1).
+The one mixed case is a tab opened before an upgrade: it sends its own Ctrl+V and no `paste`, and the agent injects that
 Ctrl+V at once, so it behaves as before this amendment.
 
 **Cost.** Up to 2 s of held input, only between a paste's last chunk and the bridge's report, normally under
@@ -244,7 +244,7 @@ the decisions above:
 
 1. **No bridging while the input desktop is not Default, or while the session is locked.** While any other desktop
    is the input desktop (Winlogon above all: the logon screen, the Ctrl+Alt+Del screen, a UAC prompt), and while the
-   console session's lock flag is set, the agent offers no clipboard text to the client and accepts no `clip_data`
+   console session's lock flag is set, the agent offers no clipboard text to the client and accepts no `clipboard_data`
    from it; a paste then gets the existing "not owned" outcome, and the agent presses nothing. *The lock clause:*
    the rule first named the lock screen among Winlogon's desktops, but a locked console's input desktop is `Default`
    once the lock has settled, and `Winlogon` is the input desktop only for about 100 ms during the switch, so the
@@ -290,7 +290,7 @@ Questions for the maintainer:
 6. Should the operator be able to turn clipboard off, or one direction, per host or per user?
 7. Should the injected Ctrl+V wait for the agent to own CLIPBOARD? (Issue #850.) *Answered by Amendment 1:* yes;
    the agent presses it, after it owns CLIPBOARD with the pasted text, and never for older text.
-8. Should sequential `clip_data` be exempt from the clipboard rate count, as `file_chunk` is from the file count
+8. Should sequential `clipboard_data` be exempt from the clipboard rate count, as `file_chunk` is from the file count
    (`spec/protocol.md:66-68`)? That is a protocol change, made in `spec/protocol.md` first.
 9. *Unverified:* macOS browsers may not fire a keyup for a key pressed while Cmd is held, which could leave
    Cmd+C's KeyC down on the remote. It needs a hand check on a Mac.

@@ -34,8 +34,8 @@ the parts so per-crate specs can be written.
    - **The agent owns the encoder's rate controller and the drop-to-keyframe logic.** `jdvd` relays `frame_ack`
      and a backpressure signal to the agent. It never holds more than **one unsent frame per client per channel**,
      so a slow client makes the agent adapt rather than letting `jdvd` queue.
-   - The extra hop is **measured in the spine spike**. If it costs anything, the escape hatch is a shared-memory
-     ring: `memfd` plus fd passing on Linux, a file mapping on Windows.
+   - The extra hop is **measured in the first end-to-end prototype**. If it costs anything, the escape hatch is a
+     shared-memory ring: `memfd` plus fd passing on Linux, a file mapping on Windows.
    - **`jdv-transport` is a dependency of `jdvd` only**, never of `jdv-agent`.
 
 3. **One WebSocket, several channels.**
@@ -90,7 +90,7 @@ the parts so per-crate specs can be written.
 
 6. **Timing and coordinates.**
    - Every frame carries `frame_seq` (u64), a capture timestamp (server monotonic µs) and `monitor_id`.
-   - `clock` request and response pairs estimate the offset and RTT.
+   - `clock_sync` request and response pairs estimate the offset and RTT.
    - Coordinates are per monitor, in physical pixels, with a scale factor per monitor sent in `layout`.
    - Input and later metadata use the same space.
 
@@ -101,7 +101,7 @@ the parts so per-crate specs can be written.
      with the v0.2 broker.
    - jdvd stores only a hash of the token and compares it in constant time. Expiry slides, with an absolute maximum
      lifetime.
-   - `/login` and the WebSocket upgrade check `Origin`, and `/login` is rate-limited from the first build. On
+   - `/sign-in` and the WebSocket upgrade check `Origin`, and `/sign-in` is rate-limited from the first build. On
      Windows `jdvd` also keeps a per-account failure budget, and every attach re-checks the account (A2). On Linux
      only an allowed group signs in, a failure budget applies, and every attach re-checks membership (A6).
    - The token is sent in **the first and only message accepted before authentication**: a fixed 32-byte binary
@@ -120,7 +120,7 @@ the parts so per-crate specs can be written.
 
 9. **Session model.**
    - Linux: one **virtual session per user**. Plan on **Xorg-dummy**, because live resize needs RandR;
-     Xvfb is fine for the spike. Each one is a **systemd-logind login session** (A1).
+     Xvfb is fine for the first prototype. Each one is a **systemd-logind login session** (A1).
    - Windows: the console session, whichever Windows session holds the console at the time (A2).
    - In v0.1.0 every session just has a **`kind`** (`virtual` or `console`). Linux console capture moves to the
      v0.2 roadmap.
@@ -344,9 +344,9 @@ session off the console, and fast user switching (Windows 11). Power events and 
 completion-port notifications. The ideal-send-backlog query, and a dual-stack listener by default.
 
 **Not decided here.**
-- What `session_select` without a `session` key means on a Windows host: the Windows host's protocol change. (The wire for
-  decision 5, that an agent exit is not by itself a session end on Windows, is recorded in `spec/protocol.md` §3
-  step 5, #1051.)
+- What `session_select` without a `session_id` key means on a Windows host: the Windows host's protocol change. (The
+  wire for decision 5, that an agent exit is not by itself a session end on Windows, is recorded in `spec/protocol.md`
+  §3 step 5, #1051.)
 - For the budget: the `Retry-After` value; what happens at a host threshold of 1, where the budget is 0; how a domain
   account's `DOMAIN\user` and `user@<DNS domain>` forms count as one name; and whether a success clears the count.
 - The retry bound for "no console session", the agent's back-off and its bound (PA-33, PA-34), and the
@@ -420,14 +420,14 @@ apply to both hosts.
   account below the first ordinary uid is refused whatever its groups and flags, and root stays under `--allow-root`
   alone. A refused account takes the unknown-name path, so a refusal looks like a wrong password and PAM never sees the
   name. Membership is checked again at every attach, as the Windows host re-checks the account (A2).
-- **A failure budget (Linux).** §7's "`/login` is rate-limited" gains, on a Linux host, a budget of the failures `jdvd`
+- **A failure budget (Linux).** §7's "`/sign-in` is rate-limited" gains, on a Linux host, a budget of the failures `jdvd`
   sees from addresses outside the trusted sources: ten failures against a bucket of names, cleared only by an hour with
   none. A spent bucket answers 429 with `Retry-After` before PAM is called. Buckets are a keyed hash of the name as
   typed, lowercased, so the answer is the same for a name that exists and one that doesn't. An attempt in flight holds a
   reservation, so parallel attempts can't pass the budget together.
   - **What it costs.** From outside the trusted sources, ten wrong passwords lock a name out of `jdvd`, and only out of
     `jdvd`, an hour at a time, and anyone who knows the name can repeat it. It doesn't lock the account. That is the
-    trade for bounding how fast a name can be guessed; `jdv unlock` clears a bucket.
+    trade for bounding how fast a name can be guessed; `jdv sign-in reset` clears a bucket.
 - **Trusted sources.** The operator can name trusted networks (`--trusted-source`). Their connections get a higher cap
   and are never evicted; they skip the per-source rates and, on a Linux host, the budget, and their failures don't count
   towards it. The per-user delay between attempts still applies to them. They exist so that a classroom or office behind
