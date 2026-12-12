@@ -18,6 +18,7 @@ mod handshake;
 mod headers;
 mod input_relay;
 mod lifecycle;
+mod linux;
 mod liveness;
 mod log;
 // The spike runs its agent over a Unix socketpair.
@@ -25,12 +26,6 @@ mod log;
 mod no_sign_in_relay;
 #[cfg(all(feature = "spike", unix))]
 mod no_sign_in_server;
-#[cfg(unix)]
-mod platform;
-// On Windows, the stand-in for platform.rs.
-#[cfg(windows)]
-#[path = "platform_win.rs"]
-mod platform;
 mod resize_relay;
 mod sent_message_count;
 mod server;
@@ -43,37 +38,7 @@ mod tokens;
 mod trusted_source;
 mod upgrade;
 mod video_relay;
-// The service: on Windows, and in tests on every target against its fakes.
-#[cfg(any(windows, test))]
-mod win_service;
-// The listener on Windows and the agent's launch and channel: the socket and the launch on
-// Windows, the retry schedule and the channel's pipes tested on every target.
-#[cfg(any(windows, test))]
-mod win_platform;
-// `jdvd.exe selftest`: on Windows, and its checks in tests on every target against a scripted host.
-#[cfg(any(windows, test))]
-mod win_selftest;
-// `/login` with a Windows account: on Windows, and in tests on every target against the logon fake.
-#[cfg(any(windows, test))]
-mod win_login;
-// What jdvd serves, checked through the trusted-files seam: on Windows, and in tests on every target.
-#[cfg(any(windows, test))]
-mod win_files;
-// jdvd's own TLS pair, judged through the same seam: on Windows, and in tests on every target.
-#[cfg(any(windows, test))]
-mod win_tls;
-// The start path on a tree like the installer's: tests on Windows alone, on the hosted runner.
-#[cfg(all(test, windows))]
-mod win_start;
-// `console_state`: built on every target, run only on a console host.
-mod win_console;
-// Lock on leave: built on every target, run only on a console host.
-mod win_lock;
-// A console host's agent supervision: built on every target, run only on a console host.
-mod win_supervise;
-// The attention sequence: on Windows, and in tests on every target against the seams' fakes.
-#[cfg(any(windows, test))]
-mod win_sas;
+mod windows;
 // The admission decision of a QUIC attempt: pure, so built and tested in every build; `wt_server` calls it.
 #[cfg_attr(
     not(any(feature = "webtransport", test)),
@@ -98,6 +63,8 @@ use control_socket as control;
 #[cfg(unix)]
 use failure_budget::hashed_buckets as login_budget;
 use input_relay as input;
+#[cfg(unix)]
+use linux::platform;
 #[cfg(all(feature = "spike", unix))]
 use no_sign_in_relay as spike_relay;
 #[cfg(all(feature = "spike", unix))]
@@ -108,6 +75,25 @@ use sign_in as login;
 use sign_in_rate_limit as ratelimit;
 use tile_relay as tiles;
 use video_relay as agent_video;
+#[cfg(any(windows, test))]
+use windows::agent_launch as win_platform;
+use windows::console as win_console;
+#[cfg(any(windows, test))]
+use windows::files as win_files;
+use windows::lock as win_lock;
+#[cfg(windows)]
+use windows::platform;
+#[cfg(any(windows, test))]
+use windows::sas as win_sas;
+#[cfg(windows)]
+use windows::selftest as win_selftest;
+#[cfg(any(windows, test))]
+use windows::service as win_service;
+#[cfg(any(windows, test))]
+use windows::sign_in as win_login;
+use windows::supervise as win_supervise;
+#[cfg(windows)]
+use windows::tls as win_tls;
 #[cfg(feature = "webtransport")]
 use wt_connection as wt_conn;
 

@@ -199,7 +199,7 @@ impl Router {
     #[cfg(unix)]
     async fn pam_login(&self, user: String, password: Zeroizing<Vec<u8>>, peer: IpAddr) -> Resp {
         let from = peer.to_canonical();
-        // The failure budget first, for a source outside the trusted ones, as win_login.rs's: a spent
+        // The failure budget first, for a source outside the trusted ones, as windows/sign_in.rs's: a spent
         // budget is the limiter's 429, and PAM isn't called. It keys on the name lowercased too.
         let reservation = match self.trusted.contains(peer) {
             true => None,
