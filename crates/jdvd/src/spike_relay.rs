@@ -157,7 +157,7 @@ fn backpressure_msg(state: Backpressure) -> Vec<u8> {
     let body = state.encode();
     let h = Header {
         channel: 0,
-        msg_type: TYPE_BACKPRESSURE,
+        message_type: TYPE_BACKPRESSURE,
         flags: 0,
         length: body.len() as u32,
     };
@@ -196,7 +196,7 @@ pub async fn relay<T: Transport>(
             c = client.recv() => match c.map_err(|e| bad(format!("client: {e}")))? {
                 None => return Ok(()),
                 // The client is decoding again, so let the agent resume.
-                Some(inc) if inc.known && inc.header.msg_type == TYPE_FRAME_ACK => {
+                Some(inc) if inc.known && inc.header.message_type == TYPE_FRAME_ACK => {
                     let a = FrameAck::decode(&inc.body);
                     let a = a.map_err(|e| bad(format!("frame_ack: {e:?}")))?;
                     let ack = Ack {
@@ -246,7 +246,7 @@ mod tests {
         .unwrap();
         let h = Header {
             channel: 1,
-            msg_type: TYPE_VIDEO_FRAME,
+            message_type: TYPE_VIDEO_FRAME,
             flags: 0,
             length: body.len() as u32,
         };
@@ -263,7 +263,7 @@ mod tests {
         Incoming {
             header: Header {
                 channel: 0,
-                msg_type: TYPE_FRAME_ACK,
+                message_type: TYPE_FRAME_ACK,
                 flags: 0,
                 length: body.len() as u32,
             },
@@ -450,7 +450,7 @@ mod tests {
         agent_far_r.read_exact(&mut got).await.unwrap();
         let h = Header::decode(&got).unwrap();
         assert_eq!(
-            (h.channel, h.msg_type, got[HEADER_LEN]),
+            (h.channel, h.message_type, got[HEADER_LEN]),
             (0, TYPE_BACKPRESSURE, 1)
         );
 

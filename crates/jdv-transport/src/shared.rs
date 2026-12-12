@@ -66,8 +66,8 @@ impl Shared {
         };
         let m = make();
         let h = self.check(&m).ok()?;
-        let queued =
-            h.channel == 3 || (h.channel == 0 && !matches!(h.msg_type, TYPE_LAYOUT | TYPE_CURSOR));
+        let queued = h.channel == 3
+            || (h.channel == 0 && !matches!(h.message_type, TYPE_LAYOUT | TYPE_CURSOR));
         queued.then_some(m)
     }
 
@@ -117,7 +117,7 @@ impl Shared {
         if self.close.borrow().is_some() {
             return Err(TransportError::Closed);
         }
-        let replaced_unsent = match (h.channel, h.msg_type) {
+        let replaced_unsent = match (h.channel, h.message_type) {
             // A dropped frame tells the caller the client can't keep up, as a replaced one does.
             (1, _) => self.put_video(msg)? != SendVideo::Sent,
             (0, TYPE_LAYOUT) => {
@@ -227,10 +227,10 @@ mod tests {
         }
     }
 
-    fn msg(channel: u8, msg_type: u16, body: &[u8]) -> Vec<u8> {
+    fn msg(channel: u8, message_type: u16, body: &[u8]) -> Vec<u8> {
         let h = Header {
             channel,
-            msg_type,
+            message_type,
             flags: 1,
             length: body.len() as u32,
         };

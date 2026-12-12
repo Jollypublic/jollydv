@@ -960,7 +960,7 @@ pub(crate) mod tests {
             // Five `clock`s, a second apart, each echoed twice at once: the second echo is within the second.
             while clocks < 6 {
                 let m = client.recv().await.unwrap().unwrap();
-                if m.header.msg_type != TYPE_CLOCK {
+                if m.header.message_type != TYPE_CLOCK {
                     continue;
                 }
                 clocks += 1;

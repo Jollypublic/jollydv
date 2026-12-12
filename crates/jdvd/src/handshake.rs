@@ -40,8 +40,9 @@ pub(crate) fn refuse<C: Client>(ws: &C, code: ErrorCode, reason: CloseReason) {
 }
 
 /// Whether a known channel-0 message is a `bye` that decodes with reason `logout`.
-pub(crate) fn is_logout(channel: u8, msg_type: u16, body: &[u8]) -> bool {
-    (channel, msg_type) == (0, TYPE_BYE) && Bye::decode(body).is_ok_and(|b| b.reason == "logout")
+pub(crate) fn is_logout(channel: u8, message_type: u16, body: &[u8]) -> bool {
+    (channel, message_type) == (0, TYPE_BYE)
+        && Bye::decode(body).is_ok_and(|b| b.reason == "logout")
 }
 
 /// `bye logout` before attach: the token is revoked and the connection closed
@@ -101,20 +102,22 @@ pub async fn negotiate<C: Client>(
             }
         };
         let h = m.header;
-        if !authed.rate.count(h.channel, h.msg_type, m.known) {
+        if !authed.rate.count(h.channel, h.message_type, m.known) {
             bad(&ws);
             return None;
         }
         if !m.known {
             // An unknown type within a known channel is skipped (protocol §1).
-        } else if h.channel == 0 && h.msg_type == TYPE_CLOCK {
-            if authed.liveness.answered(h.msg_type, &m.body) == Answer::Malformed {
+        } else if h.channel == 0 && h.message_type == TYPE_CLOCK {
+            if authed.liveness.answered(h.message_type, &m.body) == Answer::Malformed {
                 bad(&ws);
                 return None;
             }
-        } else if let (0, TYPE_HELLO, Ok(hello)) = (h.channel, h.msg_type, Hello::decode(&m.body)) {
+        } else if let (0, TYPE_HELLO, Ok(hello)) =
+            (h.channel, h.message_type, Hello::decode(&m.body))
+        {
             break hello;
-        } else if is_logout(h.channel, h.msg_type, &m.body) {
+        } else if is_logout(h.channel, h.message_type, &m.body) {
             log_out(&ws, &authed, peer);
             return None;
         } else {
@@ -201,14 +204,14 @@ mod tests {
     type Client = WebSocketStream<DuplexStream>;
     type Outcome = Option<(WsTransport<DuplexStream>, Negotiated)>;
 
-    fn msg(msg_type: u16, flags: u8, body: &[u8]) -> Message {
-        msg_on(0, msg_type, flags, body)
+    fn msg(message_type: u16, flags: u8, body: &[u8]) -> Message {
+        msg_on(0, message_type, flags, body)
     }
 
-    fn msg_on(channel: u8, msg_type: u16, flags: u8, body: &[u8]) -> Message {
+    fn msg_on(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Message {
         let h = Header {
             channel,
-            msg_type,
+            message_type,
             flags,
             length: body.len() as u32,
         };
@@ -411,7 +414,7 @@ mod tests {
         loop {
             match c.next().await? {
                 Ok(Message::Binary(b)) => {
-                    let ty = Header::decode(&b).unwrap().msg_type;
+                    let ty = Header::decode(&b).unwrap().message_type;
                     if ty != TYPE_CLOCK {
                         return Some((ty, b[HEADER_LEN..].to_vec()));
                     }
@@ -428,7 +431,7 @@ mod tests {
             match c.next().await {
                 Some(Ok(Message::Close(Some(f)))) => return f.code.into(),
                 Some(Ok(Message::Binary(b)))
-                    if Header::decode(&b).unwrap().msg_type == TYPE_CLOCK => {}
+                    if Header::decode(&b).unwrap().message_type == TYPE_CLOCK => {}
                 other => panic!("expected a close frame, got {other:?}"),
             }
         }

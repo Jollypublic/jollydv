@@ -124,7 +124,7 @@ pub fn write_local<W: Write>(w: &mut W, id: u16, body: &[u8]) -> Result<(), IoEr
     }
     let header = Header {
         channel: ty.channel,
-        msg_type: id,
+        message_type: id,
         flags: if ty.cbor { FLAG_CBOR } else { 0 },
         length: body.len() as u32, // <= the row's limit, checked above
     };
@@ -262,7 +262,7 @@ mod tests {
         write_video_frame(&mut out, &[5, 6]).unwrap();
         let h = Header::decode(&out).unwrap();
         assert_eq!(
-            (h.channel, h.msg_type, h.flags, h.length),
+            (h.channel, h.message_type, h.flags, h.length),
             (1, 0x0100, 0, 2)
         );
         assert_eq!(

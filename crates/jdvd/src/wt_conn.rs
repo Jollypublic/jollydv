@@ -110,11 +110,11 @@ pub(crate) mod tests {
     const WELCOME: u16 = 0x0004;
     const BYE: u16 = 0x000F;
 
-    pub(crate) fn msg(msg_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+    pub(crate) fn msg(message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
         let length = body.len() as u32;
         let h = Header {
             channel: 0,
-            msg_type,
+            message_type,
             flags,
             length,
         };
@@ -147,8 +147,8 @@ pub(crate) mod tests {
                 let h = Header::decode(&h).unwrap();
                 let mut body = vec![0; h.length as usize];
                 self.rx.read_exact(&mut body).await.ok()?;
-                if h.msg_type != TYPE_CLOCK {
-                    return Some((h.msg_type, body));
+                if h.message_type != TYPE_CLOCK {
+                    return Some((h.message_type, body));
                 }
             }
         }

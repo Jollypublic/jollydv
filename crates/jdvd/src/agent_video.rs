@@ -244,7 +244,7 @@ mod tests {
         let h = Header::decode(&h).unwrap();
         let mut b = vec![0; h.length as usize];
         agent.read_exact(&mut b).await.unwrap();
-        (h.msg_type, b)
+        (h.message_type, b)
     }
 
     /// The helpers' timeouts and sleeps are for tests on the paused clock (#1681): with every
@@ -311,10 +311,10 @@ mod tests {
             .await
             .ok()?;
         let m = m.unwrap().unwrap();
-        if m.header.msg_type == 0x0006 {
+        if m.header.message_type == 0x0006 {
             return Box::pin(seen(client)).await;
         }
-        assert_eq!(m.header.msg_type, VIDEO_FRAME);
+        assert_eq!(m.header.message_type, VIDEO_FRAME);
         Some(VideoFrame::decode(&m.body).unwrap().frame_seq)
     }
 

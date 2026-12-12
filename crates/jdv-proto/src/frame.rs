@@ -153,7 +153,7 @@ pub enum FrameError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Header {
     pub channel: u8,
-    pub msg_type: u16,
+    pub message_type: u16,
     pub flags: u8,
     pub length: u32,
 }
@@ -162,7 +162,7 @@ impl Header {
     pub fn encode(&self) -> [u8; HEADER_LEN] {
         let mut b = [0u8; HEADER_LEN];
         b[0] = self.channel;
-        b[1..3].copy_from_slice(&self.msg_type.to_le_bytes());
+        b[1..3].copy_from_slice(&self.message_type.to_le_bytes());
         b[3] = self.flags;
         b[4..8].copy_from_slice(&self.length.to_le_bytes());
         b
@@ -175,7 +175,7 @@ impl Header {
         }
         Ok(Header {
             channel: b[0],
-            msg_type: u16::from_le_bytes([b[1], b[2]]),
+            message_type: u16::from_le_bytes([b[1], b[2]]),
             flags: b[3],
             length: u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
         })
@@ -198,10 +198,10 @@ impl Header {
                 .min(MAX_EXTENSION_BODY),
             None => return Err(FrameError::BadChannel),
         };
-        if sender == Dir::ClientToServer && LOCAL_TYPES.contains(&self.msg_type) {
+        if sender == Dir::ClientToServer && LOCAL_TYPES.contains(&self.message_type) {
             return Err(FrameError::LocalType);
         }
-        let info = type_info(self.msg_type);
+        let info = type_info(self.message_type);
         if let Some(i) = info {
             if i.channel != self.channel || !i.dir.allows(sender) {
                 return Err(FrameError::WrongChannelOrDir);
@@ -245,9 +245,9 @@ mod tests {
 
     #[test]
     fn golden_vectors() {
-        let h = |channel, msg_type, flags, length| Header {
+        let h = |channel, message_type, flags, length| Header {
             channel,
-            msg_type,
+            message_type,
             flags,
             length,
         };
@@ -309,10 +309,10 @@ mod tests {
         assert!(type_info(0x0999).is_none());
     }
 
-    fn hdr(channel: u8, msg_type: u16, flags: u8, length: u32) -> Header {
+    fn hdr(channel: u8, message_type: u16, flags: u8, length: u32) -> Header {
         Header {
             channel,
-            msg_type,
+            message_type,
             flags,
             length,
         }

@@ -424,7 +424,7 @@ pub(crate) mod tests {
         assert_eq!((ran, released), (Ok(()), 1));
         // `ready` came first, and `served` read to end-of-file: the agent closed its write end.
         let first = Header::decode(&got[..HEADER_LEN]).unwrap();
-        assert_eq!(first.msg_type, 0x7F07);
+        assert_eq!(first.message_type, 0x7F07);
     }
 
     /// `pause`, which detach sends, releases what the injector holds, as end-of-file does.
@@ -574,7 +574,10 @@ pub(crate) mod tests {
         for i in 0..total {
             let mut m = vec![0; HEADER_LEN + BODY];
             theirs.read_exact(&mut m).unwrap();
-            assert_eq!(Header::decode(&m[..HEADER_LEN]).unwrap().msg_type, 0x0100);
+            assert_eq!(
+                Header::decode(&m[..HEADER_LEN]).unwrap().message_type,
+                0x0100
+            );
             assert!(m[HEADER_LEN..].iter().all(|&b| b == i as u8), "frame {i}");
         }
         looped.join().unwrap();
@@ -644,7 +647,10 @@ pub(crate) mod tests {
         assert_eq!(ran, Ok(()));
         // All the agent ever writes at `shutdown`, read to the write end's close over a pipe.
         let all = served(&shutdown()).2;
-        assert_eq!(Header::decode(&all[..HEADER_LEN]).unwrap().msg_type, 0x7F07);
+        assert_eq!(
+            Header::decode(&all[..HEADER_LEN]).unwrap().message_type,
+            0x7F07
+        );
         assert!(all.len() > HEADER_LEN);
         assert_eq!(got, all);
     }

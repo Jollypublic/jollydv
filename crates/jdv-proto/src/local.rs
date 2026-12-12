@@ -118,7 +118,7 @@ pub fn table(dir: Dir) -> &'static [LocalType] {
 pub fn validate_header(dir: Dir, h: &Header) -> Result<&'static LocalType, FrameError> {
     let t = table(dir)
         .iter()
-        .find(|t| t.id == h.msg_type)
+        .find(|t| t.id == h.message_type)
         .filter(|t| t.channel == h.channel)
         .ok_or(FrameError::WrongChannelOrDir)?;
     if h.flags != if t.cbor { FLAG_CBOR } else { 0 } {
@@ -142,7 +142,7 @@ pub fn validate_message(dir: Dir, msg: &[u8]) -> Result<&'static LocalType, Fram
 pub fn encode_message(id: u16, channel: u8, cbor: bool, body: &[u8]) -> Vec<u8> {
     let h = Header {
         channel,
-        msg_type: id,
+        message_type: id,
         flags: if cbor { FLAG_CBOR } else { 0 },
         length: body.len() as u32,
     };
@@ -733,7 +733,7 @@ mod tests {
             for t in table(dir) {
                 let h = Header {
                     channel: t.channel,
-                    msg_type: t.id,
+                    message_type: t.id,
                     flags: if t.cbor { FLAG_CBOR } else { 0 },
                     length: t.limit,
                 };

@@ -337,7 +337,7 @@ pub(crate) mod tests {
         let h = Header::decode(&h).unwrap();
         let mut b = vec![0; h.length as usize];
         agent.read_exact(&mut b).await.unwrap();
-        (h.msg_type, b)
+        (h.message_type, b)
     }
 
     /// Past startup (monitor 0, 1920x1080), epoch 1 started on VP9, and a client link holding
@@ -615,7 +615,7 @@ pub(crate) mod tests {
     fn client_errors(got: &[jdv_transport::Incoming]) -> usize {
         let errors = got
             .iter()
-            .filter(|m| m.header.msg_type == crate::auth::TYPE_ERROR);
+            .filter(|m| m.header.message_type == crate::auth::TYPE_ERROR);
         errors.count()
     }
 

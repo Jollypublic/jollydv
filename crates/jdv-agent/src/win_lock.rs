@@ -280,7 +280,7 @@ mod tests {
         let got = out.0.take();
         let h = Header::decode(&got[..HEADER_LEN]).unwrap();
         assert_eq!(
-            (h.msg_type, got.len()),
+            (h.message_type, got.len()),
             (0x7F14, HEADER_LEN + h.length as usize)
         );
         let answer = LockResult::decode(&got[HEADER_LEN..]);

@@ -159,19 +159,19 @@ mod tests {
     use StreamMode::{Bulk, Live};
     use base64::{Engine, engine::general_purpose::STANDARD as B64};
 
-    fn hdr(channel: u8, msg_type: u16, flags: u8, length: u32) -> Vec<u8> {
+    fn hdr(channel: u8, message_type: u16, flags: u8, length: u32) -> Vec<u8> {
         [
             &[channel][..],
-            &msg_type.to_le_bytes(),
+            &message_type.to_le_bytes(),
             &[flags],
             &length.to_le_bytes(),
         ]
         .concat()
     }
 
-    fn msg(channel: u8, msg_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+    fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
         [
-            hdr(channel, msg_type, flags, body.len() as u32),
+            hdr(channel, message_type, flags, body.len() as u32),
             body.to_vec(),
         ]
         .concat()

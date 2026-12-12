@@ -153,7 +153,7 @@ impl Liveness {
             .encode();
             let h = Header {
                 channel: 0,
-                msg_type: TYPE_CLOCK,
+                message_type: TYPE_CLOCK,
                 flags: FLAG_CBOR,
                 length: body.len() as u32,
             };
@@ -165,8 +165,8 @@ impl Liveness {
 
     /// Feed a received control message. Only a decodable `clock` echoing an already sent `seq`
     /// counts as an answer.
-    pub fn answered(&mut self, msg_type: u16, body: &[u8]) -> Answer {
-        if msg_type != TYPE_CLOCK {
+    pub fn answered(&mut self, message_type: u16, body: &[u8]) -> Answer {
+        if message_type != TYPE_CLOCK {
             return Answer::Ignored;
         }
         match Clock::decode(body) {
@@ -214,7 +214,10 @@ mod tests {
 
     fn parse(frame: &[u8]) -> Clock {
         let h = Header::decode(frame).unwrap();
-        assert_eq!((h.channel, h.msg_type, h.flags), (0, TYPE_CLOCK, FLAG_CBOR));
+        assert_eq!(
+            (h.channel, h.message_type, h.flags),
+            (0, TYPE_CLOCK, FLAG_CBOR)
+        );
         assert_eq!(h.length as usize, frame.len() - HEADER_LEN);
         Clock::decode(&frame[HEADER_LEN..]).unwrap()
     }
