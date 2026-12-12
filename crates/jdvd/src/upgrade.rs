@@ -232,7 +232,7 @@ mod tests {
         let mut server = rx.await.unwrap();
         let h = Header {
             channel: 4,
-            msg_type: 0x0400,
+            message_type: 0x0400,
             flags: 1,
             length: (len - 8) as u32,
         };
@@ -246,7 +246,7 @@ mod tests {
     async fn upgraded_transport_is_pre_auth_capped() {
         assert_eq!(
             first_message(65).await,
-            Err(TransportError::Frame(FrameError::TooLarge))
+            Err(TransportError::Header(FrameError::TooLarge))
         );
         assert_eq!(first_message(40).await, Ok(Some(32)));
     }

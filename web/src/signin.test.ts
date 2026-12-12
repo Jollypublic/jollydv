@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { signInForm } from "./session.ts";
+import { signInForm } from "./connection.ts";
 
 const webDir = join(new URL(".", import.meta.url).pathname, "..");
 const read = (p: string) => readFileSync(join(webDir, p), "utf8");

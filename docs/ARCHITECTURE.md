@@ -4,6 +4,7 @@ This document is for contributors. It explains how JollyDV is put together, so y
 a change belongs. The decisions behind it are in [ADR-001](../spec/adr/ADR-001-architecture.md). The wire protocol is
 in [spec/protocol.md](../spec/protocol.md), and the channel between the daemon and the agent is in
 [spec/local-channel.md](../spec/local-channel.md). Where this document and those files differ, those files win.
+The terms it uses, and the rules for new names, are in [NAMING.md](NAMING.md).
 
 ## The parts at a glance
 
@@ -46,7 +47,7 @@ a listening path, so no other process can connect to it. The agent gets its end 
 The channel is the privilege boundary. jdvd is root, but the agent runs as the user, who can replace it or attach a
 debugger to it. So **jdvd treats every byte from the agent as untrusted**:
 
-- It checks each message's header against the local channel's own closed table (`jdv_proto::local`) before it reads
+- It checks each message's header against the local channel's own closed table (`jdv_proto::local_channel`) before it reads
   or allocates the body.
 - It decodes every CBOR body, checks it, and **re-encodes** it before passing it on, in both directions. It never
   forwards a client's or the agent's raw bytes, so the two sides can't read one message differently.

@@ -258,7 +258,7 @@ impl Tokens {
         self.0.retain(|e| !e.revoked || e.open > 0);
     }
 
-    /// Entries held, live or not: login.rs's and win_login.rs's tests check none was issued.
+    /// Entries held, live or not: login.rs's and windows/sign_in.rs's tests check none was issued.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.0.len()

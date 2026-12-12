@@ -3,76 +3,42 @@
 
 mod agent_log;
 mod agent_relay;
-mod agent_video;
 mod auth;
+mod bounded_map;
 mod bundle;
 mod capability;
-mod clipboard;
+mod clipboard_relay;
 mod clock;
-mod conn_limits;
+mod connection_limits;
+mod control_rate_window;
 #[cfg(unix)]
-mod control;
-mod control_rate;
+mod control_socket;
+mod failure_budget;
 mod handshake;
 mod headers;
-mod input;
+mod input_relay;
 mod lifecycle;
+mod linux;
 mod liveness;
 mod log;
-mod login;
-mod login_budget;
-#[cfg(unix)]
-mod platform;
-// On Windows, the stand-in for platform.rs.
-#[cfg(windows)]
-#[path = "platform_win.rs"]
-mod platform;
-mod ratelimit;
-mod resize;
-mod server;
-mod sessions;
 // The spike runs its agent over a Unix socketpair.
 #[cfg(all(feature = "spike", unix))]
-mod spike_relay;
+mod no_sign_in_relay;
 #[cfg(all(feature = "spike", unix))]
-mod spike_server;
-mod tiles;
+mod no_sign_in_server;
+mod resize_relay;
+mod sent_message_count;
+mod server;
+mod sessions;
+mod sign_in;
+mod sign_in_rate_limit;
+mod tile_relay;
 mod tls;
 mod tokens;
 mod trusted_source;
-mod tx_count;
 mod upgrade;
-// The service: on Windows, and in tests on every target against its fakes.
-#[cfg(any(windows, test))]
-mod win_service;
-// The listener on Windows and the agent's launch and channel: the socket and the launch on
-// Windows, the retry schedule and the channel's pipes tested on every target.
-#[cfg(any(windows, test))]
-mod win_platform;
-// `jdvd.exe selftest`: on Windows, and its checks in tests on every target against a scripted host.
-#[cfg(any(windows, test))]
-mod win_selftest;
-// `/login` with a Windows account: on Windows, and in tests on every target against the logon fake.
-#[cfg(any(windows, test))]
-mod win_login;
-// What jdvd serves, checked through the trusted-files seam: on Windows, and in tests on every target.
-#[cfg(any(windows, test))]
-mod win_files;
-// jdvd's own TLS pair, judged through the same seam: on Windows, and in tests on every target.
-#[cfg(any(windows, test))]
-mod win_tls;
-// The start path on a tree like the installer's: tests on Windows alone, on the hosted runner.
-#[cfg(all(test, windows))]
-mod win_start;
-// `console_state`: built on every target, run only on a console host.
-mod win_console;
-// Lock on leave: built on every target, run only on a console host.
-mod win_lock;
-// A console host's agent supervision: built on every target, run only on a console host.
-mod win_supervise;
-// The attention sequence: on Windows, and in tests on every target against the seams' fakes.
-#[cfg(any(windows, test))]
-mod win_sas;
+mod video_relay;
+mod windows;
 // The admission decision of a QUIC attempt: pure, so built and tested in every build; `wt_server` calls it.
 #[cfg_attr(
     not(any(feature = "webtransport", test)),
@@ -84,9 +50,52 @@ mod win_sas;
 mod wt_accept;
 // The WebTransport listener: only with the `webtransport` feature.
 #[cfg(feature = "webtransport")]
-mod wt_conn;
+mod wt_connection;
 #[cfg(feature = "webtransport")]
 mod wt_server;
+
+// The moved modules' old names, kept for the files that still use them.
+use clipboard_relay as clipboard;
+use connection_limits as conn_limits;
+use control_rate_window as control_rate;
+#[cfg(unix)]
+use control_socket as control;
+#[cfg(unix)]
+use failure_budget::hashed_buckets as login_budget;
+use input_relay as input;
+#[cfg(unix)]
+use linux::platform;
+#[cfg(all(feature = "spike", unix))]
+use no_sign_in_relay as spike_relay;
+#[cfg(all(feature = "spike", unix))]
+use no_sign_in_server as spike_server;
+use resize_relay as resize;
+use sent_message_count as tx_count;
+use sign_in as login;
+use sign_in_rate_limit as ratelimit;
+use tile_relay as tiles;
+use video_relay as agent_video;
+#[cfg(any(windows, test))]
+use windows::agent_launch as win_platform;
+use windows::console as win_console;
+#[cfg(any(windows, test))]
+use windows::files as win_files;
+use windows::lock as win_lock;
+#[cfg(windows)]
+use windows::platform;
+#[cfg(any(windows, test))]
+use windows::sas as win_sas;
+#[cfg(windows)]
+use windows::selftest as win_selftest;
+#[cfg(any(windows, test))]
+use windows::service as win_service;
+#[cfg(any(windows, test))]
+use windows::sign_in as win_login;
+use windows::supervise as win_supervise;
+#[cfg(windows)]
+use windows::tls as win_tls;
+#[cfg(feature = "webtransport")]
+use wt_connection as wt_conn;
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::PathBuf;

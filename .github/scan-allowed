@@ -18,10 +18,10 @@ crates/jdv-platform-win-setup/tests/check.rs ipv4
 crates/jdv-platform-win-setup/tests/cli_parse.rs ipv4
 crates/jdv-platform-win-setup/tests/manifest.rs ipv4
 crates/jdvd/src/lifecycle.rs ipv4
-crates/jdvd/src/login.rs ipv4
-crates/jdvd/src/ratelimit.rs ipv4
+crates/jdvd/src/sign_in.rs ipv4
+crates/jdvd/src/sign_in_rate_limit.rs ipv4
 crates/jdvd/src/sessions.rs ipv4
-crates/jdvd/src/win_login.rs ipv4
+crates/jdvd/src/windows/sign_in.rs ipv4
 # Loopback sources other than the usual one (RFC 1122's 127/8), named by the connection-limit log lines tests expect.
 crates/jdvd/src/server.rs ipv4
 
@@ -37,28 +37,28 @@ crates/jdv-platform-win-setup/tests/lifecycle.rs ipv6
 crates/jdv-platform-win-setup/tests/manifest.rs ipv6
 crates/jdv-platform-win-setup/tests/system.rs ipv6
 crates/jdv-platform-win-setup/tests/upgrade_plan.rs ipv6
-crates/jdvd/src/login.rs ipv6
-crates/jdvd/src/ratelimit.rs ipv6
-crates/jdvd/src/win_login.rs ipv6
+crates/jdvd/src/sign_in.rs ipv6
+crates/jdvd/src/sign_in_rate_limit.rs ipv6
+crates/jdvd/src/windows/sign_in.rs ipv6
 # The IPv6 loopback address, as a remote host in tests and in a URL test, and, not an address, the start of a
 # cgroup v2 line of /proc/self/cgroup (hierarchy 0, no controllers).
 crates/jdv-platform-linux/src/spawn.rs ipv6
-crates/jdv-platform-linux/src/worker_args.rs ipv6
-crates/jdv-platform-linux/src/worker_client.rs ipv6
-web/src/spike.test.ts ipv6
+crates/jdv-platform-linux/src/session_worker_args.rs ipv6
+crates/jdv-platform-linux/src/session_worker_client.rs ipv6
+web/src/no_sign_in.test.ts ipv6
 
 # Not an ID: the GUID of Windows' system catalog directory under System32\CatRoot, the same on every installation.
 crates/jdv-platform-win-setup/src/win/trust.rs uuid
 
 # User principal names in the reserved .example domain (RFC 2606), as test fixtures for account-name parsing.
-crates/jdv-platform-win/src/account.rs email
-crates/jdvd/src/win_login.rs email
+crates/jdv-platform-win/src/account_name.rs email
+crates/jdvd/src/windows/sign_in.rs email
 # The package's Maintainer field: the project's GitHub noreply address, which receives no mail. control.in sets it;
 # the transitional package's test asserts the same field.
 crates/jdv-platform-linux/deb/control.in email
 crates/jdv-platform-linux/tests/deb_transitional.rs email
 # Not an address: a systemd unit's name, user@ and a uid, in a cgroup path, a test case of the session-ID parser.
-crates/jdv-platform-linux/src/worker_args.rs email
+crates/jdv-platform-linux/src/session_worker_args.rs email
 # A fixture repository's committer, in the reserved .invalid domain (RFC 2606), in two CI scripts' self-tests.
 .github/scripts/changes.sh email
 .github/scripts/stack-size.sh email

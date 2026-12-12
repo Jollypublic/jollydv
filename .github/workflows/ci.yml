@@ -222,6 +222,9 @@ jobs:
         run: git ls-files -z '*.sh' | xargs -0 -r shellcheck -S warning
       - name: JSON is valid
         run: git ls-files -z '*.json' | xargs -0 -r -n1 jq -e . > /dev/null
+      # Spelling, by the words and exclusions of _typos.toml.
+      - name: Run crate-ci/typos@v1.53.0
+        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
       # Every action a workflow uses is pinned by a full commit SHA, its version in a comment.
       - name: actions pinned by SHA
         run: |
@@ -331,11 +334,12 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
           cargo check --locked --target x86_64-pc-windows-gnu -p jdv-proto -p jdv-transport -p jdv-capture \
             -p jdv-codec -p jdv-input -p jdv-cli -p jdv-platform-linux -p jdv-platform-win -p jdv-win-probe \
-            -p jdv-platform-win-setup -p jdvd -p jdv-agent
+            -p jdv-platform-win-setup -p jdvd -p jdv-agent -p jdv-clock
           # Clippy for Windows, test code included, on every crate that is clean today, so Win32 lines are linted as
           # they merge. jdv-transport, jdv-platform-linux, jdv-agent and jdvd join once their Windows lints are fixed.
           cargo clippy --locked --target x86_64-pc-windows-gnu -p jdv-platform-win -p jdv-win-probe -p jdv-input \
-            -p jdv-capture -p jdv-proto -p jdv-codec -p jdv-cli -p jdv-platform-win-setup --all-targets -- -D warnings
+            -p jdv-capture -p jdv-proto -p jdv-codec -p jdv-cli -p jdv-platform-win-setup -p jdv-clock --all-targets \
+            -- -D warnings
       - name: "[rust] cargo deny"
         uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
         with:

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Reconnector, KeyframeGate, backoffMs, SILENCE_MS } from "./reconnect.ts";
-import { TOKEN_KEY, type Options } from "./session.ts";
+import { TOKEN_KEY, type Options } from "./connection.ts";
 
 const TOKEN = "tok";
 type Hooks = Pick<Options, "token" | "onMessage" | "onClose">;
