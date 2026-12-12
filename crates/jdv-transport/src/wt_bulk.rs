@@ -37,7 +37,7 @@ pub(crate) struct Bulk {
 
 /// A stream rule broken: the connection ends as `BadMessage`.
 fn violation(what: &str) -> TransportError {
-    TransportError::Ws(what.into())
+    TransportError::WebSocket(what.into())
 }
 
 impl Bulk {
@@ -110,7 +110,7 @@ async fn fill(slot: &mut Option<Reader>) -> Result<bool, TransportError> {
         Ok(None) => Err(violation("bulk stream finished")),
         Err(StreamReadError::Reset(_)) => Err(violation("bulk stream reset")),
         Err(StreamReadError::NotConnected) => Ok(false),
-        Err(e) => Err(TransportError::Ws(e.to_string())),
+        Err(e) => Err(TransportError::WebSocket(e.to_string())),
     }
 }
 
@@ -151,7 +151,7 @@ mod tests {
     }
 
     fn bad(r: Result<Option<Incoming>, TransportError>, t: &WtTransport) {
-        assert!(matches!(r, Err(TransportError::Ws(_))), "{r:?}");
+        assert!(matches!(r, Err(TransportError::WebSocket(_))), "{r:?}");
         assert_eq!(t.close_reason(), Some(CloseReason::BadMessage));
     }
 
@@ -245,7 +245,7 @@ mod tests {
     async fn bulk_first_message_on_channel_0_is_bad_message() {
         let mut l = authed().await;
         let _s = uni(&l.c, &msg(0, 0x0003, 1, &[0xa0])).await;
-        let bad_channel = TransportError::Frame(FrameError::BadChannel);
+        let bad_channel = TransportError::Header(FrameError::BadChannel);
         assert_eq!(next(&mut l.t).await, Err(bad_channel));
         assert_eq!(l.t.close_reason(), Some(CloseReason::BadMessage));
     }

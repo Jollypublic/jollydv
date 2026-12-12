@@ -92,7 +92,7 @@ pub async fn negotiate<C: Client>(
                 return None;
             }
             // The transport leaves these to us, so `error` can go out before the close.
-            Err(TransportError::Frame(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
+            Err(TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
                 bad(&ws);
                 return None;
             }
@@ -333,14 +333,14 @@ mod tests {
         fn close_reason(&self) -> Option<CloseReason> {
             self.0.close_reason()
         }
-        fn link(&self) -> Receiver<jdv_transport::queues::LinkState> {
-            self.0.link()
+        fn control_queue_state(&self) -> Receiver<jdv_transport::queues::LinkState> {
+            self.0.control_queue_state()
         }
         fn slot_events(&self) -> Receiver<jdv_transport::slots::SlotState> {
             self.0.slot_events()
         }
-        fn connection(&self) -> Receiver<Option<CloseReason>> {
-            self.0.connection()
+        fn close_events(&self) -> Receiver<Option<CloseReason>> {
+            self.0.close_events()
         }
         // `carries_audio` is the trait's default: false.
     }

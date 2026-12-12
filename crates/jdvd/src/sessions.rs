@@ -780,7 +780,7 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
         let m = match m {
             Ok(Some(m)) => m,
             Ok(None) => return ws.close(CloseReason::Normal),
-            Err(TransportError::Frame(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
+            Err(TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
                 return refuse(&ws, ErrorCode::BadMessage, CloseReason::BadMessage);
             }
             Err(e) => return ws.close(CloseReason::for_error(&e)),

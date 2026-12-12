@@ -310,7 +310,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
 fn end_client<C: Session>(client: &C, e: &TransportError) {
     if matches!(
         e,
-        TransportError::Frame(FrameError::LocalType | FrameError::WrongChannelOrDir)
+        TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)
     ) {
         bad_message(client, "a local-only type, or a wrong channel or direction");
     }
@@ -2324,13 +2324,13 @@ pub(crate) mod tests {
         fn close_reason(&self) -> Option<CloseReason> {
             None
         }
-        fn link(&self) -> watch::Receiver<jdv_transport::queues::LinkState> {
+        fn control_queue_state(&self) -> watch::Receiver<jdv_transport::queues::LinkState> {
             unreachable!()
         }
         fn slot_events(&self) -> watch::Receiver<SlotState> {
             unreachable!()
         }
-        fn connection(&self) -> watch::Receiver<Option<CloseReason>> {
+        fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
             unreachable!()
         }
     }
