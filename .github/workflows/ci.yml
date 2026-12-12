@@ -85,6 +85,9 @@ jobs:
       # change's size in full. It counts insertions plus deletions against the merge base, leaving out generated lock
       # files and binary files, and the spec and doc trees and Markdown files (the `:(exclude)` lines below), whose
       # size the reviewer judges. PRs only; pushes skip it.
+      # Moved lines are not counted: the lines git marks as moved (`--color-moved=blocks`, indentation may change), so
+      # moving code, or a module's tests to their own file, counts only what the move changes. A moved line that was
+      # edited is not marked as moved, so it is counted. The step's log gives the changed, moved and counted lines.
       # One-off: the six files the verbatim vendored import added under third_party/vpx-encode/ are not counted; every
       # later modification to them is (the second git diff below), as is any new file there, and docs/THIRD_PARTY.md
       # records it. One-off: the same for the 32 files the verbatim openh264 0.9.9 import added under
@@ -106,10 +109,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           counted() {
-          local apache=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 n m # the Apache-2.0 text
-          local -a lic=()
+          local apache=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 # the Apache-2.0 text
+          local n m v e=$'\e'
+          local -a lic=() paths
           if [[ -f LICENSE && $(sha256sum LICENSE | cut -d' ' -f1) == "$apache" ]]; then lic=(':(exclude,literal)LICENSE'); fi
-          n=$(set -o pipefail; git diff --numstat "$@" -- . "${lic[@]}" \
+          paths=(. "${lic[@]}" \
                 ':(exclude)Cargo.lock' ':(exclude)**/Cargo.lock' ':(exclude)**/package-lock.json' \
                 ':(exclude)spec/**' ':(exclude)docs/**' ':(exclude)*.md' \
                 ':(exclude,literal)third_party/vpx-encode/Cargo.toml' \
@@ -149,8 +153,23 @@ jobs:
                 ':(exclude,literal)third_party/openh264/tests/encode.rs' \
                 ':(exclude,literal)third_party/openh264/tests/formats.rs' \
                 ':(exclude,literal)third_party/openh264/tests/traits.rs' \
-                ':(exclude,literal)third_party/openh264/tests/utils.rs' \
+                ':(exclude,literal)third_party/openh264/tests/utils.rs')
+          n=$(set -o pipefail; git diff --numstat "$@" -- "${paths[@]}" \
               | awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }') || return 1
+          # moved lines aren't counted: the lines git marks as moved (blocks of 20 or more letters and digits, the
+          # indentation may change), in the same range, paths and rename detection as the count above. A moved line
+          # that was edited is not marked, so it is counted. Each line's text (its indentation aside) counts as moved
+          # only as often as it both left one place and arrived in another: a block removed once and pasted twice
+          # counts its second copy, whatever else moved. The colours are set here, so a user's config can't change them
+          v=$(set -o pipefail; git -c color.diff.old=red -c color.diff.new=green -c color.diff.meta=bold \
+                -c color.diff.oldMoved=magenta -c color.diff.oldMovedAlternative=magenta \
+                -c color.diff.newMoved=cyan -c color.diff.newMovedAlternative=cyan \
+                diff --color=always --color-moved=blocks --color-moved-ws=allow-indentation-change \
+                --ws-error-highlight=none --no-ext-diff --no-textconv "$@" -- "${paths[@]}" \
+              | awk -v e="$e" '
+                  function key(s) { s = substr(s, 7); sub(e "\\[m$", "", s); sub(/^[ \t]+/, "", s); return s }
+                  substr($0, 1, 6) == e "[35m-" { o[key($0)]++ } substr($0, 1, 6) == e "[36m+" { p[key($0)]++ }
+                  END { for (k in o) if (k in p) c += o[k] < p[k] ? o[k] : p[k]; print 2 * c + 0 }') || return 1
           # one-off import: the six files the vendored vpx-encode import added aren't counted when added; any later
           # change to them is (new files in that directory are always counted by the first diff)
           m=$(set -o pipefail; git diff --numstat --diff-filter=a "$@" -- \
@@ -193,7 +212,9 @@ jobs:
                 ':(literal)third_party/openh264/tests/traits.rs' \
                 ':(literal)third_party/openh264/tests/utils.rs' \
               | awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }') || return 1
-          echo $((n + m))
+          if (( v > n )); then echo "diff size: $v moved lines but $n changed: the count is wrong" >&2; return 1; fi
+          echo "$((n + m)) changed, $v moved, $((n + m - v)) counted" >&2
+          echo $((n + m - v))
           }
           export -f counted
           .github/scripts/stack-size.sh

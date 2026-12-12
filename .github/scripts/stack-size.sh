@@ -82,6 +82,28 @@ gate() {
 
 # --- test: a fixture repository, a fake gh serving $FIX/<api path>, and ci.yml's own `counted` ---
 lines_of() { seq "$2" > "$1" && git add "$1" && git commit -qm "$1" && git rev-parse HEAD; }
+# m.rs with $1 inline test lines; with $2 = split, the tests moved to m/tests.rs and de-indented, as rustfmt leaves them;
+# $3: a sed edit of m/tests.rs, or dup to paste the tests there twice
+rs_tests() {
+  local t='#[test] fn double_&() { assert_eq!(double(&), & * 2); }'
+  printf 'pub fn double(n: u32) -> u32 {\n    n.wrapping_mul(2)\n}\n\n#[cfg(test)]\n' > m.rs
+  if [ "${2:-}" = split ]; then
+    echo 'mod tests;' >> m.rs && mkdir -p m && { echo 'use super::*;'; seq "$1" | sed "s/.*/$t/"; } > m/tests.rs
+    if [ "${3:-}" = dup ]; then seq "$1" | sed "s/.*/$t/" >> m/tests.rs; else sed -i "${3:-}" m/tests.rs; fi
+    git add m/tests.rs
+  else
+    { printf 'mod tests {\n    use super::*;\n'; seq "$1" | sed "s/.*/    $t/"; echo '}'; } >> m.rs
+  fi
+  git add m.rs && git commit -qm "m.rs ${2:-inline}" && git rev-parse HEAD
+}
+# files f1..f5 of 300 lines each, unique to the file; each argument <block>:<file> appends the block's 200 lines to it
+block_files() {
+  local f
+  for f in f1 f2 f3 f4 f5; do seq 300 | sed "s/.*/let ${f}_& = & + 1; \/\/ filler of $f/" > "$f.rs"; done
+  for f in "$@"; do block "${f%%:*}" >> "${f#*:}.rs"; done
+  git add f?.rs && git commit -qm "blocks $*" && git rev-parse HEAD
+}
+block() { seq 200 | sed "s/.*/let $1_& = & * 3; \/\/ a moved block, $1/"; }
 pr_json() { # number sha ref [state merged_at]
   mkdir -p "$FIX/repos/o/r/pulls"
   jq -n --arg s "$2" --arg r "$3" --arg st "${4:-open}" --arg m "${5:-}" '{base: {repo: {full_name: "o/r"}},
@@ -113,7 +135,7 @@ selftest() {
   chmod +x "$root/bin/gh" && export PATH=$root/bin:$PATH
   cd "$root" && git init -q -b main repo && cd repo || die "test: no fixture repository"
   git config user.email t@example.invalid && git config user.name t
-  lines_of base 5 > /dev/null
+  lines_of base 5 > /dev/null && rs_tests 500 > /dev/null
   h1=$(lines_of a 300) h2=$(lines_of b 300) h3=$(lines_of c 300)
   git checkout -q --detach "$h1~1" && g=$(lines_of g 300)
   m2=$(lines_of base 7) # main
@@ -124,8 +146,33 @@ selftest() {
   git checkout -q --detach "$h1~1" && q=$(lines_of base 1) && git merge -q --no-edit "$m2" > /dev/null 2>&1
   seq 1 > base && git commit -qam "resolved" && qtop=$(lines_of c 10)
   git checkout -q --detach "$m2" && stray=$(lines_of s 10) && plain=$(lines_of p 450)
+  git checkout -q --detach "$m2" && split=$(rs_tests 500 split) && splitbig=$(lines_of p 400)
+  git checkout -q --detach "$m2" && splitedit=$(rs_tests 500 split '250s/2);/3);/')
+  git checkout -q --detach "$m2" && splitdup=$(rs_tests 500 split dup)
+  # x leaves f1 once and arrives in f4 and f5; z leaves f2 and f3 and arrives in f1 once: 400 lines of real change
+  git checkout -q --detach "$m2" && zbase=$(block_files x:f1 z:f2 z:f3) && cross=$(block_files x:f4 x:f5 z:f1)
+  # a user's config can't change what is marked as moved
+  git config color.diff.old magenta && git config color.diff.new cyan && git config color.diff.meta magenta
+  git config color.diff.newMoved 'bold red' && git config diff.colorMoved zebra && git config color.ui never
+  git config diff.colorMovedWS ignore-all-space
   pr_json 11 "$h1" feature/a closed 2026-11-22T00:00:00Z && pr_json 12 "$h2" feature/b && pr_json 13 "$top" feature/c
   want_case 1 "diff is 460 lines" "a single PR over 400 fails" "$plain" feature/p "no stack"
+  want_case 0 "1005 changed, 1002 moved, 3 counted" "tests moved out to a file and de-indented count as moved" \
+    "$split" feature/m "no stack"
+  want_case 1 "diff is 403 lines" "the same split with 400 more lines fails" "$splitbig" feature/m "no stack"
+  want_case 0 "1005 changed, 1000 moved, 5 counted" "a line edited inside the moved tests is counted" \
+    "$splitedit" feature/m "no stack"
+  want_case 1 "1505 changed, 1002 moved, 503 counted" "tests moved out and pasted twice count the second copy" \
+    "$splitdup" feature/m "no stack"
+  git update-ref refs/remotes/origin/main "$zbase"
+  want_case 0 "1200 changed, 800 moved, 400 counted" "a surplus copy of one block isn't paid for by another's" \
+    "$cross" feature/m "no stack"
+  git update-ref refs/remotes/origin/main "$m2"
+  if counted no-such-rev...HEAD > /dev/null 2>&1; then
+    echo "FAIL counted on a range git refuses must fail" && fails=$((fails + 1))
+  else
+    echo "ok   counted on a range git refuses fails, never counts 0"
+  fi
   want_case 0 "the top #13 over its last layer: 300" "a 3-layer stack, 300 each, 900 in all, main merged into the top, passes" \
     "$top" feature/c "Stack: #11 #12"
   want_case 0 "the top #13 over its last layer: 300" "the same stack from a fix/ branch passes" "$top" fix/c
