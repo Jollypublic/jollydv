@@ -29,7 +29,7 @@ an agent's (or a client's) messages has a fixed bound.
 - **Startup:** the agent starts **paused**: it doesn't capture and sends no media.
   - Its first message is `ready`, and its second is `layout_report`. Both must arrive within 10 s of spawn, or the
     session ends with `error internal` to the client.
-  - A `ready.proto` that differs from jdvd's ends the session with a log line naming both versions.
+  - A `ready.protocol_version` that differs from jdvd's ends the session with a log line naming both versions.
 - **Exit:** the agent exits when the channel closes, or 2 s after `shutdown`.
   - jdvd stops the session (§1.1) if the agent hasn't exited 5 s after `shutdown`, and at once on a violation (§2).
   - An agent that exits without `shutdown` ends the session, the same way a violation does. On Linux, an agent EOF
@@ -134,11 +134,11 @@ secure desktop's on PA-11 (the desktops' names) and PA-37 (the lock, its wait an
   `tile_seq_base`: the highest `frame_seq` and `tile_seq` that passed jdvd's check from any agent of this session, whether jdvd then
   forwarded the frame or dropped it (§2), and 0 before the first. The agent numbers its frames and tiles from above them, and jdvd checks every frame and tile against them
   as it checks one against its predecessor: a `frame_seq` or `tile_seq` at or below its base is a violation (§2,
-  Fatal). `ack` and `tile_dropped` then need no translation. A `start` without the keys means bases of 0. A base of 2^64 − 1 leaves no number above it: jdvd then
+  Fatal). `relayed_frame_ack` and `tile_dropped` then need no translation. A `start` without the keys means bases of 0. A base of 2^64 − 1 leaves no number above it: jdvd then
   sends no `start` and ends the session as an agent failure.
-- **`client_alive`** (0x7F0A, jdvd → agent, empty body). jdvd sends one for each `clock` echo it receives from the
+- **`client_alive`** (0x7F0A, jdvd → agent, empty body). jdvd sends one for each `clock_sync` echo it receives from the
   attached client (protocol §4.2: once a second), at most one a second, and none while no agent runs. The agent
-  counts it, `ack` and each key event as proof that the client is there, and stops its key repeat when none has
+  counts it, `relayed_frame_ack` and each key event as proof that the client is there, and stops its key repeat when none has
   come for 3 s. Its body is empty; one with a body is refused by the agent's decoder, as any body over a type's shape is.
 - **`capture_state`** (0x7F11, agent → jdvd, CBOR). The agent sends it on every change of its capture state and
   never repeats an unchanged one: `ok` while frames can be captured, or `waiting` with the reason.
@@ -245,9 +245,9 @@ jdvd).
   - Local-only types are `0x7F00`–`0x7FFF` on channel 0. Their bodies are at most 64 bytes, except
     `layout_report` and `start`, whose limit is 128 bytes on a Linux host too (its worst case on a Windows host, with every number a
     full u64, is 116: §1.2), and they never reach a client. jdvd rejects them from clients (protocol §2).
-- **Validation:** the local channel has **its own closed table**, `jdv_proto::local`, one per direction. It never
-  goes through the client-wire `Header::validate`, which would admit server-to-client types from the agent and skip
-  unknown ones.
+- **Validation:** the local channel has **its own closed table**, `jdv_proto::local_channel`, one per direction. It
+  never goes through the client-wire `Header::validate`, which would admit server-to-client types from the agent and
+  skip unknown ones.
 - **Order of checks:** jdvd checks the header before reading or allocating a body: the channel/type pair is in the
   agent → jdvd table, the flags match the type, and the length is within its limit. Then it decodes the body, then
   makes the semantic checks in §3. Geometry arithmetic is done in u32.
@@ -271,16 +271,16 @@ jdvd).
 
   | Outcome | Cases |
   |---|---|
-  | **Fatal** (ends the session: log, `shutdown`, kill, then the client gets `error internal` and `bye shutdown`) | Bad framing, type or flags. An over-limit length, or a body that doesn't decode. (On a Windows host a violation ends that agent, not the session, and counts as a failed start: §1.2.) Geometry out of range. A `frame_seq` or `tile_seq` that doesn't increase, checked on every frame and tile whether dropped or not. Any media before `ready` and `layout_report`. Within an open epoch, a `video_frame` whose codec isn't that epoch's. A `started` for an epoch jdvd never sent, or a second `started` for the open epoch. A second `ready`. A `clip_offer` from the agent with an odd id. A `file_offer` from the agent with an odd id. A `cursor` whose `rgba` size is wrong. Any other failed check in §3 for which neither this table nor §3 gives an outcome. An `audio` whose `audio_seq` doesn't increase, checked on every packet, dropped or not; an `audio` whose `codec` is not 1 or whose payload is 0 bytes; an `audio_state` over 2. On a Windows host, a `lock_result` beyond the `lock`s jdvd sent that agent (§1.2). |
-  | **Dropped silently** | A `started` for an epoch older than the last `start`, or for one that `pause` ended. Media outside an open epoch: before the first `start`, after `pause`, or between `start` and its `started`. Within an open epoch, each monitor's frames until its first keyframe of that epoch. A `tile` whose `frame_seq` jdvd dropped, or is older than the last 256 frames received (jdvd keeps a sent/dropped bit for each of those). A `clip_request` from the agent that doesn't name the client's live offer, or `clip_data` from the agent that doesn't name the agent's own live offer (protocol §4.3). Clipboard messages for a replaced or finished transfer, or whose client has detached. A `cursor` or `layout_report` over its rate (§3), keeping the latest, which is sent when the window opens. A file message naming no live offer or transfer of the current attach, and an agent `file_offer` before `started` of the current epoch (protocol §4.4). An `audio` outside an open epoch, or while the attach's audio is off or the host's switch (`jdvd --audio`) is off. `audio` beyond 100 messages in a second (twice the nominal 50), counted, with at most one log line a minute per session. `audio_state` beyond 10 in a second; jdvd keeps only the latest `audio_state` it accepted. Every clipboard message while `jdvd --clipboard off`. An `input_desktop` outside an open epoch, or over its rate, keeping the latest, which jdvd takes when the window opens (§1.2). |
-  | **Overflow, video** (one unsent slot per monitor, and at most 8 MiB of unsent video per client in total; this is ADR-001 §2's bound, per monitor) | The 8 MiB test applies to every frame, using the client's total after any replacement. An arriving keyframe that passes it replaces its monitor's unsent frame. A frame that fails it, or a non-keyframe that finds its slot full, is dropped, and so is every later non-keyframe on that monitor until a keyframe is accepted. jdvd sends the agent `keyframe_request` (local) for that monitor at once, except after a dropped keyframe, whose request waits for the next `backpressure` drained. A deferred request counts as outstanding: later drops on that monitor send nothing, and it is sent at the next `backpressure` drained. `backpressure` is full from the first overflow on any monitor until every slot is empty, then drained. Any arriving keyframe for a monitor ends its outstanding `keyframe_request`, as does the next `start`. |
+  | **Fatal** (ends the session: log, `shutdown`, kill, then the client gets `error internal` and `bye shutdown`) | Bad framing, type or flags. An over-limit length, or a body that doesn't decode. (On a Windows host a violation ends that agent, not the session, and counts as a failed start: §1.2.) Geometry out of range. A `frame_seq` or `tile_seq` that doesn't increase, checked on every frame and tile whether dropped or not. Any media before `ready` and `layout_report`. Within an open epoch, a `video_frame` whose codec isn't that epoch's. A `started` for an epoch jdvd never sent, or a second `started` for the open epoch. A second `ready`. A `clipboard_offer` from the agent with an odd id. A `file_offer` from the agent with an odd id. A `cursor` whose `rgba` size is wrong. Any other failed check in §3 for which neither this table nor §3 gives an outcome. An `audio` whose `audio_seq` doesn't increase, checked on every packet, dropped or not; an `audio` whose `codec` is not 1 or whose payload is 0 bytes; an `audio_state` over 2. On a Windows host, a `lock_result` beyond the `lock`s jdvd sent that agent (§1.2). |
+  | **Dropped silently** | A `started` for an epoch older than the last `start`, or for one that `pause` ended. Media outside an open epoch: before the first `start`, after `pause`, or between `start` and its `started`. Within an open epoch, each monitor's frames until its first keyframe of that epoch. A `tile` whose `frame_seq` jdvd dropped, or is older than the last 256 frames received (jdvd keeps a sent/dropped bit for each of those). A `clipboard_request` from the agent that doesn't name the client's live offer, or `clipboard_data` from the agent that doesn't name the agent's own live offer (protocol §4.3). Clipboard messages for a replaced or finished transfer, or whose client has detached. A `cursor` or `layout_report` over its rate (§3), keeping the latest, which is sent when the window opens. A file message naming no live offer or transfer of the current attach, and an agent `file_offer` before `started` of the current epoch (protocol §4.4). An `audio` outside an open epoch, or while the attach's audio is off or the host's switch (`jdvd --audio`) is off. `audio` beyond 100 messages in a second (twice the nominal 50), counted, with at most one log line a minute per session. `audio_state` beyond 10 in a second; jdvd keeps only the latest `audio_state` it accepted. Every clipboard message while `jdvd --clipboard off`. An `input_desktop` outside an open epoch, or over its rate, keeping the latest, which jdvd takes when the window opens (§1.2). |
+  | **Overflow, video** (one unsent slot per monitor, and at most 8 MiB of unsent video per client in total; this is ADR-001 §2's bound, per monitor) | The 8 MiB test applies to every frame, using the client's total after any replacement. An arriving keyframe that passes it replaces its monitor's unsent frame. A frame that fails it, or a non-keyframe that finds its slot full, is dropped, and so is every later non-keyframe on that monitor until a keyframe is accepted. jdvd sends the agent `local_keyframe_request` for that monitor at once, except after a dropped keyframe, whose request waits for the next `backpressure` drained. A deferred request counts as outstanding: later drops on that monitor send nothing, and it is sent at the next `backpressure` drained. `backpressure` is full from the first overflow on any monitor until every slot is empty, then drained. Any arriving keyframe for a monitor ends its outstanding `local_keyframe_request`, as does the next `start`. |
   | **Overflow, tiles** (a 1 MiB queue per client, protocol §1.1) | The tile is dropped, and the agent learns it through `tile_dropped`. jdvd holds one pending value outside the queue, the highest dropped `tile_seq`, and sends it when the queue to the agent has room, never dropping it. |
   | **Overflow, clipboard** (the client's 1 MiB bulk queue) | jdvd stops relaying that transfer, drops its remaining messages and logs it; the client sees an incomplete transfer, which the next offer replaces (protocol §4.3). jdvd paces clipboard by the bulk scheduler, so this happens only on a link slower than the agent's rate cap. |
   | **Cancelled, file** | Any other agent file message that breaks protocol §4.4 cancels that transfer with `file_cancel` to both sides. Over 200 file messages a second from the agent other than chunks and acks advancing ≥ 262144 bytes or to all the bytes sent are dropped and counted, with at most one log line a minute per session. |
   | **Overflow, file** (the client's 1 MiB bulk queue) | A file message the queue refuses cancels that transfer (`io`) both ways; a `file_cancel` the queue refuses waits in one pending slot per direction and is sent when there is room. With the window of protocol §4.4 kept, this doesn't happen. |
 
 - **Latest-value slots:** `cursor` and `layout` each have one slot per client, outside the control queue's byte count. A new one replaces the unsent one, so a busy animated cursor can't fill the control queue.
-- **`layout` is an ordering barrier:** media validated against a layout is sent only after that layout, or a later one that replaced it, has been written. Before writing a layout, jdvd drops any unsent media and tiles for monitors whose geometry differs from the layout they were validated against, and each such monitor waits for a keyframe (with a `keyframe_request`).
+- **`layout` is an ordering barrier:** media validated against a layout is sent only after that layout, or a later one that replaced it, has been written. Before writing a layout, jdvd drops any unsent media and tiles for monitors whose geometry differs from the layout they were validated against, and each such monitor waits for a keyframe (with a `local_keyframe_request`).
 - **jdvd → agent queue:** bounded at 1 MiB. While it's full, jdvd stops reading from the client. If it stays full
   for 10 s, that's an agent failure (fatal).
 - **Ack and transfer state:** jdvd tracks acks over a fixed window, the last 256 frames and the last 256 tiles it
@@ -308,23 +308,23 @@ silently, because it belonged to the previous client. `pause` ends the epoch.
 | 0x7F01 | `start` | CBOR `{ "epoch": uint, "codec": codec, "max_bitrate_bps": uint, "max_fps": uint, * tstr => any }`; jdvd sends its config values, by default 10000000 and 30. On a Windows host also `"frame_seq_base": uint` and `"tile_seq_base": uint` (§1.2). On any host also `"files": bool`, optional: false means file transfer is off (`jdvd --file-transfer off`); absent is true | A client attached, or a superseding one did. The agent (re)creates its encoder with this codec, clears any backpressure, answers `started`, resumes capture and sends a keyframe for every monitor first; the agent opens (and creates) its storage folder only at a `start` whose `files` isn't false. |
 | 0x7F02 | `pause` | empty | No client is attached. The agent stops capture and encoding until the next `start`. |
 | 0x7F03 | `shutdown` | empty | The session is ending. |
-| 0x7F00 | `backpressure` | `state` u8 (0 drained, 1 full), the spike's body | The video slot of §2 filled or drained. |
-| 0x7F04 | `keyframe_request` | `monitor_id` u16 | From the client (jdvd checks that the monitor is in the layout and converts it), or from jdvd itself. At most one is outstanding per monitor; jdvd coalesces the rest. |
-| 0x7F05 | `ack` | `frame_seq` u64, `client_decoded_us` u64, `jdvd_recv_us` u64 | A client `frame_ack`, relayed. `jdvd_recv_us` is the host's CLOCK_MONOTONIC when jdvd read the ack, so the agent can measure delay without mapping the client's clock. At most one per `frame_seq`, and only for frames jdvd sent in the current epoch. |
+| 0x7F00 | `backpressure` | `state` u8 (0 drained, 1 full) | The video slot of §2 filled or drained. |
+| 0x7F04 | `local_keyframe_request` | `monitor_id` u16 | From the client (jdvd checks that the monitor is in the layout and converts it), or from jdvd itself. At most one is outstanding per monitor; jdvd coalesces the rest. |
+| 0x7F05 | `relayed_frame_ack` | `frame_seq` u64, `client_decoded_us` u64, `jdvd_recv_us` u64 | A client `frame_ack`, relayed. `jdvd_recv_us` is the host's CLOCK_MONOTONIC when jdvd read the ack, so the agent can measure delay without mapping the client's clock. At most one per `frame_seq`, and only for frames jdvd sent in the current epoch. |
 | 0x7F06 | `tile_dropped` | `tile_seq` u64 | Tiles after the previous `tile_dropped`, up to and including this `tile_seq`, may have been dropped (§2). The agent re-refines all of their regions. |
-| 0x7F0A | `client_alive` | empty | Windows host only (§1.2): the attached client echoed a `clock`. At most one a second. |
+| 0x7F0A | `client_alive` | empty | Windows host only (§1.2): the attached client echoed a `clock_sync`. At most one a second. |
 | 0x7F0B | `audio_on` | `on` u8 (0 or 1; any other value is ignored) | The attached client's wish for audio changed (its `audio_request`, protocol §4). Sent only on a change inside an open epoch, and only if `ready.audio` lists `opus`. Every `start` and `pause` sets the agent's audio off without a message. |
 | 0x7F0C | `lock` | empty | Windows host only (§1.2): lock the console. At most one per leave, after `pause` and before `shutdown`; the agent calls `LockWorkStation` once and answers with one `lock_result`. |
 | 0x0300–0x0304 | input | the fixed bodies of protocol §5 | Only after jdvd's validation. `touch` is validated, then dropped on Linux. |
-| 0x0007 | `resize` | protocol CDDL | `monitor` must be in the layout, or the request is dropped. `w` and `h` are clamped to [64, the framebuffer maximum of §4] and rounded down to even. Limited to 1 a second: the latest is kept and sent when the window opens, so the end of a drag always arrives. |
-| 0x0400–0x0402 | clipboard | protocol CDDL | Client → session, after the checks of protocol §4.1 and §4.3. `clip_data` keeps `paste` only on a client's chunk with `last: true` (protocol §4.3); the agent acts on it as §3.1 says. |
+| 0x0007 | `resize` | protocol CDDL | `monitor_id` must be in the layout, or the request is dropped. `w` and `h` are clamped to [64, the framebuffer maximum of §4] and rounded down to even. Limited to 1 a second: the latest is kept and sent when the window opens, so the end of a drag always arrives. |
+| 0x0400–0x0402 | clipboard | protocol CDDL | Client → session, after the checks of protocol §4.1 and §4.3. `clipboard_data` keeps `paste` only on a client's chunk with `last: true` (protocol §4.3); the agent acts on it as §3.1 says. |
 | 0x0500–0x0504 | file | protocol CDDL | Client → session, after the checks of protocol §4.1 and §4.4. |
 
 ### agent → jdvd
 
 | Type | Name | Body | jdvd's checks |
 |---|---|---|---|
-| 0x7F07 | `ready` | CBOR `{ "proto": uint, "codecs": [* codec], ? "audio" ^ => [* audio-codec], * tstr => any }` | The first message. `audio` (protocol §4's `audio-codec`) is the audio the agent can encode; absent means none. `codecs` is what the agent can really encode. If it doesn't include the codec that `welcome` chose from the host's capability (protocol §3), that connection gets `error unsupported`; the session keeps running. |
+| 0x7F07 | `ready` | CBOR `{ "protocol_version": uint, "codecs": [* codec], ? "audio" ^ => [* audio-codec], * tstr => any }` | The first message. `audio` (protocol §4's `audio-codec`) is the audio the agent can encode; absent means none. `codecs` is what the agent can really encode. If it doesn't include the codec that `welcome` chose from the host's capability (protocol §3), that connection gets `error unsupported`; the session keeps running. |
 | 0x7F08 | `started` | CBOR `{ "epoch": uint, * tstr => any }` | Equals the last `start`'s epoch. |
 | 0x7F10 | `layout_report` | CBOR `{ "monitors": [* { "id": uint, "w": uint, "h": uint, "scale": float, "x": int, "y": int }] }` | 1–16 monitors with unique ids ≤ 65535; `w` and `h` in 64..8192; `x` and `y` within ±32767; `scale` finite, in 0.5..4. Sent second at startup, and again before any frame or tile at a changed geometry. At most 10 a second. jdvd validates media against the latest report it received, adds each monitor's `codec`, and writes `layout` to the client before any media validated against it. |
 | 0x7F11 | `capture_state` | CBOR `{ "state": "ok" }` or `{ "state": "waiting", "reason": tstr }` (§1.2's CDDL) | Windows host only (§1.2). A known state and reason. At most 10 a second. Logged; not forwarded. |
@@ -335,13 +335,13 @@ silently, because it belonged to the previous client. `pause` ends the epoch.
 | 0x0200 | `tile` | protocol §5 | `tile_seq` strictly increasing, and on a Windows host above `start`'s `tile_seq_base` (§1.2); `frame_seq` ≤ the last `frame_seq` received from the agent; the rectangle inside the monitor; `w*h*4` ≤ 1 MiB; `encoding` known. |
 | 0x0600 | `audio` | protocol §5 | `audio_seq` strictly increasing for the session, checked on every packet, dropped or not; `codec` 1; a payload of 1 to 1275 bytes. Forwarded only inside an open epoch while the attached client's audio is on; at most 100 a second (§2). jdvd forwards the 18 header bytes rebuilt, with the reserved flag bits 0, and the payload opaque. |
 | 0x000B | `cursor` | protocol CDDL `cursor` | `w` and `h` ≤ 64; `hot_x` < `w`; `hot_y` < `h`; `rgba` exactly `w*h*4` bytes. At most 30 a second. |
-| 0x0400–0x0402 | clipboard | protocol CDDL | Session → client, with the same checks. The agent's offer ids are even. At most 50 messages a second; over that, the transfer is dropped as in Overflow, clipboard. jdvd drops `paste` from the agent's `clip_data`. |
+| 0x0400–0x0402 | clipboard | protocol CDDL | Session → client, with the same checks. The agent's offer ids are even. At most 50 messages a second; over that, the transfer is dropped as in Overflow, clipboard. jdvd drops `paste` from the agent's `clipboard_data`. |
 | 0x0500–0x0504 | file | protocol CDDL | Session → client, with the same checks. The agent's offer ids are even. Outcomes as §2's file rows. |
 
 ### 3.1 Paste (ADR-004 Amendment 1)
 
-A `clip_data` with `last: true` and `paste: true` asks the agent to press paste once it owns that text. Nothing
-goes back to jdvd for it; the only change on this channel is `clip_data`'s `paste`.
+A `clipboard_data` with `last: true` and `paste: true` asks the agent to press paste once it owns that text. Nothing
+goes back to jdvd for it; the only change on this channel is `clipboard_data`'s `paste`.
 - **Hold.** When the agent hands such a chunk to its clipboard owner, it starts holding every later input message
   (0x0300–0x0304) in arrival order, at most **256**. A chunk it can't hand over (the owner is busy or absent) asks
   for nothing and holds nothing.
@@ -366,19 +366,20 @@ The Xorg-dummy configuration sets `Virtual 3840 2160`. jdvd clamps `resize` to t
 ## 5. Changes to existing jdv-proto code
 
 These jdv-proto changes came before any jdvd or agent code used them:
-- **Registry (`frame.rs`):**
-  - `token_renew` and `codec_switch` become reserved;
+- **Registry (`registry.rs`):**
+  - `token_renew` and `codec_switch` are removed;
   - `cursor` (0x000B, S→C, CBOR) is added;
   - 0x7F00–0x7FFF from a client becomes `bad_message` instead of being skipped;
   - `max_body(0, ServerToClient)` becomes 32768;
   - `tile_ack` becomes CBOR (protocol §4).
-- **The local table (`local.rs`, new):**
+- **The local table (`local_channel.rs`, new):**
   - the closed per-direction table of §3, with its limits;
-  - `start`, `started`, `ready`, `pause`, `shutdown`, `ack`, `tile_dropped` and `layout_report`;
-  - `keyframe_request` moves from 0x0101 to 0x7F04 on the local channel, keeping the spike's u16 body;
-  - `backpressure` keeps the spike's one-byte body;
+  - `start`, `started`, `ready`, `pause`, `shutdown`, `relayed_frame_ack`, `tile_dropped` and `layout_report`;
+  - `keyframe_request` moves from 0x0101 to 0x7F04 on the local channel, as `local_keyframe_request`, with a u16
+    body, `monitor_id`;
+  - `backpressure` has a one-byte body, `state`;
   - media.rs's doc comment for `KeyframeRequest` names 0x7F04;
-  - the file types 0x0500–0x0504 in both directions at 32768 + 256, with `file_cancel` 0x0504 also in `frame.rs`
+  - the file types 0x0500–0x0504 in both directions at 32768 + 256, with `file_cancel` 0x0504 also in `registry.rs`
     (protocol §4.4).
 - **Vectors and tests:** golden vectors for every local type, and a fuzz target for jdvd's agent-side validator
   (ADR-001, Consequences).
