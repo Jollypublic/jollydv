@@ -638,7 +638,11 @@ const ANY: Scope = |_| true;
 const CRATE_SRC: Scope = |p| p.starts_with("crates/") && p.split('/').nth(2) == Some("src");
 const VECTORS: Scope = |p| p.starts_with("crates/jdv-proto/tests/vectors/") && p.ends_with(".json");
 const PROTO_SRC: Scope = |p| p.starts_with("crates/jdv-proto/src/");
-const LOCAL: Scope = |p| p == "crates/jdv-proto/src/local.rs" || p.ends_with("/local_channel.rs");
+const LOCAL: Scope = |p| {
+    p == "crates/jdv-proto/src/local.rs"
+        || p.ends_with("/local_channel.rs")
+        || p.ends_with("/local_channel/tests.rs")
+};
 
 /// The retired names, `|` between them, with their form and the files they are looked for in. The wire names (keys,
 /// quoted strings, `/login`, the clipboard messages) stay until the protocol's rename. All are reported for now.
