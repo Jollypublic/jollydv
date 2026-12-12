@@ -360,10 +360,9 @@ within these stream counts, the counts change by an amendment to this table, not
      is `error unsupported`, then a close. If the agent's `ready` (`spec/local-channel.md` §1) can't encode the
      chosen codec, the client also gets `error unsupported`.
    - **Version rule:** jdvd checks the version before the codecs. It compares `hello.protocol_version` with its own,
-     which is 2. On a difference it answers
-     `error` `unsupported` with `detail` `protocol_version`, then closes, as with no common codec. On that `detail`
-     the page reloads once, which fetches the matching page from the same jdvd, and shows the error on a second
-     refusal, so it can't loop. The agent's version is checked as before (`ready`, `spec/local-channel.md` §1).
+     which is 2. On a difference it answers `error` `unsupported` with `detail` `protocol_version`, then closes, as
+     with no common codec. On that `detail` the page reloads once, which fetches the matching page from the same
+     jdvd, and shows the error on a second refusal, so it can't loop. The agent's version is checked as before (`ready`, `spec/local-channel.md` §1).
 4. **Session:** client → `session_select`. Without a `session_id` key it means the user's own virtual session,
    which jdvd creates if it doesn't exist yet.
    - jdvd checks that the session's **owner identity equals the token's user**: on a Linux host from v0.2.0 its
