@@ -804,13 +804,13 @@ fn span_mode(path: &str) -> Option<Mode> {
     }
 }
 
-/// The workspace crate's `src/`; not the CLI's `jdv`, which also starts the log targets (`jdv::auth`).
+/// The workspace crate's `src/`, by its package name with `-` as `_`.
 fn crate_src(tree: &Tree, name: &str) -> Option<String> {
     tree.iter().find_map(|(p, t)| {
         let dir = p.strip_prefix("crates/")?.strip_suffix("/Cargo.toml")?;
         let line = t.lines().find(|l| l.starts_with("name = "))?;
         let n = line["name = ".len()..].trim_matches('"').replace('-', "_");
-        (n == name && n != "jdv").then(|| format!("crates/{dir}/src"))
+        (n == name).then(|| format!("crates/{dir}/src"))
     })
 }
 
@@ -877,7 +877,6 @@ fn fixture_code_spans() {
     let files = r#"crates/jdv-proto/Cargo.toml | [package]\nname = "jdv-proto"
 crates/jdv-proto/src/lib.rs | pub mod local;\npub struct Header;\nmod inline {\n    pub fn f() {}\n}
 crates/jdv-proto/src/local.rs | pub enum Request { Unlock }
-crates/jdv-cli/Cargo.toml | [package]\nname = "jdv"
 crates/jdvd/src/win/pnp.rs | "#;
     let mut tree = Tree::new();
     for (p, t) in files.lines().filter_map(|l| l.split_once(" | ")) {
