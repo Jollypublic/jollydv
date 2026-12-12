@@ -1,4 +1,4 @@
-//! The Windows stand-in for platform.rs, `crate::platform` on Windows. Its sign-in is a Windows account's
+//! The Windows stand-in for linux/platform.rs, `crate::platform` on Windows. Its sign-in is a Windows account's
 //! (`win_login`), and a create is the agent's launch into the console session and its channel (`win_platform`);
 //! an attach re-checks the account by the token's SID (`Signin::recheck`).
 

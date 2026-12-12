@@ -28,15 +28,15 @@ use jdv_proto::local::{CaptureReason, CaptureState::Waiting};
 use crate::Encode;
 use crate::win_source::{Capture, Dup};
 
-#[path = "win_selftest_clip.rs"]
+#[path = "selftest_clipboard.rs"]
 mod clip_lines;
-#[path = "win_selftest_files.rs"]
+#[path = "selftest_files.rs"]
 mod files_line;
-#[path = "win_selftest_input.rs"]
+#[path = "selftest_input.rs"]
 mod input_lines;
-#[path = "win_selftest_secure.rs"]
+#[path = "selftest_secure.rs"]
 mod secure_lines;
-#[path = "win_selftest_uac.rs"]
+#[path = "selftest_uac.rs"]
 mod uac_lines;
 
 /// The acquires of `capture-default` and `capture-damage`, and `codec-h264`'s timed frames.

@@ -240,7 +240,7 @@ fn reencode(id: u16, b: &[u8]) -> Result<Vec<u8>, ChannelError> {
         0x7F11 => CaptureState::decode(b).map_err(bad)?.encode(),
         // Windows host only: the attention sequence's outcome.
         INPUT_DESKTOP => InputDesktop::decode(b).map_err(bad)?.encode(),
-        // Windows host only: win_lock.rs reads it during a leave's lock; an attach drops it.
+        // Windows host only: windows/lock.rs reads it during a leave's lock; an attach drops it.
         0x7F14 => local::LockResult::decode(b).map_err(bad)?.encode(),
         0x000B => Cursor::decode(b).map_err(bad)?.encode(),
         0x0400 => ClipOffer::decode(b).map_err(clip_bad)?.encode(),

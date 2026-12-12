@@ -14,26 +14,11 @@ mod file_upload;
 mod geometry;
 mod io;
 mod linux;
-mod platform;
 #[cfg(any(windows, test))]
 mod repeat;
 mod send_window;
 mod tile_router;
-#[cfg(any(windows, test))]
-mod win_clipboard;
-#[cfg(any(windows, test))]
-mod win_cursor;
-#[cfg(any(windows, test))]
-mod win_input;
-#[cfg(any(windows, test))]
-mod win_lock;
-mod win_main;
-#[cfg(any(windows, test))]
-mod win_selftest;
-#[cfg(any(windows, test))]
-mod win_source;
-#[cfg(any(windows, test))]
-mod win_store;
+mod windows;
 
 // The moved modules' old names, kept for the files that still use them.
 use agent_loop as control;
@@ -43,10 +28,30 @@ use file_download as files_out;
 use file_upload as files;
 use linux::file_store as storage;
 #[cfg(unix)]
+use linux::platform;
+#[cfg(unix)]
 use linux::{clipboard, clipboard_owner};
 use linux::{cursor, input, resize};
 use send_window as send;
 use tile_router as tiles;
+#[cfg(any(windows, test))]
+use windows::clipboard as win_clipboard;
+#[cfg(any(windows, test))]
+use windows::cursor as win_cursor;
+#[cfg(windows)]
+use windows::file_store as win_store;
+#[cfg(any(windows, test))]
+use windows::input as win_input;
+#[cfg(windows)]
+use windows::lock as win_lock;
+#[cfg(any(windows, test))]
+use windows::main as win_main;
+#[cfg(windows)]
+use windows::platform;
+#[cfg(windows)]
+use windows::selftest as win_selftest;
+#[cfg(any(windows, test))]
+use windows::source as win_source;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
