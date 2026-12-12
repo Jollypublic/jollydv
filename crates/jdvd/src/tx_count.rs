@@ -191,8 +191,8 @@ impl<C: Session> Session for Counted<'_, C> {
     fn close_reason(&self) -> Option<CloseReason> {
         self.inner.close_reason()
     }
-    fn link(&self) -> watch::Receiver<LinkState> {
-        self.inner.link()
+    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
+        self.inner.control_queue_state()
     }
     fn slot_events(&self) -> watch::Receiver<SlotState> {
         self.inner.slot_events()
@@ -200,8 +200,8 @@ impl<C: Session> Session for Counted<'_, C> {
     fn discard_monitor(&self, monitor: u16) {
         self.inner.discard_monitor(monitor);
     }
-    fn connection(&self) -> watch::Receiver<Option<CloseReason>> {
-        self.inner.connection()
+    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
+        self.inner.close_events()
     }
     fn audio_dropped(&self) -> u64 {
         self.inner.audio_dropped()
