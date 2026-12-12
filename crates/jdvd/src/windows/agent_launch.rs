@@ -1002,13 +1002,15 @@ pub(crate) mod tests {
         })
     }
 
-    /// The files of the modules `main` declares for Unix alone: a `mod` line under a `cfg` line that names `unix`.
-    fn unix_only(main: &str) -> Vec<String> {
-        let lines: Vec<&str> = main.lines().collect();
+    /// The files of the modules `root` declares for Unix alone, by their paths under src/: a `mod` line under a `cfg`
+    /// line that names `unix`. `dir` is the folder of `root`'s modules, with its `/`: empty for main.rs.
+    fn unix_only(root: &str, dir: &str) -> Vec<String> {
+        let lines: Vec<&str> = root.lines().collect();
         let unix = |cfg: &str| cfg.starts_with("#[cfg(") && cfg.contains("unix");
         let file = |pair: &[&str]| {
-            let name = pair[1].strip_prefix("mod ")?.strip_suffix(';')?;
-            unix(pair[0]).then(|| format!("{name}.rs"))
+            let line = pair[1].strip_prefix("pub(crate) ").unwrap_or(pair[1]);
+            let name = line.strip_prefix("mod ")?.strip_suffix(';')?;
+            unix(pair[0]).then(|| format!("{dir}{name}.rs"))
         };
         lines.windows(2).filter_map(file).collect()
     }
@@ -1026,12 +1028,14 @@ pub(crate) mod tests {
             "fn f() {} // SPAWN\n#[cfg(test)]\nmod tests { use std::process::SPAWN; }"
         ));
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let unix = unix_only(&std::fs::read_to_string(src.join("main.rs")).unwrap());
+        let read = |file: &str| std::fs::read_to_string(src.join(file)).unwrap();
+        let mut unix = unix_only(&read("main.rs"), "");
+        unix.extend(unix_only(&read("linux.rs"), "linux/"));
         let known = [
             "control_socket.rs",
             "no_sign_in_relay.rs",
             "no_sign_in_server.rs",
-            "platform.rs",
+            "linux/platform.rs",
         ];
         assert_eq!(unix, known, "a new Unix-only module is added here");
         let mut found = Vec::new();
