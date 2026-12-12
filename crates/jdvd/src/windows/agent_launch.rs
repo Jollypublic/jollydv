@@ -1058,7 +1058,8 @@ pub(crate) mod tests {
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            if name.ends_with(".rs") && !unix.contains(&name) {
+            // A `tests.rs` is a module's test module, moved out of its file.
+            if name.ends_with(".rs") && !name.ends_with("/tests.rs") && !unix.contains(&name) {
                 let src = std::fs::read_to_string(&path).unwrap();
                 found.extend(names_the_spawner(&src).map(|line| format!("{name}: {line}")));
             }
