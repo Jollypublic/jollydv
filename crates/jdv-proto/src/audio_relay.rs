@@ -27,7 +27,7 @@ pub enum StateVerdict {
     /// Dropped by the rate, uncounted.
     Drop,
     /// Accepted: now the latest report.
-    Keep(AudioState),
+    Forward(AudioState),
 }
 
 // The old name, kept for its users.
@@ -172,7 +172,7 @@ impl AudioRelay {
             return StateVerdict::Drop;
         }
         self.state = Some(s);
-        StateVerdict::Keep(s)
+        StateVerdict::Forward(s)
     }
 
     /// `stats.audio`: `Off` with no wish; `None` when the agent can't or last reported no

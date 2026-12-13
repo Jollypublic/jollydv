@@ -754,7 +754,7 @@ async fn a_request_refused_by_a_full_queue_reaches_the_client_when_retried() {
         CLIPBOARD_OFFER,
         &offer(1, 3),
     );
-    assert!(matches!(o, Out::Forward(_)));
+    assert!(matches!(o, ClipboardVerdict::Forward(_)));
     let client = Refusing::new(1);
     for _ in 0..2 {
         put(&mut agent, CLIPBOARD_REQUEST, &req(1)).await;

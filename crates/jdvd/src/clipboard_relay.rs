@@ -11,6 +11,8 @@ use jdv_proto::message_type;
 use jdv_proto::rate_window::RateWindow;
 use tokio::time::Instant;
 
+use crate::agent_relay::ChannelError;
+
 /// The one MIME type v0.1 relays, and the form it is re-encoded to (protocol §4.3).
 const MIME: &str = "text/plain;charset=utf-8";
 /// The policy maximum for one clipboard transfer (protocol §4.1).
@@ -31,16 +33,15 @@ pub enum ClipboardVerdict {
     Forward(Vec<u8>),
     /// Stale, unrequested or not text: nothing is sent and nothing ends (local-channel §2).
     Drop,
-    /// A body that does not decode: `bad_message` and close, or fatal (`ClipboardBody`).
-    Body,
-    /// Wrong parity, or a client over the rate: `bad_message` and close, or fatal (`Clipboard`).
-    Bad,
+    /// The client's body does not decode, its offer has the wrong parity, or it is over the rate: `bad_message`
+    /// and close.
+    BadMessage,
+    /// The agent's body does not decode (`ChannelError::ClipboardBody`) or its offer has the wrong parity
+    /// (`ChannelError::Clipboard`): fatal.
+    Fatal(ChannelError),
     /// Over a cap or out of sequence (§4.1): the transfer is dropped; the client gets `error`.
     Error(ErrorCode),
 }
-
-// The old name, kept for agent_relay.rs.
-pub use ClipboardVerdict as Out;
 
 /// A sender's live offer.
 #[derive(Debug, Default)]
@@ -193,21 +194,26 @@ impl Clipboard {
         ty: u16,
         body: &[u8],
     ) -> ClipboardVerdict {
+        // The client's fault is `bad_message`; the agent's is fatal, and says which check failed.
+        let refused = |fatal| match who {
+            Who::Client => ClipboardVerdict::BadMessage,
+            Who::Agent => ClipboardVerdict::Fatal(fatal),
+        };
         let Some(m) = parse(ty, body) else {
-            return ClipboardVerdict::Body;
+            return refused(ChannelError::ClipboardBody);
         };
         // Parity first: an agent's odd offer is fatal whatever its rate or epoch.
         if let Msg::Offer(o) = &m
             && (o.id % 2 == 1) != (who == Who::Client)
         {
-            return ClipboardVerdict::Bad;
+            return refused(ChannelError::Clipboard);
         }
         if who == Who::Agent && !open {
             return ClipboardVerdict::Drop;
         }
         if self.side(who).over_cap(now) {
             if who == Who::Client {
-                return ClipboardVerdict::Bad; // protocol §1.1: `bad_message` and a close
+                return ClipboardVerdict::BadMessage; // protocol §1.1: `bad_message` and a close
             }
             self.overflow(now); // local-channel §2: dropped as in Overflow, clipboard
             return ClipboardVerdict::Drop;

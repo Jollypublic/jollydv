@@ -12,9 +12,6 @@ use jdv_proto::local::Monitor;
 use jdv_proto::message_type;
 use jdv_proto::rate_window::RateWindow;
 
-// The old paths, kept for agent_relay.rs.
-pub use jdv_proto::message_type::{KEY, TOUCH};
-
 /// Input events a second, per connection (protocol §1.1).
 pub const MAX_PER_SECOND: u32 = 2000;
 const WINDOW: Duration = Duration::from_secs(1);
@@ -28,9 +25,6 @@ pub enum InputVerdict {
     /// Malformed body or over the rate cap: `error bad_message`, then close.
     BadMessage,
 }
-
-// The old name, kept for agent_relay.rs.
-pub use InputVerdict as Verdict;
 
 pub struct InputGate {
     /// `(id, w, h)` of each monitor in the latest layout.

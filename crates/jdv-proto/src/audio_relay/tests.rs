@@ -198,21 +198,24 @@ fn stat_for_each_state() {
     assert_eq!(r.stat(), AudioStat::Off);
     assert_eq!(
         r.agent_state(&[1], 0),
-        StateVerdict::Keep(AudioState::Capturing)
+        StateVerdict::Forward(AudioState::Capturing)
     );
     assert_eq!(r.stat(), AudioStat::Off);
     r.client_request(true);
     assert_eq!(r.stat(), AudioStat::On);
     assert_eq!(
         r.agent_state(&[0], 1),
-        StateVerdict::Keep(AudioState::NoSource)
+        StateVerdict::Forward(AudioState::NoSource)
     );
     assert_eq!(r.stat(), AudioStat::None);
-    assert_eq!(r.agent_state(&[2], 2), StateVerdict::Keep(AudioState::Shed));
+    assert_eq!(
+        r.agent_state(&[2], 2),
+        StateVerdict::Forward(AudioState::Shed)
+    );
     assert_eq!(r.stat(), AudioStat::Shed);
     assert_eq!(
         r.agent_state(&[1], 3),
-        StateVerdict::Keep(AudioState::Capturing)
+        StateVerdict::Forward(AudioState::Capturing)
     );
     assert_eq!(r.stat(), AudioStat::On);
     r.client_request(false);
@@ -241,12 +244,12 @@ fn the_11th_state_in_a_second_drops() {
     for i in 0..STATE_PER_SECOND as u64 - 1 {
         assert_eq!(
             r.agent_state(&[1], t0 + i),
-            StateVerdict::Keep(AudioState::Capturing)
+            StateVerdict::Forward(AudioState::Capturing)
         );
     }
     assert_eq!(
         r.agent_state(&[2], t0 + 500_000),
-        StateVerdict::Keep(AudioState::Shed)
+        StateVerdict::Forward(AudioState::Shed)
     );
     assert_eq!(r.agent_state(&[0], t0 + 999_999), StateVerdict::Drop);
     assert_eq!(r.stat(), AudioStat::Shed);
@@ -257,7 +260,7 @@ fn the_11th_state_in_a_second_drops() {
     assert_eq!(r.take_dropped(), 1);
     assert_eq!(
         r.agent_state(&[0], t0 + SECOND_US),
-        StateVerdict::Keep(AudioState::NoSource)
+        StateVerdict::Forward(AudioState::NoSource)
     );
     assert_eq!(r.stat(), AudioStat::None);
 }
