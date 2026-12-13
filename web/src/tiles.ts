@@ -3,8 +3,8 @@
 import { Decompress } from "fzstd";
 import { encode } from "./cbor.ts";
 import { FLAG_CBOR, ProtoError, encodeMessage, type Region, type VideoFrameBody } from "./proto.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
-export const TYPE_TILE_ACK = 0x0201;
 export const MAX_TILE_BYTES = 1 << 20; // the largest decompressed tile, and the largest `tile` body (§5)
 
 /** Parses a `tile` body (§5); `payload` is a view. Throws ProtoError("short" | "too_large"). */
@@ -21,7 +21,7 @@ export function decodeTile(b: Uint8Array) {
 
 /** A ready-to-send `tile_ack` (control channel, CBOR, client → server). */
 export const tileAckMessage = (tileSeq: bigint, decodedUs: bigint): Uint8Array =>
-  encodeMessage(0, TYPE_TILE_ACK, encode({ tile_seq: tileSeq, decoded_us: decodedUs }), FLAG_CBOR);
+  encodeMessage(CHANNEL.control, MESSAGE_TYPE.tile_ack, encode({ tile_seq: tileSeq, decoded_us: decodedUs }), FLAG_CBOR);
 
 /**
  * One zstd frame decompressed to exactly `n` bytes, or undefined. The frame must declare size `n`, need at most a

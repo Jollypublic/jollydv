@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as p from "./proto.ts";
 import { decode as decodeCbor } from "./cbor.ts";
-import { REGISTRY } from "./protocol_constants.ts";
+import { MESSAGE_TYPE, REGISTRY } from "./protocol_constants.ts";
 
 // Golden vectors, shared with the Rust tests.
 const vector = (name: string) =>
@@ -59,8 +59,8 @@ test("type registry is consistent", () => {
   for (const t of p.TYPES) assert.ok(t.channel <= 7 && t.channel !== 6, t.name);
   assert.deepEqual(p.typeInfo(0x0600), { id: 0x0600, name: "audio", channel: 7, dir: "s2c", cbor: false });
   assert.deepEqual(p.typeInfo(0x0601), { id: 0x0601, name: "audio_request", channel: 0, dir: "c2s", cbor: true });
-  assert.deepEqual(p.typeInfo(p.TYPE_FRAME_ACK), { id: 0x0102, name: "frame_ack", channel: 0, dir: "c2s", cbor: false });
-  assert.equal(p.typeInfo(p.TYPE_VIDEO_FRAME)?.channel, 1);
+  assert.deepEqual(p.typeInfo(MESSAGE_TYPE.frame_ack), { id: 0x0102, name: "frame_ack", channel: 0, dir: "c2s", cbor: false });
+  assert.equal(p.typeInfo(MESSAGE_TYPE.video_frame)?.channel, 1);
   assert.equal(p.typeInfo(0x0999), undefined);
 });
 
@@ -198,12 +198,12 @@ test("video_frame golden vector and rejects", () => {
 });
 
 test("parseMessage splits and checks a server message", () => {
-  const msg = p.encodeMessage(1, p.TYPE_VIDEO_FRAME, vector("body_video_frame"));
+  const msg = p.encodeMessage(1, MESSAGE_TYPE.video_frame, vector("body_video_frame"));
   const m = p.parseMessage(msg);
   assert.equal(m.info?.name, "video_frame");
   assert.deepEqual(p.decodeVideoFrame(m.body), golden);
   assert.equal(code(() => p.parseMessage(msg.subarray(0, msg.length - 1))), "length_mismatch");
-  const ack = p.encodeMessage(0, p.TYPE_FRAME_ACK, new Uint8Array(16));
+  const ack = p.encodeMessage(0, MESSAGE_TYPE.frame_ack, new Uint8Array(16));
   assert.equal(code(() => p.parseMessage(ack)), "wrong_channel_or_dir"); // frame_ack is c2s only
 });
 

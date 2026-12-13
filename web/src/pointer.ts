@@ -3,11 +3,8 @@
 // coordinates accumulated and clamped, and the cursor drawn from `cursor` messages.
 import { ProtoError, encodeMessage } from "./proto.ts";
 import { decode } from "./cbor.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
-export const CHANNEL_INPUT = 3;
-export const TYPE_POINTER_MOVE = 0x0301;
-export const TYPE_POINTER_BUTTON = 0x0302;
-export const TYPE_WHEEL = 0x0303;
 
 const i32 = (n: number) => Number.isInteger(n) && n >= -0x80000000 && n <= 0x7fffffff;
 
@@ -48,11 +45,11 @@ export function encodeWheel(m: { monitorId: number; dx: number; dy: number; mode
 }
 
 export const pointerMoveMessage = (m: Parameters<typeof encodePointerMove>[0]): Uint8Array =>
-  encodeMessage(CHANNEL_INPUT, TYPE_POINTER_MOVE, encodePointerMove(m));
+  encodeMessage(CHANNEL.input, MESSAGE_TYPE.pointer_move, encodePointerMove(m));
 export const pointerButtonMessage = (m: Parameters<typeof encodePointerButton>[0]): Uint8Array =>
-  encodeMessage(CHANNEL_INPUT, TYPE_POINTER_BUTTON, encodePointerButton(m));
+  encodeMessage(CHANNEL.input, MESSAGE_TYPE.pointer_button, encodePointerButton(m));
 export const wheelMessage = (m: Parameters<typeof encodeWheel>[0]): Uint8Array =>
-  encodeMessage(CHANNEL_INPUT, TYPE_WHEEL, encodeWheel(m));
+  encodeMessage(CHANNEL.input, MESSAGE_TYPE.wheel, encodeWheel(m));
 
 /** A WheelEvent's deltas in its own mode's units, times 120 so fractions survive (§5). */
 export const wheelOf = (e: { deltaX: number; deltaY: number; deltaMode: number }, monitorId = 0) => ({

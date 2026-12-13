@@ -1,9 +1,9 @@
 // Resize: a debounced `resize` message when the window's size changes (spec/protocol.md §4).
 import { encode } from "./cbor.ts";
 import { FLAG_CBOR, encodeMessage } from "./proto.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 export const RESIZE_DEBOUNCE_MS = 300;
-const TYPE_RESIZE = 0x0007;
 
 type SetTimer = (fn: () => void, ms: number) => unknown;
 
@@ -19,7 +19,7 @@ export function createResizer(
       if (timer !== undefined) clear(timer);
       timer = set(() => {
         timer = undefined;
-        send(encodeMessage(0, TYPE_RESIZE, encode({ monitor, w: Math.round(w), h: Math.round(h) }), FLAG_CBOR));
+        send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.resize, encode({ monitor, w: Math.round(w), h: Math.round(h) }), FLAG_CBOR));
       }, RESIZE_DEBOUNCE_MS);
     },
   };

@@ -6,16 +6,15 @@ import { HEADER_LEN, decodeHeader } from "./proto.ts";
 import type { PageEnv } from "./main.ts";
 import { attachKeyboard, keyMenu, lockOnFullscreen, type KeyboardLock } from "./keyboard.ts";
 import { PointerTracker, attachPointer, decodeCursor, drawCursor, type CursorCtx, type CursorShape } from "./pointer.ts";
-import { CHANNEL_CLIPBOARD, createClipboard, skipForClipboard, type ClipboardEnv } from "./clipboard.ts";
+import { createClipboard, skipForClipboard, type ClipboardEnv } from "./clipboard.ts";
 import { createResizer } from "./resize.ts";
 import { createStatsOverlay } from "./stats.ts";
 import type { Toolbar } from "./toolbar.ts";
 import { createLockHint } from "./lock_hint.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 /** Shows or hides the stats overlay; left to the browser, never sent to the remote. */
 export const OVERLAY_KEY = "F9";
-const TYPE_STATS = 0x0009;
-const TYPE_CURSOR = 0x000b;
 
 export interface InputEnv {
   window: EventTarget & { innerWidth: number; innerHeight: number; devicePixelRatio?: number };
@@ -148,16 +147,16 @@ export function inputMounted(env: InputEnv) {
     page.onRaw((m) => {
       if (m.length < HEADER_LEN) return;
       const h = decodeHeader(m);
-      if (h.channel === CHANNEL_CLIPBOARD) return clipOff() ? undefined : clip.receive(m);
+      if (h.channel === CHANNEL.clipboard) return clipOff() ? undefined : clip.receive(m);
       if (h.channel !== 0) return;
-      if (h.type === TYPE_CURSOR) {
+      if (h.type === MESSAGE_TYPE.cursor) {
         try {
           shape = decodeCursor(m.subarray(HEADER_LEN));
         } catch {
           return; // a bad shape keeps the current one
         }
         redraw();
-      } else if (h.type === TYPE_STATS) {
+      } else if (h.type === MESSAGE_TYPE.stats) {
         queueMicrotask(refresh); // the Connection stores it after the raw tap
       }
     });

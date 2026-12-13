@@ -6,6 +6,7 @@ import { FLAG_CBOR, HEADER_LEN, decodeHeader, encodeMessage } from "./proto.ts";
 import type { PageEnv } from "./main.ts";
 import { OVERLAY_KEY, inputMounted, monitorSize, type InputEnv } from "./page_input.ts";
 import { createToolbar } from "./toolbar.ts";
+import { MESSAGE_TYPE } from "./protocol_constants.ts";
 
 // Node has no ImageData: a stub class, as a browser's putImageData accepts only the real thing.
 class StubImageData {
@@ -18,7 +19,6 @@ class StubImageData {
 }
 (globalThis as unknown as { ImageData: unknown }).ImageData = StubImageData;
 
-const [TYPE_RESIZE, TYPE_STATS, TYPE_CURSOR, TYPE_KEY, TYPE_MOVE] = [0x0007, 0x0009, 0x000b, 0x0300, 0x0301];
 
 /** An EventTarget that records the type of every listener added to it. */
 class Target extends EventTarget {
@@ -194,12 +194,12 @@ test("each module is attached once per page; later layouts (a reconnect) and mes
 
   r.newLayout({ session: "b", kind: "virtual", monitors: [] }); // as after a reconnect
   r.newLayout(layout(1280, 720));
-  r.raw(cbor(TYPE_STATS, { fps: 30 }));
+  r.raw(cbor(MESSAGE_TYPE.stats, { fps: 30 }));
   assert.deepEqual(listeners(), want);
   assert.deepEqual([r.app.children.length, r.controls().length], [2, 3]);
 
   r.win.dispatchEvent(key("keydown", "KeyA"));
-  assert.deepEqual(r.types(), [TYPE_KEY]);
+  assert.deepEqual(r.types(), [MESSAGE_TYPE.key]);
   const paste = key("keydown", "KeyV", true);
   r.win.dispatchEvent(paste); // Ctrl+V is left to the browser so `paste` fires
   assert.equal(r.sent.length, 1);
@@ -220,12 +220,12 @@ test("keys aimed at a toolbar button are neither sent nor prevented; other keys 
   const down = aimed(key("keydown", "KeyA"), r.canvas); // aimed elsewhere: sent and prevented as before
   r.win.dispatchEvent(down);
   assert.equal(down.defaultPrevented, true);
-  assert.deepEqual(r.types(), [TYPE_KEY]);
+  assert.deepEqual(r.types(), [MESSAGE_TYPE.key]);
 });
 
 test("focus entering the toolbar releases a held key once; its key-up there is swallowed, later ones are sent", (t) => {
   const r = rig(t);
-  const keys = () => r.sent.filter((m) => decodeHeader(m).type === TYPE_KEY).map((m) => {
+  const keys = () => r.sent.filter((m) => decodeHeader(m).type === MESSAGE_TYPE.key).map((m) => {
     const b = m.subarray(HEADER_LEN);
     return `${new TextDecoder().decode(b.subarray(5))}:${b[2] === 1}`;
   });
@@ -249,14 +249,13 @@ const clipEvent = (r: ReturnType<typeof rig>, type: "copy" | "paste", target: El
   r.doc.dispatchEvent(aimed(e, target));
   return e;
 };
-const TYPE_OFFER = 0x0400;
 
 test("a paste aimed at the handle while the body is active is sent and prevented", (t) => {
   const r = rig(t);
   r.doc.activeElement = r.doc.body;
   const e = clipEvent(r, "paste", (r.toolbar.el as unknown as El).children[0]);
   assert.equal(e.defaultPrevented, true);
-  assert.equal(r.types()[0], TYPE_OFFER);
+  assert.equal(r.types()[0], MESSAGE_TYPE.clipboard_offer);
   assert.equal(r.types().length, 2); // the offer and the data
 });
 
@@ -269,7 +268,7 @@ test("with the host's clipboard off a paste sends nothing and Ctrl+V goes out as
   const v = key("keydown", "KeyV", true);
   r.win.dispatchEvent(v);
   assert.equal(v.defaultPrevented, true);
-  assert.deepEqual(r.types(), [TYPE_KEY]); // the V key, with Ctrl held
+  assert.deepEqual(r.types(), [MESSAGE_TYPE.key]); // the V key, with Ctrl held
 });
 
 test("a paste while a toolbar control has focus sends nothing and is not prevented", (t) => {
@@ -282,7 +281,7 @@ test("a paste while a toolbar control has focus sends nothing and is not prevent
 
 test("a copy aimed at the handle while the body is active is answered; with a toolbar control focused it is left alone", (t) => {
   const r = rig(t);
-  r.raw(encodeMessage(4, TYPE_OFFER, encode({ id: 2, mime: ["text/plain;charset=utf-8"], size: 2 }), FLAG_CBOR));
+  r.raw(encodeMessage(4, MESSAGE_TYPE.clipboard_offer, encode({ id: 2, mime: ["text/plain;charset=utf-8"], size: 2 }), FLAG_CBOR));
   const data = { id: 2, offset: 0, last: true, data: new TextEncoder().encode("hi") };
   r.raw(encodeMessage(4, 0x0402, encode(data), FLAG_CBOR));
   r.doc.activeElement = r.controls()[0];
@@ -301,14 +300,14 @@ test("a later layout resizes the tracker and the cursor layer", (t) => {
   assert.deepEqual([r.app.children[0].width, r.app.children[0].height], [1920, 1080]);
   r.canvas.dispatchEvent(mouse(640, 360));
   assert.deepEqual([r.tracker.x, r.tracker.y], [1919, 1079]);
-  assert.equal(r.types().at(-1), TYPE_MOVE);
+  assert.equal(r.types().at(-1), MESSAGE_TYPE.pointer_move);
   r.newLayout({ session: "a", kind: "virtual", monitors: [] }); // no monitor: the size stays
   assert.deepEqual([r.tracker.w, r.tracker.h], [1920, 1080]);
 });
 
 test("the first resize follows the first layout and a burst of window resizes sends one debounced request", (t) => {
   const r = rig(t);
-  const resizes = () => r.sent.filter((m) => decodeHeader(m).type === TYPE_RESIZE).map((m) => decode(m.subarray(HEADER_LEN)));
+  const resizes = () => r.sent.filter((m) => decodeHeader(m).type === MESSAGE_TYPE.resize).map((m) => decode(m.subarray(HEADER_LEN)));
   t.mock.timers.tick(300);
   assert.deepEqual(resizes(), [{ monitor: 0, w: 1600, h: 1200 }]); // window size in physical pixels
   for (const w of [900, 1000, 1100]) (r.win.innerWidth = w), r.win.dispatchEvent(new Event("resize"));
@@ -326,21 +325,21 @@ test("the overlay key toggles the overlay, isn't sent, and the overlay follows s
   assert.equal(r.overlay.el.hidden, false);
   assert.equal(r.overlay.el.textContent, "fps 30\ndrops 2");
   r.s.stats = { fps: 60, drops: 3 };
-  r.raw(cbor(TYPE_STATS, r.s.stats));
+  r.raw(cbor(MESSAGE_TYPE.stats, r.s.stats));
   await Promise.resolve();
   assert.equal(r.overlay.el.textContent, "fps 60\ndrops 3");
   r.win.dispatchEvent(key("keydown", OVERLAY_KEY));
   assert.equal(r.overlay.el.hidden, true);
-  assert.ok(!r.types().includes(TYPE_KEY));
+  assert.ok(!r.types().includes(MESSAGE_TYPE.key));
 });
 
 test("the cursor is the default arrow until a valid `cursor` arrives; a bad one keeps the shape", (t) => {
   const r = rig(t);
   const layer = r.app.children[0];
   assert.deepEqual(layer.drawn, ["clear", "arrow"]);
-  r.raw(cbor(TYPE_CURSOR, { w: 1, h: 1, hot_x: 0, hot_y: 0, rgba: new Uint8Array(4) }));
+  r.raw(cbor(MESSAGE_TYPE.cursor, { w: 1, h: 1, hot_x: 0, hot_y: 0, rgba: new Uint8Array(4) }));
   assert.deepEqual(layer.drawn.slice(-2), ["clear", "shape"]);
-  r.raw(cbor(TYPE_CURSOR, { w: 1, h: 1, hot_x: 0, hot_y: 0, rgba: new Uint8Array(3) }));
+  r.raw(cbor(MESSAGE_TYPE.cursor, { w: 1, h: 1, hot_x: 0, hot_y: 0, rgba: new Uint8Array(3) }));
   r.canvas.dispatchEvent(mouse(10, 10));
   assert.deepEqual(layer.drawn.slice(-2), ["clear", "shape"]);
   assert.deepEqual(layer.threw, []);
@@ -358,7 +357,7 @@ test("mouseleave hides the cursor layer and sends nothing; the next mousemove sh
   assert.equal(layer.hidden, false);
   assert.deepEqual(layer.drawn.slice(drawn).slice(-2), ["clear", "arrow"]);
   assert.equal(r.sent.length, before + 1);
-  assert.equal(decodeHeader(r.sent[before]).type, TYPE_MOVE);
+  assert.equal(decodeHeader(r.sent[before]).type, MESSAGE_TYPE.pointer_move);
   assert.equal(r.tracker.x, 320);
 });
 

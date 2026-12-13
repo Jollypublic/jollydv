@@ -3,15 +3,13 @@
 // crates/jdv-proto/src/frame.rs and media.rs. Plus the WebCodecs codec probe.
 
 import { encode as encodeCbor } from "./cbor.ts";
-import { REGISTRY } from "./protocol_constants.ts";
+import { CHANNEL, MESSAGE_TYPE, REGISTRY } from "./protocol_constants.ts";
 
 export const HEADER_LEN = 8;
 /** Header flag bit 0: the body is CBOR. */
 export const FLAG_CBOR = 1;
 /** Largest body an extension channel may declare (§1.1). */
 export const MAX_EXTENSION_BODY = 1 << 20;
-export const TYPE_VIDEO_FRAME = 0x0100;
-export const TYPE_FRAME_ACK = 0x0102;
 
 /** Who sends a message: client → server or server → client. */
 export type Dir = "c2s" | "s2c";
@@ -195,8 +193,6 @@ export function decodeConsoleState(v: unknown): ConsoleState | null {
 
 // ---- audio (protocol §4, §5) ----
 
-export const TYPE_AUDIO = 0x0600;
-export const TYPE_AUDIO_REQUEST = 0x0601;
 const AUDIO_FIXED = 18;
 const AUDIO_MAX_BODY = 1293;
 
@@ -215,7 +211,7 @@ export function decodeAudio(b: Uint8Array): AudioBody {
 
 /** The framed `audio_request` message (control channel, CBOR). */
 export const audioRequestMessage = (on: boolean): Uint8Array =>
-  encodeMessage(0, TYPE_AUDIO_REQUEST, encodeCbor({ on }), FLAG_CBOR);
+  encodeMessage(CHANNEL.control, MESSAGE_TYPE.audio_request, encodeCbor({ on }), FLAG_CBOR);
 
 export interface AudioEnv { AudioContext?: typeof AudioContext; AudioDecoder?: typeof AudioDecoder }
 

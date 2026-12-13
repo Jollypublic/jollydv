@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wsUrl, ackFor, pickCodec } from "./no_sign_in.ts";
 import * as p from "./proto.ts";
+import { MESSAGE_TYPE } from "./protocol_constants.ts";
 
 test("pickCodec: first probed codec, or the ?codec= override if it was probed", () => {
   assert.equal(pickCodec(["h264", "vp9", "vp8"], ""), "h264");
@@ -20,7 +21,7 @@ test("ackFor builds a frame_ack message on the control channel", () => {
   const msg = ackFor(7n, 99n);
   const h = p.decodeHeader(msg);
   assert.equal(h.channel, 0);
-  assert.equal(h.type, p.TYPE_FRAME_ACK);
+  assert.equal(h.type, MESSAGE_TYPE.frame_ack);
   assert.equal(p.validateHeader(h, "c2s")?.name, "frame_ack");
   assert.deepEqual(p.decodeFrameAck(msg.subarray(p.HEADER_LEN)), { frameSeq: 7n, decodedUs: 99n });
 });
