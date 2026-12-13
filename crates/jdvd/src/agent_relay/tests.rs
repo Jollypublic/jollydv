@@ -343,7 +343,7 @@ async fn dispatch_drops_what_has_no_handler_yet() {
     ] {
         agent.write_all(&m).await.unwrap();
     }
-    let kr = ctl::KeyframeRequest { monitor: 9 };
+    let kr = control::KeyframeRequest { monitor: 9 };
     client.send(cmsg(0, 0x0101, true, &kr.encode())).unwrap();
     client.send(cmsg(0, 0x0102, false, &[0; 12])).unwrap();
     assert!(pump(&mut ch, &mut server).await);
@@ -1205,7 +1205,7 @@ async fn every_attach_gets_the_layout_before_the_first_frame() {
         let l = recv_layout(&mut client).await;
         assert_eq!((l.session.as_str(), l.kind), ("s-1", SessionKind::Virtual));
         let [m] = &l.monitors[..] else { panic!() };
-        let want = (0, 1920, 1080, 0, 0, 1.0, ctl::Codec::Vp9);
+        let want = (0, 1920, 1080, 0, 0, 1.0, control::Codec::Vp9);
         assert_eq!((m.id, m.w, m.h, m.x, m.y, m.scale, m.codec), want);
         assert_eq!(recv_seq(&mut client).await, n);
         agent.write_all(&frame(n as usize + 1)).await.unwrap(); // for the next attach
@@ -1421,7 +1421,7 @@ async fn stats_each_second_from_the_latest_answer_and_the_frames_sent() {
         offset_us: Some(1_000_000),
         fps: Some(3.0),
         bitrate_bps: Some(bytes as u64 * 8),
-        codec: Some(ctl::Codec::Vp9),
+        codec: Some(control::Codec::Vp9),
         drops: Some(0),
         // `attach` is a connection whose `welcome` carried `audio`.
         audio: Some(AudioStat::Off),
@@ -2897,12 +2897,12 @@ async fn a_malformed_resize_request_ack_or_bye_is_bad_message() {
 async fn a_well_formed_resize_request_or_ack_that_is_dropped_stays_open() {
     let (mut ch, mut agent) = started().await;
     let (mut server, client) = authed_pair().await;
-    let rz = ctl::Resize {
+    let rz = control::Resize {
         monitor: 9,
         w: 800,
         h: 600,
     };
-    let kr = ctl::KeyframeRequest { monitor: 9 };
+    let kr = control::KeyframeRequest { monitor: 9 };
     let bye = Bye {
         reason: "idle".into(),
     };
@@ -2961,7 +2961,7 @@ async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
 async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     let (mut ch, mut agent) = started().await;
     let (mut server, client) = authed_pair().await;
-    let hello = ctl::Hello {
+    let hello = control::Hello {
         proto: 1,
         codecs: vec![],
         max_res: [1920, 1080],
@@ -2969,8 +2969,8 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
         extensions: Default::default(),
         audio: vec![],
     };
-    let sel = ctl::SessionSelect {
-        role: ctl::Role::Owner,
+    let sel = control::SessionSelect {
+        role: control::Role::Owner,
         kind: None,
         session: None,
     };
@@ -2993,7 +2993,7 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     let read = timeout(Duration::from_millis(20), agent.read(&mut b)).await;
     assert!(read.is_err(), "an ignored message reached the agent");
     // A later valid resize still gets through.
-    let rz = ctl::Resize {
+    let rz = control::Resize {
         monitor: 0,
         w: 800,
         h: 600,

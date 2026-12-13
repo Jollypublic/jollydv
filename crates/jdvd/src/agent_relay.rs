@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use jdv_proto::audio::AudioRequest;
 use jdv_proto::audio_relay::{AudioRelay, Outcome, StateOutcome};
-use jdv_proto::control::{self as ctl, AudioCodec, Layout, SessionKind};
+use jdv_proto::control::{self, AudioCodec, Layout, SessionKind};
 use jdv_proto::control::{Bye, Stats};
 use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control, Cursor, Error, ErrorCode};
 use jdv_proto::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer, IO};
@@ -151,11 +151,11 @@ fn check_layout(l: &LayoutReport) -> Result<(), ChannelError> {
 }
 
 /// jdv_proto's two codec enums have no conversion.
-fn control_codec(c: Codec) -> ctl::Codec {
+fn control_codec(c: Codec) -> control::Codec {
     match c {
-        Codec::H264 => ctl::Codec::H264,
-        Codec::Vp9 => ctl::Codec::Vp9,
-        Codec::Vp8 => ctl::Codec::Vp8,
+        Codec::H264 => control::Codec::H264,
+        Codec::Vp9 => control::Codec::Vp9,
+        Codec::Vp8 => control::Codec::Vp8,
     }
 }
 
@@ -299,12 +299,12 @@ fn end_client<C: Session>(client: &C, e: &TransportError) {
 /// is `bad_message`, where a well-formed one the relay doesn't act on is dropped.
 fn is_well_formed(message_type: u16, body: &[u8]) -> bool {
     match message_type {
-        message_type::RESIZE => ctl::Resize::decode(body).is_ok(),
-        message_type::KEYFRAME_REQUEST => ctl::KeyframeRequest::decode(body).is_ok(),
-        message_type::TILE_ACK => ctl::TileAck::decode(body).is_ok(),
+        message_type::RESIZE => control::Resize::decode(body).is_ok(),
+        message_type::KEYFRAME_REQUEST => control::KeyframeRequest::decode(body).is_ok(),
+        message_type::TILE_ACK => control::TileAck::decode(body).is_ok(),
         message_type::BYE => Bye::decode(body).is_ok(),
-        message_type::HELLO => ctl::Hello::decode(body).is_ok(),
-        message_type::SESSION_SELECT => ctl::SessionSelect::decode(body).is_ok(),
+        message_type::HELLO => control::Hello::decode(body).is_ok(),
+        message_type::SESSION_SELECT => control::SessionSelect::decode(body).is_ok(),
         message_type::STATS => Stats::decode(body).is_ok(),
         message_type::ERROR => Error::decode(body).is_ok(),
         _ => true,
@@ -1063,7 +1063,7 @@ impl AgentChannel {
         let (Some(l), Some(codec)) = (&self.layout, self.video.codec()) else {
             return Vec::new();
         };
-        let monitors = l.monitors.iter().map(|m| ctl::Monitor {
+        let monitors = l.monitors.iter().map(|m| control::Monitor {
             id: m.id.into(),
             w: m.w.into(),
             h: m.h.into(),

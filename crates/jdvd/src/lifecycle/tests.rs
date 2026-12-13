@@ -67,7 +67,10 @@ pub(crate) async fn started(a: &mut UnixStream) -> Start {
 
 /// A connection with `codec` that selects the user's own session.
 #[cfg(unix)]
-pub(crate) async fn attach_as(r: &Reg, codec: ctl::Codec) -> (tokio::task::JoinHandle<()>, Client) {
+pub(crate) async fn attach_as(
+    r: &Reg,
+    codec: control::Codec,
+) -> (tokio::task::JoinHandle<()>, Client) {
     let (h, mut c) = start_with(r.clone(), codec).await;
     c.send(select("owner")).await.unwrap();
     (h, c)
@@ -79,7 +82,7 @@ async fn start_with_the_configured_values_on_attach_and_pause_on_detach() {
     let mut cfg = Config::default();
     (cfg.max_bitrate_bps, cfg.max_fps) = (5_000_000, 15);
     let (r, fake) = reg(Fake::default(), cfg);
-    let (h, c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, c) = attach_as(&r, control::Codec::Vp9).await;
     let mut a = agent(&fake).await;
     let s = started(&mut a).await;
     assert_eq!((s.epoch, s.codec), (1, Codec::Vp9));
@@ -139,7 +142,7 @@ async fn attach_takes_any_client() {
         assert_eq!(next_answering(&mut c).await.unwrap().0, 0x0002);
         let hello = Hello {
             proto: 1,
-            codecs: vec![ctl::Codec::Vp9],
+            codecs: vec![control::Codec::Vp9],
             max_res: [1920, 1080],
             transport: vec!["websocket-binary-frames".into()],
             extensions: Default::default(),
@@ -184,7 +187,7 @@ async fn logout_revokes_the_token_and_the_session_keeps_running() {
     let (r, fake) = reg(Fake::default(), Config::default());
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
     crate::log::capture::start();
-    let (tok, (h, mut c)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (tok, (h, mut c)) = start_on(r.clone(), control::Codec::Vp9, tokens.clone()).await;
     c.send(select("owner")).await.unwrap();
     let mut a = agent(&fake).await;
     assert_eq!(started(&mut a).await.epoch, 1);
@@ -205,7 +208,7 @@ async fn logout_revokes_the_token_and_the_session_keeps_running() {
     use crate::tokens::Open;
     assert_eq!(crate::login::lock(&tokens).open(&tok, now), Open::Unknown);
     // A fresh token still attaches to the running session.
-    let (fresh, (_h2, mut c2)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (fresh, (_h2, mut c2)) = start_on(r.clone(), control::Codec::Vp9, tokens.clone()).await;
     c2.send(select("owner")).await.unwrap();
     assert_eq!(started(&mut a).await.epoch, 2);
     assert!(matches!(
@@ -230,7 +233,7 @@ pub(crate) fn audit(tok: &[u8; 32]) -> Vec<String> {
 #[tokio::test(start_paused = true)]
 async fn bye_expired_at_12h_and_the_session_is_kept() {
     let (r, fake) = reg(Fake::default(), Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, control::Codec::Vp9).await;
     let mut a = agent(&fake).await;
     started(&mut a).await;
     let t0 = tokio::time::Instant::now();
@@ -259,13 +262,13 @@ async fn unsupported_codec_refuses_only_that_connection() {
     let mut fake = Fake::default();
     fake.h264_only = true;
     let (r, fake) = reg(fake, Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, control::Codec::Vp9).await;
     let (t, body) = next_answering(&mut c).await.expect("error");
     assert_eq!(t, message_type::ERROR);
     assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Unsupported);
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
-    let (_h, _c) = attach_as(&r, ctl::Codec::H264).await;
+    let (_h, _c) = attach_as(&r, control::Codec::H264).await;
     let mut a = agent(&fake).await;
     assert_eq!(started(&mut a).await.codec, Codec::H264);
     assert_eq!(fake.calls.load(SeqCst), 1);
@@ -275,10 +278,10 @@ async fn unsupported_codec_refuses_only_that_connection() {
 #[tokio::test]
 async fn superseding_connection_gets_the_channel_after_bye_superseded() {
     let (r, fake) = reg(Fake::default(), Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, control::Codec::Vp9).await;
     let mut a = agent(&fake).await;
     assert_eq!(started(&mut a).await.epoch, 1);
-    let (_h2, _c2) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (_h2, _c2) = attach_as(&r, control::Codec::Vp9).await;
     let (t, body) = next_answering(&mut c).await.expect("bye");
     assert_eq!(t, 0x000F);
     assert_eq!(Bye::decode(&body).unwrap().reason, "superseded");
@@ -296,7 +299,7 @@ async fn superseding_connection_gets_the_channel_after_bye_superseded() {
 #[tokio::test]
 async fn agent_violation_during_an_attach_calls_the_kill_hook() {
     let (r, fake) = reg(Fake::default(), Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, control::Codec::Vp9).await;
     let mut a = agent(&fake).await;
     started(&mut a).await;
     a.write_all(&[0xFF; HEADER_LEN]).await.unwrap(); // bad framing
@@ -418,7 +421,7 @@ pub(crate) async fn bye_reason(c: &mut Client) -> String {
 #[tokio::test(start_paused = true)]
 async fn an_agent_failure_inside_attach_then_the_users_select_creates_a_new_session() {
     let (r, fake) = reg(Fake::default(), Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, control::Codec::Vp9).await;
     let mut a = agent(&fake).await;
     started(&mut a).await;
     let t0 = Instant::now();
@@ -455,7 +458,7 @@ async fn attached_on(
 ) {
     use crate::sessions::tests::serving::start_on;
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-    let (tok, (h, mut c)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (tok, (h, mut c)) = start_on(r.clone(), control::Codec::Vp9, tokens.clone()).await;
     c.send(select("owner")).await.unwrap();
     let mut a = agent(fake).await;
     started(&mut a).await;
@@ -486,7 +489,7 @@ async fn an_attached_connection_whose_token_is_revoked_gets_bye_expired() {
         (local_channel::message_type::PAUSE, vec![])
     );
     assert_eq!((fake.calls.load(SeqCst), fake.kills.load(SeqCst)), (1, 0));
-    let (_tok, (_h2, mut c2)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (_tok, (_h2, mut c2)) = start_on(r.clone(), control::Codec::Vp9, tokens.clone()).await;
     c2.send(select("owner")).await.unwrap();
     assert_eq!(started(&mut a).await.epoch, 2);
     assert_eq!((fake.calls.load(SeqCst), fake.kills.load(SeqCst)), (1, 0));
@@ -502,7 +505,7 @@ async fn a_connection_waiting_for_the_channel_gets_bye_expired_on_the_revoke() {
     let mut held = r.select("alice", ip(), &own()).await.unwrap();
     let guard = held.channel.lock().await;
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-    let (tok, (h, mut c)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (tok, (h, mut c)) = start_on(r.clone(), control::Codec::Vp9, tokens.clone()).await;
     c.send(select("owner")).await.unwrap();
     // Its select has superseded the test's hold: it waits for the lock now.
     assert_eq!((&mut held.superseded).await, Ok(Gone::Superseded));
@@ -766,8 +769,8 @@ async fn a_parked_connection_selects_nothing_after_logout() {
     for _ in 0..60 {
         let (r, fake) = reg(Fake::default(), Config::default());
         let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-        let (tok, (ha, mut ca)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
-        let (hb, mut cb) = start_again(r.clone(), ctl::Codec::Vp9, tokens.clone(), tok).await;
+        let (tok, (ha, mut ca)) = start_on(r.clone(), control::Codec::Vp9, tokens.clone()).await;
+        let (hb, mut cb) = start_again(r.clone(), control::Codec::Vp9, tokens.clone(), tok).await;
         ca.send(select("owner")).await.unwrap();
         let mut a = agent(&fake).await;
         assert_eq!(started(&mut a).await.epoch, 1);
@@ -794,8 +797,8 @@ async fn a_parked_connection_creates_nothing_after_session_close() {
     for _ in 0..60 {
         let (r, fake) = reg(Fake::default(), Config::default());
         let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-        let (tok, (ha, mut ca)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
-        let (hb, mut cb) = start_again(r.clone(), ctl::Codec::Vp9, tokens.clone(), tok).await;
+        let (tok, (ha, mut ca)) = start_on(r.clone(), control::Codec::Vp9, tokens.clone()).await;
+        let (hb, mut cb) = start_again(r.clone(), control::Codec::Vp9, tokens.clone(), tok).await;
         ca.send(select("owner")).await.unwrap();
         let mut a = agent(&fake).await;
         assert_eq!(started(&mut a).await.epoch, 1);
@@ -825,8 +828,8 @@ async fn a_select_in_the_window_of_a_final_end_creates_nothing() {
     for _ in 0..40 {
         let (r, fake) = reg(Fake::default(), Config::default());
         let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-        let (tok, (ha, mut ca)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
-        let (hb, mut cb) = start_again(r.clone(), ctl::Codec::Vp9, tokens.clone(), tok).await;
+        let (tok, (ha, mut ca)) = start_on(r.clone(), control::Codec::Vp9, tokens.clone()).await;
+        let (hb, mut cb) = start_again(r.clone(), control::Codec::Vp9, tokens.clone(), tok).await;
         ca.send(select("owner")).await.unwrap();
         let mut a = agent(&fake).await;
         assert_eq!(started(&mut a).await.epoch, 1);

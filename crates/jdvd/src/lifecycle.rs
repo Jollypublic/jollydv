@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 use jdv_platform_win::leave::Event;
-use jdv_proto::control::{self as ctl, Control, ErrorCode};
+use jdv_proto::control::{self, Control, ErrorCode};
 use jdv_proto::file_quota::QuotaLimits;
 use jdv_proto::media::Codec;
 use jdv_proto::{channel, message_type};
@@ -78,11 +78,11 @@ pub fn off_lines(c: &Config) -> Vec<&'static str> {
 }
 
 /// jdv_proto's two codec enums have no conversion.
-fn media_codec(c: ctl::Codec) -> Codec {
+fn media_codec(c: control::Codec) -> Codec {
     match c {
-        ctl::Codec::H264 => Codec::H264,
-        ctl::Codec::Vp9 => Codec::Vp9,
-        ctl::Codec::Vp8 => Codec::Vp8,
+        control::Codec::H264 => Codec::H264,
+        control::Codec::Vp9 => Codec::Vp9,
+        control::Codec::Vp8 => Codec::Vp8,
     }
 }
 
@@ -365,7 +365,7 @@ pub(crate) fn expired<C: Client>(ws: &C) {
 
 /// `bye <reason>`, then a close.
 fn bye<C: Client>(ws: &C, reason: &str) {
-    let body = ctl::Bye {
+    let body = control::Bye {
         reason: reason.into(),
     };
     let _ = ws.send(crate::auth::frame(message_type::BYE, &body.encode()));
