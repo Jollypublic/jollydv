@@ -148,6 +148,7 @@ mod tests {
     use std::thread;
 
     use super::*;
+    use crate::budget::RESERVED_WAIT;
 
     const MIN: Duration = Duration::from_secs(60);
 
@@ -217,7 +218,10 @@ mod tests {
         let t0 = Instant::now();
         let r = allow(budget.check("alice", true, t0));
         // Still in flight five minutes on, then cancelled.
-        assert_eq!(refused(budget.check("alice", true, t0 + MIN * 5)), MIN * 10);
+        assert_eq!(
+            refused(budget.check("alice", true, t0 + MIN * 5)),
+            RESERVED_WAIT
+        );
         drop(r);
         assert_eq!(refused(budget.check("alice", true, t0 + MIN * 5)), MIN * 5);
         allow(budget.check("alice", true, t0 + MIN * 10)).succeeded();
@@ -235,7 +239,7 @@ mod tests {
         budget.set_policy(host(3, 15));
         assert_eq!(refused(budget.check("alice", true, t0)), MIN * 15);
         let second = allow(budget.check("bob", true, t0));
-        assert_eq!(refused(budget.check("bob", true, t0)), MIN * 15);
+        assert_eq!(refused(budget.check("bob", true, t0)), RESERVED_WAIT);
         // The reservation taken before the change still settles into the table.
         drop(held);
         second.succeeded();
@@ -293,7 +297,7 @@ mod tests {
         assert_eq!(table.counts.len(), 2);
         drop(table);
         // Still counted: no room for a second check until it settles (its failure, dated at t0, has cleared).
-        assert_eq!(refused(budget.check("held", true, later)), MIN * 15);
+        assert_eq!(refused(budget.check("held", true, later)), RESERVED_WAIT);
         drop(held);
         allow(budget.check("held", true, later)).succeeded();
     }

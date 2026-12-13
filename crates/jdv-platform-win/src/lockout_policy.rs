@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 /// policy cannot be read: 2 failures in 15 minutes. A configuration value replaces it ([`Counter::with_fixed`]).
 pub const FIXED: (u32, Duration) = (2, Duration::from_secs(15 * 60));
 
+/// The wait while reservations alone fill a budget, with no failure recorded: one of them settles soon.
+pub const RESERVED_WAIT: Duration = Duration::from_secs(1);
+
 /// The host's lockout policy as the caller read it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -82,7 +85,8 @@ impl Count {
 
     /// `Ok` while failures plus reservations are below `limit`'s count; always `Ok` with no budget. A whole
     /// window since the last failure clears the count first. The error is the time until the recorded failures
-    /// clear, or the whole window when none is recorded (threshold 1, or reservations alone fill the budget).
+    /// clear; with none recorded, [`RESERVED_WAIT`] when reservations fill the budget, or the whole window when
+    /// nothing can (threshold 1).
     pub fn room(&mut self, now: Instant, limit: Option<(u32, Duration)>) -> Result<(), Duration> {
         let Some((max, window)) = limit else {
             return Ok(());
@@ -99,6 +103,7 @@ impl Count {
         }
         match self.last {
             Some(last) => Err((last + window).saturating_duration_since(now)),
+            None if self.reservations > 0 => Err(RESERVED_WAIT),
             None => Err(window),
         }
     }

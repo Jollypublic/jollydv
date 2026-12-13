@@ -436,6 +436,47 @@ async fn a_policy_change_is_picked_up_at_the_next_read() {
     assert_eq!((fx.policy.calls().lockout, fx.fake.calls()), (2, 3));
 }
 
+/// The fake's check, held until the gate opens, or for 5 s of the real clock at most.
+struct GatedLogon(Mutex<bool>, std::sync::Condvar, FakeLogon);
+
+impl Logon for GatedLogon {
+    fn check(&self, account: &Account, password: &mut Password) -> Result<Checked, u32> {
+        let open = lock(&self.0);
+        drop(
+            self.1
+                .wait_timeout_while(open, Duration::from_secs(5), |open| !*open),
+        );
+        self.2.check(account, password)
+    }
+}
+
+/// Two sign-ins still at the Windows check fill a budget of two, and no failure is counted yet: a third is refused
+/// with `Retry-After: 1`, as one of them settles soon.
+#[tokio::test(start_paused = true)]
+async fn reservations_alone_refuse_for_one_second() {
+    let mut fx = spending([Err(5)]);
+    let fake = FakeLogon::new([Err(LOGON_FAILURE)]);
+    let gate = Arc::new(GatedLogon(Mutex::new(true), Default::default(), fake));
+    let (domain, policy) = (fx.domain.clone(), fx.policy.clone());
+    fx.signin = Signin::new(gate.clone(), domain, policy, "WIN-HOST".into(), FIXED);
+    // A first sign-in reads the policy; the gate then holds the next ones at the check.
+    fail(&fx, "bob", 1).await;
+    *lock(&gate.0) = false;
+    let held = futures_util::future::join_all((0..2).map(|_| login(&fx, "alice", "x")));
+    let third = async {
+        tokio::task::yield_now().await;
+        tokio::time::advance(MIN * 5).await;
+        let res = login(&fx, "alice", "x").await;
+        *lock(&gate.0) = true;
+        gate.1.notify_all();
+        res
+    };
+    let (held, res) = tokio::join!(held, third);
+    assert_eq!(spent(&res), "1");
+    assert!(held.iter().all(|r| r.0 == S::UNAUTHORIZED));
+    assert_eq!(gate.2.calls(), 3);
+}
+
 /// `X\u` and `u@suffix` can reach the local `u` or a domain's account, so get the stricter budget.
 #[tokio::test(start_paused = true)]
 async fn a_domain_prefixed_name_gets_the_stricter_budget() {
