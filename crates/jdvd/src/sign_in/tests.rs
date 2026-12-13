@@ -91,7 +91,7 @@ fn router_on<P: PamBackend>(allow_root: bool, pam: P) -> (Router, Arc<P>) {
         allow_root,
         account_of: fake_account,
         allowed: Arc::new(fake_allowed),
-        budget: crate::login_budget::Buckets::new().unwrap(),
+        budget: crate::failure_budget::FailureBudget::new().unwrap(),
     };
     (r, pam)
 }

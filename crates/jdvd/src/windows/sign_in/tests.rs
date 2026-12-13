@@ -91,7 +91,7 @@ fn fx_with(
         #[cfg(unix)]
         allowed: crate::login::allow_list(None),
         #[cfg(unix)]
-        budget: crate::login_budget::Buckets::new().unwrap(),
+        budget: crate::failure_budget::FailureBudget::new().unwrap(),
     };
     let policy = Arc::new(FakePolicy::new(lockout, [], []));
     let host = "WIN-HOST".to_owned();

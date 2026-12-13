@@ -16,6 +16,10 @@ use jdv_proto::login::parse_creds;
 use zeroize::{Zeroize, Zeroizing};
 
 // `crate::login::account_of` is the platform's lookup.
+#[cfg(unix)]
+use crate::failure_budget::FailureBudget;
+#[cfg(unix)]
+use crate::failure_budget::hashed_buckets::{HashedBuckets, Refusal};
 use crate::platform::Pam;
 #[cfg(unix)]
 pub use crate::platform::account_of;
@@ -150,7 +154,7 @@ pub struct Router {
     pub allowed: Allowed,
     /// The failure budget for sources outside the trusted ones.
     #[cfg(unix)]
-    pub budget: crate::login_budget::Buckets,
+    pub budget: FailureBudget<HashedBuckets>,
 }
 
 impl Router {
@@ -349,7 +353,7 @@ pub(crate) fn log_refused(limiter: &Mutex<Limiter>, peer: IpAddr, retry_after_s:
 /// are logged at most once a window, with their count and no name, so a guessed name leaves no line of
 /// its own.
 #[cfg(unix)]
-fn spent(refusal: &crate::login_budget::Refusal, peer: IpAddr) -> Resp {
+fn spent(refusal: &Refusal, peer: IpAddr) -> Resp {
     let secs = log_spent(refusal, peer);
     let mut r = error(S::TOO_MANY_REQUESTS, "rate_limited");
     r.headers_mut().insert(RETRY_AFTER, secs.into());
@@ -358,7 +362,7 @@ fn spent(refusal: &crate::login_budget::Refusal, peer: IpAddr) -> Resp {
 
 /// A bucket's refusal line, when it is due; the wait in whole seconds, rounded up.
 #[cfg(unix)]
-fn log_spent(refusal: &crate::login_budget::Refusal, peer: IpAddr) -> u64 {
+fn log_spent(refusal: &Refusal, peer: IpAddr) -> u64 {
     let wait = refusal.retry_after;
     let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
     if let Some(refused) = refusal.log {
