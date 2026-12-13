@@ -19,8 +19,8 @@ use jdv_platform_win::probe::{KeyMessage, KeyState};
 use jdv_platform_win::selftest::Line;
 
 use super::{judged, line};
-use crate::control::Clock;
-use crate::input::Injector;
+use crate::agent_loop::LoopClock;
+use crate::linux::input::Injector;
 
 /// The lines, in the order they run.
 const NAMES: [&str; 4] = [
@@ -249,7 +249,7 @@ fn repeated(downs: &[KeyMessage]) -> Result<String, String> {
 /// timer, woken at each due time by the agent's own `clock`, on a channel nothing is sent on, as
 /// the loop waits on jdvd's: on Windows a millisecond timeout on the system tick, so a late wake
 /// the loop would have shows in the rate.
-fn input_repeat(inj: &mut dyn Injector, bench: &dyn Bench, clock: &mut dyn Clock) -> Line {
+fn input_repeat(inj: &mut dyn Injector, bench: &dyn Bench, clock: &mut dyn LoopClock) -> Line {
     let mut run = || -> Result<String, String> {
         focused(bench)?;
         let (_open, idle) = mpsc::channel();
@@ -324,7 +324,7 @@ impl Drop for Released<'_> {
 }
 
 /// The four lines over `inj`, `bench` and the loop's `clock`.
-fn lines(inj: &mut dyn Injector, bench: &dyn Bench, clock: &mut dyn Clock) -> Vec<Line> {
+fn lines(inj: &mut dyn Injector, bench: &dyn Bench, clock: &mut dyn LoopClock) -> Vec<Line> {
     let held = Released(inj);
     let mut lines = vec![input_pointer(held.0, bench), input_key(held.0, bench)];
     lines.extend([
@@ -369,14 +369,14 @@ impl Bench for Win {
 pub(super) fn run() -> Vec<Line> {
     use jdv_platform_win::desktop::Desktop;
     use jdv_platform_win::probe::{KeyReader, KeyWindow};
-    let attached = jdv_platform_win::desktop::Win32.attach();
+    let attached = jdv_platform_win::desktop::Win32Desktop.attach();
     let attached = attached.map_err(|e| format!("the input desktop: {e}"));
     let window = attached.and_then(|_| KeyWindow::start().map_err(|e| format!("the window: {e}")));
     match window {
         Ok(window) => {
             let bench = Win(window, KeyReader::start());
-            let clock = &mut crate::control::Monotonic;
-            lines(&mut crate::win_input::win32(), &bench, clock)
+            let clock = &mut crate::agent_loop::MonotonicLoopClock;
+            lines(&mut crate::windows::input::win32(), &bench, clock)
         }
         Err(e) => NAMES.map(|name| line(name, Err(e.clone()))).to_vec(),
     }

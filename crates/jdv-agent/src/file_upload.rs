@@ -19,11 +19,7 @@ use crate::linux::file_store::CommitError;
 #[cfg(unix)]
 use crate::linux::file_store::{Partial, Storage};
 
-#[cfg(not(test))]
 use jdv_proto::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
-// In tests, also under this module's path, for the tests under `windows/` that still use it.
-#[cfg(test)]
-pub use jdv_proto::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
 /// Free space an upload must leave on the folder's filesystem (1 GiB, protocol §4.4's floor).
 const RESERVE: u64 = 1_073_741_824;
 
@@ -48,12 +44,6 @@ pub trait FileStore {
     /// partial is removed.
     fn commit(&self, part: Self::Part, name: &str) -> Result<String, CommitError>;
 }
-
-// The old names, for the files under `windows/` that still use them.
-#[cfg(any(windows, test))]
-pub use FileStore as Store;
-#[cfg(test)]
-pub use UploadReceiver as Inbox;
 
 #[cfg(unix)]
 impl FileStore for Storage {

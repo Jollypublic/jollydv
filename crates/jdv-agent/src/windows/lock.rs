@@ -22,7 +22,7 @@ use jdv_platform_win::lock::Locker;
 use jdv_platform_win::sas_plan::Kind;
 use jdv_proto::local::LockResult;
 
-use crate::control::LockLink;
+use crate::agent_loop::LockLink;
 
 /// How often the input desktop is read again while it is not `Default` (jdvd's lock-flag period).
 // draft: PA-37
@@ -34,17 +34,17 @@ pub const WAIT: Duration = Duration::from_secs(5);
 pub const THREAD: &str = "jdv-lock";
 
 /// The lock thread's time: `Instant` and `thread::sleep` in the agent, a fake in tests.
-pub trait Clock {
+pub trait LockClock {
     fn now(&self) -> Instant;
     fn sleep(&mut self, d: Duration);
 }
 
 /// The real clock.
 #[cfg(windows)]
-pub struct Real;
+pub struct Win32LockClock;
 
 #[cfg(windows)]
-impl Clock for Real {
+impl LockClock for Win32LockClock {
     fn now(&self) -> Instant {
         Instant::now()
     }
@@ -58,7 +58,7 @@ impl Clock for Real {
 pub fn lock(
     desktop: &impl Desktop,
     locker: &impl Locker,
-    clock: &mut impl Clock,
+    clock: &mut impl LockClock,
 ) -> (LockResult, String) {
     let asked = clock.now();
     let (seen, waited) = loop {
@@ -84,7 +84,7 @@ pub fn spawn<L, D, C>(locker: L, desktop: D, mut clock: C) -> io::Result<LockLin
 where
     L: Locker + Send + 'static,
     D: Desktop + Send + 'static,
-    C: Clock + Send + 'static,
+    C: LockClock + Send + 'static,
 {
     // Unbounded, as jdvd sends at most one `lock` per leave and each is answered (local-channel §1.2).
     let (ask, asked) = channel::<()>();
@@ -116,12 +116,13 @@ mod tests {
     use jdv_platform_win::lock::FakeLocker;
     use jdv_platform_win::probe::{Code, Failure};
     use jdv_proto::frame::{HEADER_LEN, Header};
-    use jdv_proto::local::{self, Dir};
+    use jdv_proto::local_channel::{LocalDirection, message_type};
+    use jdv_proto::testing::local_type;
 
     use super::*;
-    use crate::control::Agent;
+    use crate::agent_loop::Agent;
     use crate::io::Message;
-    use crate::win_main::tests::Still;
+    use crate::windows::main::tests::Still;
     use crate::{Encode, MakeEncoder};
 
     /// `ERROR_ACCESS_DENIED`.
@@ -166,13 +167,13 @@ mod tests {
     }
 
     /// Time that passes only by `sleep`, each recorded.
-    struct Fake(Instant, Vec<Duration>);
+    struct FakeLockClock(Instant, Vec<Duration>);
 
-    fn fake() -> Fake {
-        Fake(Instant::now(), Vec::new())
+    fn fake() -> FakeLockClock {
+        FakeLockClock(Instant::now(), Vec::new())
     }
 
-    impl Clock for Fake {
+    impl LockClock for FakeLockClock {
         fn now(&self) -> Instant {
             self.0 + self.1.iter().sum::<Duration>()
         }
@@ -263,11 +264,8 @@ mod tests {
         a.set_lock(link.unwrap());
         a.begin().unwrap(); // the agent starts paused: `ready` and `layout_report`, no `start`
         out.0.borrow_mut().clear();
-        let ty = local::table(Dir::JdvdToAgent)
-            .iter()
-            .find(|t| t.name == "lock");
         let lock = Message {
-            ty: ty.unwrap(),
+            ty: local_type(LocalDirection::JdvdToAgent, message_type::LOCK),
             body: vec![],
         };
         a.handle(&lock, 10).unwrap();
@@ -281,7 +279,7 @@ mod tests {
         let h = Header::decode(&got[..HEADER_LEN]).unwrap();
         assert_eq!(
             (h.message_type, got.len()),
-            (0x7F14, HEADER_LEN + h.length as usize)
+            (message_type::LOCK_RESULT, HEADER_LEN + h.length as usize)
         );
         let answer = LockResult::decode(&got[HEADER_LEN..]);
         assert_eq!(answer, Ok(LockResult::Initiated { waited_ms: 0 }));

@@ -1,6 +1,6 @@
 use super::*;
-use crate::input::Res;
 use crate::io::Message;
+use crate::linux::input::Res;
 use jdv_input::sendinput::record::{KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, Record, Sent};
 use jdv_platform_win::probe::KeyKind;
 use std::cell::RefCell;
@@ -17,7 +17,7 @@ fn now() -> u64 {
 /// The loop's clock over the fake one: each wait ends at its due time, `0` µs late.
 struct Late(u64);
 
-impl Clock for Late {
+impl LoopClock for Late {
     fn now_us(&mut self) -> u64 {
         now()
     }
@@ -303,7 +303,7 @@ impl jdv_input::sendinput::Sender for Window {
 #[test]
 fn input_repeat_measures_the_real_injectors_timer() {
     let state = Rc::new(RefCell::new(State::default()));
-    let desktop = jdv_platform_win::desktop::Fake::new(r"WinSta0\Default", "Default");
+    let desktop = jdv_platform_win::desktop::FakeDesktop::new(r"WinSta0\Default", "Default");
     let screen = || jdv_input::sendinput::pointer::VirtualScreen {
         left: 0,
         top: 0,
@@ -311,7 +311,7 @@ fn input_repeat_measures_the_real_injectors_timer() {
         height: 1080,
     };
     let sender = Window(state.clone());
-    let mut inj = crate::win_input::WinInput::new(desktop, sender, screen, now);
+    let mut inj = crate::windows::input::WinInput::new(desktop, sender, screen, now);
     let got = input_repeat(&mut inj, &Desk(state), &mut Late(0)).to_string();
     assert_eq!(
         got,

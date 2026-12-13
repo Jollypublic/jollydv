@@ -128,12 +128,6 @@ impl LoopClock for MonotonicLoopClock {
     }
 }
 
-// The old names, for the files under `windows/` that still use them.
-#[cfg(any(windows, test))]
-pub use LoopClock as Clock;
-#[cfg(windows)]
-pub use MonotonicLoopClock as Monotonic;
-
 /// Screen capture behind the loop: the X11 capturer in the agent, a script in tests.
 pub trait CaptureSource {
     fn capture(&mut self) -> Result<CapturedFrame, String>;
@@ -151,9 +145,6 @@ pub trait CaptureSource {
         Ok(None)
     }
 }
-
-// The trait's old name, for the files under `windows/` that still use it.
-pub use CaptureSource as Source;
 
 /// The input desktop's name owed to jdvd on a Windows host: the followers'
 /// `windows::source::Desktops`.

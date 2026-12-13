@@ -20,35 +20,6 @@ mod send_window;
 mod tile_router;
 mod windows;
 
-// The moved modules' old names, kept for the files under `windows/` that still use them.
-use agent_loop as control;
-#[cfg(windows)]
-use bitrate_control as rate;
-#[cfg(any(windows, test))]
-use clipboard_bridge as clip_bridge;
-#[cfg(any(windows, test))]
-use file_upload as files;
-#[cfg(any(windows, test))]
-use linux::file_store as storage;
-#[cfg(any(windows, test))]
-use linux::{cursor, input};
-#[cfg(any(windows, test))]
-use windows::clipboard as win_clipboard;
-#[cfg(any(windows, test))]
-use windows::cursor as win_cursor;
-#[cfg(windows)]
-use windows::file_store as win_store;
-#[cfg(any(windows, test))]
-use windows::input as win_input;
-#[cfg(windows)]
-use windows::lock as win_lock;
-#[cfg(test)]
-use windows::main as win_main;
-#[cfg(windows)]
-use windows::selftest as win_selftest;
-#[cfg(any(windows, test))]
-use windows::source as win_source;
-
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 

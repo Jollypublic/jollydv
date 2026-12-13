@@ -1,4 +1,4 @@
-//! The clipboard bridge on Windows (ADR-004 Amendments 1 and 2): clip_bridge's
+//! The clipboard bridge on Windows (ADR-004 Amendments 1 and 2): clipboard_bridge's
 //! `Clip` over the platform's [`Clipboard`] seam, on a thread of its own that talks to control.rs through the bounded
 //! channels Linux uses. A paste takes ownership through `write`; control.rs then presses Ctrl+V through the injector
 //! on the "owned" report, inside Amendment 1's 2 s. Every write carries the history exclusion: there is no switch.
@@ -11,19 +11,20 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use jdv_platform_win::clip_gate::{At, Gate, Update};
-use jdv_platform_win::clip_text::{from_clipboard, to_clipboard};
 use jdv_platform_win::clipboard::{ClipError, Clipboard};
+use jdv_platform_win::clipboard_gate::{At, Gate, Update};
+use jdv_platform_win::clipboard_text::{from_clipboard, to_clipboard};
 use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::desktops::kind_of;
 use jdv_platform_win::lock_plan::LockState;
 use jdv_platform_win::sas_plan::Kind;
 use jdv_platform_win::session_state::SessionState;
 use jdv_proto::control::{ClipData, Control};
+use jdv_proto::message_type::CLIPBOARD_DATA;
 
-use crate::clip_bridge::{CLIP_DATA, Clip, DEPTH, Link, Out, POLL, Pasted, REPORTS};
+use crate::clipboard_bridge::{Clip, DEPTH, Link, Out, POLL, Pasted, REPORTS};
 use crate::io::Message;
-use crate::win_source::Desktops;
+use crate::windows::source::Desktops;
 
 /// Where the gate is asked: the input desktop's kind and the lock flag the session-state query reads at that
 /// moment for the agent's own session, a failed read being `Unknown`. The kind is `Default` only when a fresh read
@@ -127,7 +128,7 @@ where
     /// transfer's complete text is placed with `write`, which takes ownership, once asked again just before it.
     fn on_jdvd(&mut self, m: &Message) -> Option<Pasted> {
         let at = self.ask.at();
-        let open = if m.ty.id == CLIP_DATA {
+        let open = if m.ty.id == CLIPBOARD_DATA {
             let d = ClipData::decode(&m.body).ok();
             let paste = d.filter(|d| d.paste == Some(true)).map(|d| d.id);
             let open = self.ask.gate().on_data(at, paste.is_some()).is_ok();
@@ -234,12 +235,13 @@ pub type Press = Box<dyn FnMut() -> bool>;
 /// with the kind `desktops` reports as well; and its press gate.
 #[cfg(windows)]
 pub fn spawn(desktops: Desktops) -> Result<(Link, Press), String> {
+    use jdv_platform_win::clipboard::Win32Clipboard;
     use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
-    use jdv_platform_win::{clipboard, desktop, session_state};
+    use jdv_platform_win::{desktop::Win32Desktop, session_state::Win32SessionState};
     let session = Win32Console.session_of(std::process::id());
     let session = session.map_err(|e| format!("the agent's session: {e}"))?;
-    let board = clipboard::Win32::start().map_err(|e| format!("the clipboard thread: {e:?}"))?;
-    let ask = Ask::new(desktops, desktop::Win32, session_state::Win32, session);
+    let board = Win32Clipboard::start().map_err(|e| format!("the clipboard thread: {e:?}"))?;
+    let ask = Ask::new(desktops, Win32Desktop, Win32SessionState, session);
     let press = Arc::clone(&ask);
     let press: Press = Box::new(move || press.before_press());
     Ok((spawn_with(WinClip::new(board, ask)), press))

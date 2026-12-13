@@ -1,6 +1,6 @@
 //! The file store on a Windows host: every file call as the signed-in console user.
 //!
-//! [`WinStore`] is the agent's `Store`, its download list and its download reader, over
+//! [`WinStore`] is the agent's `FileStore`, its download list and its download reader, over
 //! jdv-platform-win's steps. The file bridge's opener makes it on the bridge's thread and it holds
 //! the only `UserFs`, so no other thread of the agent impersonates. Every transfer shares one
 //! `Session`: an upload's [`Part`], the open download and a listing each hold it, and
@@ -17,13 +17,13 @@ use jdv_platform_win::userfile_plan::{self as plan, Session, StoreError, Upload,
 use jdv_proto::file::MAX_FILE;
 use jdv_proto::file_name;
 
-use crate::files::Store;
-use crate::storage::{CommitError, Listed, ReadError};
+use crate::file_upload::FileStore;
+use crate::linux::file_store::{CommitError, Listed, ReadError};
 
 /// The Windows agent's storage: the files of the user on the console.
 #[cfg(windows)]
 pub type Storage =
-    WinStore<jdv_platform_win::userfile_fs::Win32<jdv_platform_win::userfile::Console>>;
+    WinStore<jdv_platform_win::user_file_fs::Win32UserFs<jdv_platform_win::user_file::Console>>;
 
 #[cfg(windows)]
 impl Storage {
@@ -38,8 +38,8 @@ impl Storage {
         use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
         let own = Win32Console.session_of(std::process::id()).ok();
         let here = move || own.is_some() && Win32Console.current() == own;
-        let source = jdv_platform_win::userfile::Console;
-        let fs = jdv_platform_win::userfile_fs::Win32 { source, base };
+        let source = jdv_platform_win::user_file::Console;
+        let fs = jdv_platform_win::user_file_fs::Win32UserFs { source, base };
         Self::new(fs, Box::new(here))
     }
 }
@@ -133,7 +133,7 @@ impl<F: UserFs> WinStore<F> {
         }))
     }
 
-    /// A second handle on the same store, for the `Outbox`.
+    /// A second handle on the same store, for the `DownloadSender`.
     pub fn try_clone(&self) -> io::Result<Self> {
         Ok(Self(self.0.clone()))
     }
@@ -211,7 +211,7 @@ impl<F: UserFs> Drop for Reader<F> {
     }
 }
 
-impl<F: UserFs> Store for WinStore<F> {
+impl<F: UserFs> FileStore for WinStore<F> {
     type Part = Part<F>;
 
     fn create_partial(&self, _: u64) -> io::Result<Part<F>> {

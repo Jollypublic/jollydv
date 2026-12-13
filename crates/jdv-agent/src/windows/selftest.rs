@@ -1,7 +1,7 @@
 //! The agent's selftest lines for capture and the codec: `--selftest
 //! capture` prints `capture-default`, `capture-idle`, `capture-damage` and `recovery-mode` from
 //! one capture, and `--selftest codec` prints `codec-h264`, with no VP9 line (H.264 only). The
-//! checks step win_source's `Capture` over a `Tap` that records what the duplication gave, and are
+//! checks step `windows::source`'s `Capture` over a `Tap` that records what the duplication gave, and are
 //! tested on every target with fakes; only `run` and what it calls are `cfg(windows)`.
 //! `--selftest clipboard` prints `clipboard` over the platform's clipboard seam, judged
 //! on every target with a fake, and `--selftest files` prints `files`.
@@ -14,11 +14,11 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use jdv_capture::Frame;
+use jdv_capture::CapturedFrame;
 use jdv_capture::dxgi::{Failure, frame::Raw, pointer::ShapeError, recovery::ACCESS_LOST};
 use jdv_codec::h264::library_path;
-use jdv_platform_win::clip_text::{from_clipboard, offer, to_clipboard};
 use jdv_platform_win::clipboard::Clipboard;
+use jdv_platform_win::clipboard_text::{from_clipboard, offer, to_clipboard};
 use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::display_plan::{Decision, Kind, Mode, Target};
 use jdv_platform_win::probe::{self, Whose};
@@ -26,16 +26,16 @@ use jdv_platform_win::selftest::{Line, Verdict};
 use jdv_proto::local::{CaptureReason, CaptureState::Waiting};
 
 use crate::Encode;
-use crate::win_source::{Capture, Dup};
+use crate::windows::source::{Capture, Dup};
 
-#[path = "selftest_clipboard.rs"]
-mod clip_lines;
 #[path = "selftest_files.rs"]
 mod files_line;
 #[path = "selftest_input.rs"]
 mod input_lines;
 #[path = "selftest_secure.rs"]
 mod secure_lines;
+#[path = "selftest_clipboard.rs"]
+mod selftest_clipboard;
 #[path = "selftest_uac.rs"]
 mod uac_lines;
 
@@ -90,20 +90,23 @@ impl<G: Dup> Dup for Tap<G> {
     }
 }
 
-/// win_source's `Capture` over a `Tap`, its pointer fed as the agent's is, and what the tap saw.
+/// `windows::source`'s `Capture` over a `Tap`, its pointer fed as the agent's is, and what the tap saw.
 struct Check<D, G>(Capture<D, Tap<G>>, Rc<RefCell<Seen>>);
 
 impl<D: Desktop, G: Dup> Check<D, G> {
     fn new(desktop: D, dup: G) -> Self {
         let seen = Rc::<RefCell<Seen>>::default();
-        let (tap, feed) = (Tap(dup, Rc::clone(&seen)), crate::win_cursor::channel().0);
+        let (tap, feed) = (
+            Tap(dup, Rc::clone(&seen)),
+            crate::windows::cursor::channel().0,
+        );
         Self(Capture::new(desktop, tap).feeding(feed), seen)
     }
 
     /// Steps from a new record until `done`, each frame with damage to `each`, for `bound` at
     /// most: true when `done` came first. An error is a fatal step's.
     #[rustfmt::skip]
-    fn steps(&mut self, bound: Duration, mut each: impl FnMut(&Frame), done: impl Fn(&Seen) -> bool) -> Result<bool, String> {
+    fn steps(&mut self, bound: Duration, mut each: impl FnMut(&CapturedFrame), done: impl Fn(&Seen) -> bool) -> Result<bool, String> {
         // A wait that goes on from an earlier check is no change, so `changes` won't show it.
         let waiting = match self.0.state() {
             Some(Waiting(r)) => Some(r),
@@ -128,7 +131,7 @@ impl<D: Desktop, G: Dup> Check<D, G> {
     }
 
     /// 120 acquires, each frame with damage to `each`; why they fell short, if they did.
-    fn acquire(&mut self, each: impl FnMut(&Frame)) -> Option<String> {
+    fn acquire(&mut self, each: impl FnMut(&CapturedFrame)) -> Option<String> {
         let done = |s: &Seen| s.acquires >= FRAMES || stopped(s).is_some();
         match self.steps(BOUND, each, done) {
             Err(e) => Some(e),
@@ -144,7 +147,7 @@ fn stopped(s: &Seen) -> Option<String> {
 }
 
 /// "Entirely black": no pixel has a colour byte set.
-fn black(f: &Frame) -> bool {
+fn black(f: &CapturedFrame) -> bool {
     f.bgra.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3])
 }
 
@@ -195,10 +198,10 @@ fn capture_idle<D: Desktop, G: Dup>(c: &mut Check<D, G>, window: Duration) -> Li
 /// The image rebuilt from each frame's damage, the frames, and the pixels in which the image has
 /// differed from the frames' own full copies.
 #[derive(Default)]
-struct Rebuilt(Option<Frame>, u32, usize);
+struct Rebuilt(Option<CapturedFrame>, u32, usize);
 
 impl Rebuilt {
-    fn frame(&mut self, f: &Frame) {
+    fn frame(&mut self, f: &CapturedFrame) {
         self.1 += 1;
         let size = (f.width, f.height);
         let Some(img) = self.0.as_mut().filter(|i| (i.width, i.height) == size) else {
@@ -235,7 +238,7 @@ fn capture_damage<D: Desktop, G: Dup>(c: &mut Check<D, G>) -> Line {
 /// `ACCESS_LOST` to a frame that is not black, within `bound`.
 fn recovered<D: Desktop, G: Dup>(c: &mut Check<D, G>, bound: Duration) -> Result<u128, String> {
     let (seen, back) = (Rc::clone(&c.1), Cell::new(None));
-    let each = |f: &Frame| {
+    let each = |f: &CapturedFrame| {
         let lost = seen.borrow().lost.filter(|_| !black(f));
         back.set(back.get().or(lost.map(|at| at.elapsed().as_millis())));
     };
@@ -372,7 +375,7 @@ pub fn run(selftest: &[String], lib: &Path) -> Option<Vec<Line>> {
     };
     let codec = |lib: &Path| {
         jdv_platform_win::dll::restrict_to_system()?; // as `start` does, before the library loads
-        let (fps, bps) = (crate::FPS as f32, crate::rate::START_BPS);
+        let (fps, bps) = (crate::FPS as f32, crate::bitrate_control::START_BPS);
         let enc = jdv_codec::h264::H264Encoder::new(lib, 1920, 1080, fps, bps);
         Ok(Box::new(enc.map_err(|e| e.to_string())?) as Box<dyn Encode>)
     };
@@ -384,7 +387,7 @@ pub fn run(selftest: &[String], lib: &Path) -> Option<Vec<Line>> {
         "input" => Some(input_lines::run()),
         "secure" => Some(secure_lines::run()),
         "uac" => Some(vec![uac_lines::run(marker)]),
-        "clipboard-secure" => Some(vec![clip_lines::run()]),
+        "clipboard-secure" => Some(vec![selftest_clipboard::run()]),
         _ => None,
     }
 }
@@ -395,8 +398,8 @@ pub fn run(selftest: &[String], lib: &Path) -> Option<Vec<Line>> {
 #[cfg(windows)]
 fn clipboard() -> Line {
     use jdv_platform_win::probe::Probe;
-    match jdv_platform_win::clipboard::Win32::start() {
-        Ok(mut board) => clipboard_line(&mut board, || probe::Win32::new().clip_token()),
+    match jdv_platform_win::clipboard::Win32Clipboard::start() {
+        Ok(mut board) => clipboard_line(&mut board, || probe::Win32Probe::new().clip_token()),
         Err(e) => line("clipboard", Err(format!("the clipboard thread: {e:?}"))),
     }
 }
@@ -405,7 +408,7 @@ fn clipboard() -> Line {
 /// desktop as the agent's does. The adapter is read once the thread is on the input desktop.
 #[cfg(windows)]
 fn capture() -> Vec<Line> {
-    let mut c = Check::new(jdv_platform_win::desktop::Win32, None);
+    let mut c = Check::new(jdv_platform_win::desktop::Win32Desktop, None);
     let adapter = || match jdv_platform_win::display::snapshot() {
         Ok(all) => primary(&all.targets).map_or("none".into(), |t| format!("{:?}", t.kind)),
         Err(e) => e.to_string().replace(' ', "-"),
@@ -421,7 +424,7 @@ fn capture() -> Vec<Line> {
 /// `f` ends, a panic included, so the scope never waits on it.
 #[cfg(windows)]
 fn moving<T>(f: impl FnOnce() -> T) -> T {
-    use jdv_platform_win::{desktop::Win32, probe::Window};
+    use jdv_platform_win::{desktop::Win32Desktop, probe::Window};
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     struct Stop<'a>(&'a AtomicBool);
     impl Drop for Stop<'_> {
@@ -431,7 +434,7 @@ fn moving<T>(f: impl FnOnce() -> T) -> T {
     }
     let stop = AtomicBool::new(false);
     let mover = || {
-        let attached = Win32.attach().map_err(|e| e.to_string());
+        let attached = Win32Desktop.attach().map_err(|e| e.to_string());
         let window = attached.and_then(|_| Window::new(40, 40).map_err(|e| e.to_string()));
         let window = window.inspect_err(|e| eprintln!("jdv-agent: selftest: no window: {e}"));
         for i in (0..).take_while(|_| window.is_ok() && !stop.load(Relaxed)) {
@@ -466,9 +469,9 @@ fn recovery_mode<D: Desktop, G: Dup>(c: &mut Check<D, G>) -> Line {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jdv_capture::dxgi::damage::{Info, RectI32};
+    use jdv_capture::dxgi::damage::{Info, Win32Rect};
     use jdv_capture::dxgi::recovery::Call;
-    use jdv_platform_win::desktop::Fake;
+    use jdv_platform_win::desktop::FakeDesktop;
     use jdv_platform_win::display_plan::{Active, Key};
 
     type Next = Result<Option<Raw>, Failure>;
@@ -485,16 +488,16 @@ mod tests {
     /// A 4 x 2 frame of `bgra` with an update, its one dirty rectangle the top-left pixel.
     #[rustfmt::skip]
     fn raw(bgra: Vec<u8>) -> Next {
-        let (info, dirty) = (Info { last_present_time: 1 }, vec![RectI32 { left: 0, top: 0, right: 1, bottom: 1 }]);
+        let (info, dirty) = (Info { last_present_time: 1 }, vec![Win32Rect { left: 0, top: 0, right: 1, bottom: 1 }]);
         Ok(Some(Raw { info, moves: vec![], dirty, width: 4, height: 2, bgra, pointer: Default::default() }))
     }
 
     /// A check with the input desktop `input` and these frames.
-    fn on(input: &str, next: Vec<Next>) -> Check<Fake, Script> {
-        Check::new(Fake::new(r"WinSta0\Default", input), Script(next))
+    fn on(input: &str, next: Vec<Next>) -> Check<FakeDesktop, Script> {
+        Check::new(FakeDesktop::new(r"WinSta0\Default", input), Script(next))
     }
 
-    fn check(next: Vec<Next>) -> Check<Fake, Script> {
+    fn check(next: Vec<Next>) -> Check<FakeDesktop, Script> {
         on("Default", next)
     }
 

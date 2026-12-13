@@ -2,20 +2,20 @@ use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use jdv_platform_win::clip_text::OPENS;
 use jdv_platform_win::clipboard::FakeClipboard;
+use jdv_platform_win::clipboard_text::OPENS;
 use jdv_platform_win::desktop::Rights;
 use jdv_platform_win::lock_plan::Console;
 use jdv_platform_win::probe::Code;
 use jdv_platform_win::session_state::FakeSessionState;
 use jdv_proto::control::ClipOffer;
 use jdv_proto::input::WheelMode;
+use jdv_proto::message_type::CLIPBOARD_OFFER;
 
-use crate::clip_bridge::CLIP_OFFER;
-use crate::clip_bridge::tests::{data, marked, offer, request};
-use crate::control::{Agent, InputDesktops};
-use crate::input::{Injector, Res};
-use crate::win_main::tests::Still;
+use crate::agent_loop::{Agent, InputDesktops};
+use crate::clipboard_bridge::tests::{data, marked, offer, request};
+use crate::linux::input::{Injector, Res};
+use crate::windows::main::tests::Still;
 use crate::{Encode, MakeEncoder};
 
 type Bridge = WinClip<FakeClipboard, Input, FakeSessionState>;
@@ -170,7 +170,10 @@ fn the_agents_own_write_is_not_offered_back() {
     assert_eq!(b.board.updates, 1, "the write is an update");
     b.poll(Duration::ZERO);
     assert_eq!(b.board.updates, 0, "heard");
-    assert!(out(&mut b).iter().all(|o| o.0 != CLIP_OFFER), "not offered");
+    assert!(
+        out(&mut b).iter().all(|o| o.0 != CLIPBOARD_OFFER),
+        "not offered"
+    );
 }
 
 #[test]
@@ -181,13 +184,13 @@ fn a_copy_is_offered_exactly_once() {
     let next = |ms| from_bridge.recv_timeout(Duration::from_millis(ms));
     let got = next(5_000).expect("an offer");
     let o = ClipOffer::decode(&got.1).unwrap();
-    assert_eq!((got.0, o.size), (CLIP_OFFER, 11));
+    assert_eq!((got.0, o.size), (CLIPBOARD_OFFER, 11));
     to_bridge.send(request(o.id)).unwrap();
     let got = next(5_000).expect("its data");
     let d = ClipData::decode(&got.1).unwrap();
     assert_eq!(
         (got.0, d.last, &d.data.0[..]),
-        (CLIP_DATA, true, &b"copied\nhere"[..])
+        (CLIPBOARD_DATA, true, &b"copied\nhere"[..])
     );
     assert!(next(200).is_err(), "once");
 }
@@ -256,7 +259,7 @@ fn an_update_heard_on_winlogon_is_not_offered_after_the_unlock() {
     // The gate is not stuck: the next copy is offered.
     copied(&mut b, "next");
     b.poll(Duration::ZERO);
-    assert_eq!(out(&mut b)[0].0, CLIP_OFFER);
+    assert_eq!(out(&mut b)[0].0, CLIPBOARD_OFFER);
 }
 
 #[test]

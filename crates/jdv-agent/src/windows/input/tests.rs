@@ -1,11 +1,11 @@
 use super::*;
-use jdv_input::sendinput::Fake as Rec;
+use jdv_input::sendinput::FakeSender;
 use jdv_input::sendinput::record::{
     KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
 };
-use jdv_platform_win::desktop::{FOLLOW_RIGHTS, Fake, Rights};
+use jdv_platform_win::desktop::{FOLLOW_RIGHTS, FakeDesktop, Rights};
 
-use crate::control::InputDesktops;
+use crate::agent_loop::InputDesktops;
 use std::cell::Cell;
 
 // The fake clock, in µs: each test runs on a thread of its own.
@@ -23,7 +23,7 @@ fn at(ms: u64) {
 /// the attach's open: `input_name` gives `named`; `attach` opens `inner`'s input.
 struct Desk {
     named: String,
-    inner: Fake,
+    inner: FakeDesktop,
 }
 
 impl Desktop for Desk {
@@ -48,17 +48,20 @@ fn screen() -> VirtualScreen {
 }
 
 /// The thread on Default, the input on `input`.
-fn on(input: &str) -> WinInput<Desk, Rec> {
-    let (named, inner) = (input.to_owned(), Fake::new(r"WinSta0\Default", input));
-    WinInput::new(Desk { named, inner }, Rec::default(), screen, now)
+fn on(input: &str) -> WinInput<Desk, FakeSender> {
+    let (named, inner) = (
+        input.to_owned(),
+        FakeDesktop::new(r"WinSta0\Default", input),
+    );
+    WinInput::new(Desk { named, inner }, FakeSender::default(), screen, now)
 }
 
-fn set_input(w: &mut WinInput<Desk, Rec>, name: &str) {
+fn set_input(w: &mut WinInput<Desk, FakeSender>, name: &str) {
     w.desktop.named = name.to_owned();
     w.desktop.inner.input = Ok(name.to_owned());
 }
 
-fn attaches(w: &WinInput<Desk, Rec>) -> usize {
+fn attaches(w: &WinInput<Desk, FakeSender>) -> usize {
     w.desktop.inner.rights.lock().unwrap().len()
 }
 
@@ -72,7 +75,7 @@ fn scan(byte: u16, up: bool) -> Record {
 }
 
 /// Asks for the repeat each millisecond over `from..=to`: the times (ms) a batch went out.
-fn repeats(w: &mut WinInput<Desk, Rec>, from: u64, to: u64) -> Vec<u64> {
+fn repeats(w: &mut WinInput<Desk, FakeSender>, from: u64, to: u64) -> Vec<u64> {
     let mut out = vec![];
     for t in from..=to {
         at(t);

@@ -9,15 +9,15 @@
 
 use std::time::{Duration, Instant};
 
-use jdv_capture::Frame;
+use jdv_capture::CapturedFrame;
 use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::lock_plan::{Console, LockState};
 use jdv_platform_win::probe::Image;
 use jdv_platform_win::selftest::Line;
 
 use super::{BOUND, Check, judged, line};
-use crate::input::Injector;
-use crate::win_source::Dup;
+use crate::linux::input::Injector;
+use crate::windows::source::Dup;
 
 /// `desktop-switch`'s bound for each switch, a draft.
 // draft: PA-06 supplies the measured figure
@@ -33,7 +33,7 @@ type Switch = Result<(u128, String), String>;
 
 /// PA-06's non-black: `nonblack` at least 1 %, or at least 1,000 lit
 /// pixels with a peak luma of at least 128, the probe's rule.
-pub(super) fn shows(f: &Frame) -> bool {
+pub(super) fn shows(f: &CapturedFrame) -> bool {
     let (width, height, stride) = (f.width.into(), f.height.into(), usize::from(f.width) * 4);
     let bytes = f.bgra.clone();
     Image {
@@ -213,11 +213,11 @@ fn switch_line<D: Desktop, G: Dup>(c: &mut Check<D, G>, console: Result<Console,
 #[cfg(windows)]
 pub(super) fn run() -> Vec<Line> {
     use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
-    use jdv_platform_win::session_state::{SessionState, Win32};
+    use jdv_platform_win::session_state::{SessionState, Win32SessionState};
     let session = Win32Console.session_of(std::process::id());
     let session = session.map_err(|e| format!("the agent's session: {e}"));
     let query = |s| {
-        Win32
+        Win32SessionState
             .query(s)
             .map_err(|code| format!("the session's state: {code}"))
     };
@@ -228,8 +228,8 @@ pub(super) fn run() -> Vec<Line> {
         screen.top + screen.height / 2,
     );
     let cursor = || jdv_platform_win::probe::cursor().map_err(|e| e.to_string());
-    let mut c = Check::new(jdv_platform_win::desktop::Win32, None);
-    let inj = &mut crate::win_input::win32();
+    let mut c = Check::new(jdv_platform_win::desktop::Win32Desktop, None);
+    let inj = &mut crate::windows::input::win32();
     let mut lines = winlogon_lines(&mut c, inj, centre, &cursor, &std::thread::sleep).to_vec();
     lines.push(switch_line(&mut c, console));
     lines
@@ -242,13 +242,13 @@ mod tests {
     use std::collections::VecDeque;
     use std::io;
 
-    use jdv_capture::dxgi::damage::{Info, RectI32};
+    use jdv_capture::dxgi::damage::{Info, Win32Rect};
     use jdv_capture::dxgi::recovery::{ACCESS_LOST, Call, E_ACCESSDENIED};
     use jdv_capture::dxgi::{Failure, frame::Raw};
-    use jdv_platform_win::desktop::{Fake, Rights};
+    use jdv_platform_win::desktop::{FakeDesktop, Rights};
     use jdv_proto::input::WheelMode;
 
-    use crate::input::Res;
+    use crate::linux::input::Res;
 
     type Next = Result<Option<Raw>, Failure>;
 
@@ -264,14 +264,14 @@ mod tests {
     /// A `w` x `h` frame with an update, black but for its first `lit` pixels in white.
     #[rustfmt::skip]
     fn raw(w: u32, h: u32, lit: usize) -> Next {
-        let (info, dirty) = (Info { last_present_time: 1 }, vec![RectI32 { left: 0, top: 0, right: 1, bottom: 1 }]);
+        let (info, dirty) = (Info { last_present_time: 1 }, vec![Win32Rect { left: 0, top: 0, right: 1, bottom: 1 }]);
         let mut bgra = [0, 0, 0, 255].repeat((w * h) as usize);
         bgra[..lit * 4].fill(255);
         Ok(Some(Raw { info, moves: vec![], dirty, width: w, height: h, bgra, pointer: Default::default() }))
     }
 
-    fn on_winlogon(frames: Vec<Next>) -> Check<Fake, Script> {
-        let desktop = Fake::new(r"WinSta0\Default", "Winlogon");
+    fn on_winlogon(frames: Vec<Next>) -> Check<FakeDesktop, Script> {
+        let desktop = FakeDesktop::new(r"WinSta0\Default", "Winlogon");
         Check::new(desktop, Script(VecDeque::new(), frames.into()))
     }
 
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn a_locked_console_on_default_makes_capture_winlogon_not_run() {
-        let desktop = Fake::new(r"WinSta0\Default", "Default");
+        let desktop = FakeDesktop::new(r"WinSta0\Default", "Default");
         let mut c = Check::new(desktop, Script(VecDeque::new(), vec![raw(4, 2, 8)].into()));
         let mut inj = Moves::default();
         let got = winlogon_lines(&mut c, &mut inj, (0, 0), &|| Ok((0, 0)), &|_| {});

@@ -21,13 +21,15 @@ use jdv_platform_win::lock_plan::LockState;
 use jdv_platform_win::selftest::Line;
 use jdv_platform_win::session_state::SessionState;
 use jdv_proto::control::{Bstr, ClipData, ClipOffer, Control};
-use jdv_proto::local::{self, Dir};
+use jdv_proto::local_channel::LocalDirection;
+use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER};
+use jdv_proto::testing::local_type;
 
 use super::{judged, line};
-use crate::clip_bridge::{CLIP_DATA, CLIP_OFFER, TEXT};
+use crate::clipboard_bridge::TEXT;
 use crate::io::Message;
-use crate::win_clipboard::{Ask, WinClip, spawn_with};
-use crate::win_source::Desktops;
+use crate::windows::clipboard::{Ask, WinClip, spawn_with};
+use crate::windows::source::Desktops;
 
 const NAME: &str = "clipboard-secure";
 /// The paste's report is due inside ADR-004 Amendment 1's 2 s.
@@ -40,9 +42,10 @@ const PASTE: &[u8] = b"jdv selftest clipboard-secure";
 
 /// One message from jdvd of type `id`.
 fn msg(id: u16, body: Vec<u8>) -> Message {
-    let ty = local::table(Dir::JdvdToAgent).iter().find(|t| t.id == id);
-    let ty = ty.expect("the clipboard's types are in the local table");
-    Message { ty, body }
+    Message {
+        ty: local_type(LocalDirection::JdvdToAgent, id),
+        body,
+    }
 }
 
 /// The board, each write and read it is asked for counted, whether or not the open behind it succeeds.
@@ -123,15 +126,15 @@ where
         paste: Some(true),
     };
     let sent = [
-        msg(CLIP_OFFER, ClipOffer { id, mime, size }.encode()),
-        msg(CLIP_DATA, data.encode()),
+        msg(CLIPBOARD_OFFER, ClipOffer { id, mime, size }.encode()),
+        msg(CLIPBOARD_DATA, data.encode()),
     ];
     let sent = sent.into_iter().try_for_each(|m| to_bridge.send(m)).is_ok();
     let report = pasted.recv_timeout(ANSWER);
     let (end, mut offered) = (Instant::now() + WATCH, 0);
     while let Some(left) = end.checked_duration_since(Instant::now()) {
         match from_bridge.recv_timeout(left) {
-            Ok((ty, _)) => offered += usize::from(ty == CLIP_OFFER),
+            Ok((ty, _)) => offered += usize::from(ty == CLIPBOARD_OFFER),
             Err(_) => break,
         }
     }
@@ -165,10 +168,11 @@ pub(super) fn run() -> Line {
     use jdv_platform_win::{clipboard, desktop, session_state};
     let session = Win32Console.session_of(std::process::id());
     let session = session.map_err(|e| format!("the agent's session: {e}"));
-    let board = clipboard::Win32::start().map_err(|e| format!("the clipboard thread: {e:?}"));
+    let board =
+        clipboard::Win32Clipboard::start().map_err(|e| format!("the clipboard thread: {e:?}"));
     match session.and_then(|s| board.map(|b| (s, b))) {
         Ok((s, b)) => {
-            let seams = (b, desktop::Win32, session_state::Win32);
+            let seams = (b, desktop::Win32Desktop, session_state::Win32SessionState);
             clipboard_secure(seams, s, &clipboard::sequence)
         }
         Err(e) => line(NAME, Err(e)),

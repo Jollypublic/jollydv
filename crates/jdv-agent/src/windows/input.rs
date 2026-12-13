@@ -27,9 +27,9 @@ use jdv_platform_win::follower::{Action, Follower, Why};
 use jdv_platform_win::probe::Failure;
 use jdv_proto::input::WheelMode;
 
-use crate::input::{Injector, Res};
+use crate::linux::input::{Injector, Res};
 use crate::repeat::{self, Fire, Repeat};
-use crate::win_source::Desktops;
+use crate::windows::source::Desktops;
 
 /// When releases go out around a desktop switch (the held set's default, `// gate: PA-92`).
 const ORDER: Order = Order::Both;
@@ -58,11 +58,12 @@ pub struct WinInput<D, S> {
 
 /// The injector over Win32's desktop and `SendInput`.
 #[cfg(windows)]
-pub fn win32() -> WinInput<jdv_platform_win::desktop::Win32, jdv_input::sendinput::sender::Win32> {
+pub fn win32()
+-> WinInput<jdv_platform_win::desktop::Win32Desktop, jdv_input::sendinput::sender::Win32Sender> {
     use jdv_input::sendinput::sender;
     WinInput::new(
-        jdv_platform_win::desktop::Win32,
-        sender::Win32,
+        jdv_platform_win::desktop::Win32Desktop,
+        sender::Win32Sender,
         sender::screen,
         crate::io::monotonic_us,
     )

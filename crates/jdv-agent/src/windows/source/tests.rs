@@ -3,17 +3,18 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::control::Source;
-use jdv_capture::dxgi::damage::{Info, RectI32};
+use crate::agent_loop::CaptureSource;
+use jdv_capture::dxgi::damage::{Info, Win32Rect};
 use jdv_capture::dxgi::recovery::*;
 use jdv_capture::dxgi::schedule::{FIRST_WAIT as FIRST, SECOND_WAIT as SECOND};
-use jdv_platform_win::desktop::{FOLLOW_RIGHTS, Fake};
+use jdv_platform_win::desktop::{FOLLOW_RIGHTS, FakeDesktop};
 use jdv_platform_win::display_plan::{Active, Key};
 use jdv_platform_win::probe::Code;
 use jdv_proto::local::CaptureState::{Ok as Fine, Waiting};
+use jdv_proto::local_channel::message_type::{CAPTURE_STATE, LAYOUT_REPORT, READY};
 
 type Next = Result<Option<Raw>, Failure>;
-type Got = Result<Vec<Rect>, Duration>;
+type Got = Result<Vec<DamageRect>, Duration>;
 const DENIED: Result<(), Failure> = Err((Call::DuplicateOutput, E_ACCESSDENIED));
 const LOST: Next = Err((Call::AcquireNextFrame, ACCESS_LOST));
 /// The step after a loss, or a time-out: the next follows at once.
@@ -41,23 +42,23 @@ impl Dup for Script {
 /// A 4 x 2 frame with an update; its one dirty rectangle is the top-left pixel.
 #[rustfmt::skip]
 fn raw() -> Next {
-    let (info, dirty) = (Info { last_present_time: 1 }, vec![RectI32 { left: 0, top: 0, right: 1, bottom: 1 }]);
+    let (info, dirty) = (Info { last_present_time: 1 }, vec![Win32Rect { left: 0, top: 0, right: 1, bottom: 1 }]);
     Ok(Some(Raw { info, moves: vec![], dirty, width: 4, height: 2, bgra: vec![7; 32], pointer: Default::default() }))
 }
 
 /// The damage of the whole frame, or of its top-left pixel.
 fn rect(whole: bool) -> Got {
     let (w, h) = if whole { (4, 2) } else { (1, 1) };
-    Ok(vec![Rect { x: 0, y: 0, w, h }])
+    Ok(vec![DamageRect { x: 0, y: 0, w, h }])
 }
 
 /// A capture on Default with these opens and frames scripted.
-fn capture(opens: Vec<Result<(), Failure>>, frames: Vec<Next>) -> Capture<Fake, Script> {
+fn capture(opens: Vec<Result<(), Failure>>, frames: Vec<Next>) -> Capture<FakeDesktop, Script> {
     let script = Script(opens.into(), frames.into(), false, 0);
-    Capture::new(Fake::new(r"WinSta0\Default", "Default"), script)
+    Capture::new(FakeDesktop::new(r"WinSta0\Default", "Default"), script)
 }
 
-fn got(c: &mut Capture<Fake, Script>) -> Got {
+fn got(c: &mut Capture<FakeDesktop, Script>) -> Got {
     c.step().unwrap().map(|f| f.damage)
 }
 
@@ -76,12 +77,17 @@ impl Dup for Fed {
 /// A source on Default over a `Fed`, with the feed and the log.
 fn fed(patience: Duration) -> (WinSource, Sender<Next>, Receiver<bool>) {
     let ((feed, next), (log, logged)) = (channel(), channel());
-    let make = || Capture::new(Fake::new(r"WinSta0\Default", "Default"), Fed(next, log));
+    let make = || {
+        Capture::new(
+            FakeDesktop::new(r"WinSta0\Default", "Default"),
+            Fed(next, log),
+        )
+    };
     (WinSource::spawn((4, 2), patience, make), feed, logged)
 }
 
 /// The capture's pixels (all one byte, or black) and its damage.
-fn shot(s: &mut WinSource) -> (Vec<u8>, Vec<Rect>) {
+fn shot(s: &mut WinSource) -> (Vec<u8>, Vec<DamageRect>) {
     let f = s.capture().unwrap();
     assert_eq!((f.width, f.height, f.bgra.len()), (4, 2, 32));
     (f.bgra[..4].to_vec(), f.damage)
@@ -89,9 +95,9 @@ fn shot(s: &mut WinSource) -> (Vec<u8>, Vec<Rect>) {
 
 #[test]
 fn a_pointer_only_frame_feeds_the_cursor() {
-    use crate::cursor::CursorSource;
+    use crate::linux::cursor::CursorSource;
     use jdv_capture::dxgi::{pointer, shape};
-    let (feed, mut cursor) = crate::win_cursor::channel();
+    let (feed, mut cursor) = crate::windows::cursor::channel();
     let (hot, rgba) = ((0, 0), vec![255; 4]);
     let shape = Some(Ok(pointer::Cursor {
         width: 1,
@@ -191,7 +197,7 @@ impl Dup for Opens {
 fn a_resume_ends_the_capture_threads_wait() {
     let (log, logged) = channel();
     let script = Script(vec![DENIED; 9].into(), VecDeque::new(), false, 0);
-    let desktop = Fake::new(r"WinSta0\Default", "Default");
+    let desktop = FakeDesktop::new(r"WinSta0\Default", "Default");
     let make = move || Capture::new(desktop, Opens(script, log));
     let mut s = WinSource::spawn((4, 2), Duration::ZERO, make);
     assert_eq!(
@@ -207,8 +213,8 @@ fn a_resume_ends_the_capture_threads_wait() {
 #[test]
 #[rustfmt::skip]
 fn damage_is_bounded_and_follows_the_size() {
-    let dot = Rect { x: 0, y: 0, w: 1, h: 1 };
-    let frame = |width, n| Frame { width, height: 2, bgra: vec![], damage: vec![dot; n] };
+    let dot = DamageRect { x: 0, y: 0, w: 1, h: 1 };
+    let frame = |width, n| CapturedFrame { width, height: 2, bgra: vec![], damage: vec![dot; n] };
     let whole = |s: &mut Shared| std::mem::take(&mut s.full) && s.damage.is_empty();
     let mut s = Shared::default();
     s.put(frame(4, 1));
@@ -229,14 +235,14 @@ fn damage_is_bounded_and_follows_the_size() {
 
 /// What jdvd reads, each message's type and body, from an agent that serves a source over
 /// `make`'s capture until end-of-file, which jdvd's end gives at once.
-fn served(make: fn() -> Capture<Fake, Script>) -> Vec<(u16, Vec<u8>)> {
+fn served(make: fn() -> Capture<FakeDesktop, Script>) -> Vec<(u16, Vec<u8>)> {
     use jdv_proto::frame::{HEADER_LEN, Header};
     let (read, theirs) = std::io::pipe().unwrap();
     let (mut back, write) = std::io::pipe().unwrap();
     drop(theirs);
     let encoder: crate::MakeEncoder<dyn crate::Encode> = Box::new(|_, _| Err("none".into()));
     let source = WinSource::spawn((4, 2), LONG, make);
-    crate::win_main::serve(read, write, source, encoder, vec![], |_| {}).unwrap();
+    crate::windows::main::serve(read, write, source, encoder, vec![], |_| {}).unwrap();
     let (mut all, mut got) = (Vec::new(), Vec::new());
     std::io::Read::read_to_end(&mut back, &mut all).unwrap();
     let mut rest = &all[..];
@@ -266,7 +272,7 @@ fn an_agent_started_on_another_desktop_sends_ready_and_its_capture_state() {
         let types: Vec<u16> = got.iter().map(|m| m.0).collect();
         assert_eq!(
             types,
-            [0x7F07, 0x7F10, 0x7F11],
+            [READY, LAYOUT_REPORT, CAPTURE_STATE],
             "ready, layout_report, capture_state"
         );
         let layout = jdv_proto::local::LayoutReport::decode(&got[1].1).unwrap();
@@ -530,17 +536,17 @@ fn shown(
     want: Option<Mode>,
     reads: Vec<Result<Vec<Target>, Fail>>,
     frames: Vec<Next>,
-) -> (Capture<Fake, Logged>, Screen) {
+) -> (Capture<FakeDesktop, Logged>, Screen) {
     let screen = Screen::default();
     screen.borrow_mut().reads = reads.into();
     let script = Script(VecDeque::new(), frames.into(), false, 0);
     let dup = Logged(script, screen.clone());
-    let capture = Capture::new(Fake::new(r"WinSta0\Default", "Default"), dup);
+    let capture = Capture::new(FakeDesktop::new(r"WinSta0\Default", "Default"), dup);
     (capture.showing(want, Box::new(screen.clone())), screen)
 }
 
 /// The display's log after `n` more creations, each ended as a pause ends it.
-fn creations(c: &mut Capture<Fake, Logged>, screen: &Screen, n: usize) -> Vec<String> {
+fn creations(c: &mut Capture<FakeDesktop, Logged>, screen: &Screen, n: usize) -> Vec<String> {
     for _ in 0..n {
         assert!(c.step().is_ok());
         c.close();
@@ -628,7 +634,7 @@ fn restores(screen: &Screen) -> usize {
 }
 
 /// `n` steps, none of them fatal, and then the count of restores.
-fn after(c: &mut Capture<Fake, Logged>, screen: &Screen, n: usize) -> usize {
+fn after(c: &mut Capture<FakeDesktop, Logged>, screen: &Screen, n: usize) -> usize {
     (0..n).for_each(|_| assert!(c.step().is_ok()));
     restores(screen)
 }
@@ -769,7 +775,10 @@ fn dropping_the_source_inside_the_black_window_restores_before_it_returns() {
     for (frame, restored) in [(black(), 1), (raw(), 0)] {
         let ((feed, next), (log, _logged), (told, restores)) = (channel(), channel(), channel());
         let make = move || {
-            let c = Capture::new(Fake::new(r"WinSta0\Default", "Default"), Fed(next, log));
+            let c = Capture::new(
+                FakeDesktop::new(r"WinSta0\Default", "Default"),
+                Fed(next, log),
+            );
             c.showing(Some(FHD), Box::new(Told(Screen::default(), told)))
         };
         let mut s = WinSource::spawn((4, 2), LONG, make);

@@ -12,7 +12,7 @@ use jdv_capture::dxgi::pointer::Cursor;
 use jdv_capture::dxgi::shape::{Info, Place, Pointer, update};
 use jdv_proto::control::{Bstr, Control, Cursor as Body};
 
-use crate::cursor::{CursorSource, MAX_SIDE};
+use crate::linux::cursor::{CursorSource, MAX_SIDE};
 
 /// The newest pointer state, overwritten by each change: a slow reader misses the ones between.
 type Slot = Arc<Mutex<Option<Pointer>>>;

@@ -1,17 +1,19 @@
-use jdv_platform_win::userfile_plan::{Entry, Fake, FakeGuard, Renamed, Stat};
+use jdv_platform_win::user_file_plan::{Entry, FakeGuard, FakeUserFs, Renamed, Stat};
 use jdv_proto::control::Control;
 use jdv_proto::file::{self, FileCancel, FileOffer};
-use jdv_proto::local::{self, Dir};
+use jdv_proto::local_channel::LocalDirection;
+use jdv_proto::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
+use jdv_proto::testing::local_type;
 
 use super::*;
-use crate::files::{FILE_ACCEPT, FILE_CANCEL, FILE_OFFER, Inbox};
+use crate::file_upload::UploadReceiver;
 use crate::io::Message;
 
-type H = <Fake as UserFs>::Handle;
+type H = <FakeUserFs as UserFs>::Handle;
 
 /// The platform's fake, with handles that panic when closed after the revert, and
 /// by how much each file has grown since its directory record was written (#1803).
-struct Pinned(Fake, Rc<Cell<bool>>, u64);
+struct Pinned(FakeUserFs, Rc<Cell<bool>>, u64);
 struct Guard(FakeGuard, Rc<Cell<bool>>);
 struct Handle(H, Rc<Cell<bool>>);
 
@@ -100,8 +102,8 @@ const GIB: u64 = 1 << 30;
 
 /// A store whose folder holds `a.txt` of 3 bytes on a roomy volume, after `set`, and the
 /// switch that moves the console away from this agent's session, as a sign-out does.
-fn with(set: impl FnOnce(&mut Fake)) -> (WinStore<Pinned>, Rc<Cell<bool>>) {
-    let (mut fake, here) = (Fake::default(), Rc::new(Cell::new(true)));
+fn with(set: impl FnOnce(&mut FakeUserFs)) -> (WinStore<Pinned>, Rc<Cell<bool>>) {
+    let (mut fake, here) = (FakeUserFs::default(), Rc::new(Cell::new(true)));
     fake.free = u64::MAX / 2;
     let (name, size, attributes) = ("a.txt".into(), 3, 0x20);
     let entry = Entry {
@@ -126,9 +128,9 @@ fn live(s: &WinStore<Pinned>) -> bool {
     s.0.fs.borrow().0.impersonating()
 }
 
-/// An `Inbox` over `s` that has just been offered upload 1, `a.txt` of 5 bytes.
-fn offered(s: &WinStore<Pinned>) -> Inbox<WinStore<Pinned>> {
-    let mut inbox = Inbox::new(Some(s.try_clone().expect("a second handle")));
+/// An `UploadReceiver` over `s` that has just been offered upload 1, `a.txt` of 5 bytes.
+fn offered(s: &WinStore<Pinned>) -> UploadReceiver<WinStore<Pinned>> {
+    let mut inbox = UploadReceiver::new(Some(s.try_clone().expect("a second handle")));
     let (id, name, size) = (1, "a.txt".into(), 5);
     deliver(
         &mut inbox,
@@ -138,14 +140,13 @@ fn offered(s: &WinStore<Pinned>) -> Inbox<WinStore<Pinned>> {
     inbox
 }
 
-fn deliver(inbox: &mut Inbox<WinStore<Pinned>>, id: u16, body: Vec<u8>) {
-    let types = local::table(Dir::JdvdToAgent);
-    let ty = types.iter().find(|t| t.id == id).expect("the type");
+fn deliver(inbox: &mut UploadReceiver<WinStore<Pinned>>, id: u16, body: Vec<u8>) {
+    let ty = local_type(LocalDirection::JdvdToAgent, id);
     inbox.on_jdvd(&Message { ty, body });
 }
 
 /// The reason of the cancel `inbox` sends next.
-fn cancelled(inbox: &mut Inbox<WinStore<Pinned>>) -> String {
+fn cancelled(inbox: &mut UploadReceiver<WinStore<Pinned>>) -> String {
     let (ty, body) = inbox.next_out().expect("an answer");
     assert_eq!(ty, FILE_CANCEL);
     FileCancel::decode(&body).expect("a cancel").reason
@@ -189,7 +190,7 @@ fn a_disk_full_write_is_no_space() {
         assert_eq!(inbox.next_out().map(|m| m.0), Some(FILE_ACCEPT));
         let (id, offset, data) = (1, 0, jdv_proto::control::Bstr(b"hello".to_vec()));
         let chunk = file::FileChunk { id, offset, data };
-        deliver(&mut inbox, crate::files::FILE_CHUNK, chunk.encode());
+        deliver(&mut inbox, FILE_CHUNK, chunk.encode());
         assert_eq!(cancelled(&mut inbox), file::NO_SPACE, "code {code}");
         assert_eq!((count(&s, ["remove"]), live(&s)), ([1], false));
     }
