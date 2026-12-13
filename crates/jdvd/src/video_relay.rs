@@ -8,8 +8,9 @@
 use std::collections::VecDeque;
 
 use jdv_proto::control::{Control, KeyframeRequest as ClientRequest};
+use jdv_proto::geometry::Region;
 use jdv_proto::local::{self, Monitor};
-use jdv_proto::media::{Codec, KeyframeRequest, Region, VideoFrame};
+use jdv_proto::media::{Codec, KeyframeRequest, VideoFrame};
 use jdv_proto::{channel, local_channel, message_type};
 use jdv_transport::ServerConnection;
 use jdv_transport::slots::SendVideo;
@@ -41,11 +42,6 @@ pub struct Video {
 
 /// A client's `frame_ack` is relayed only for one of the last this many frames sent.
 const ACK_WINDOW: usize = 256;
-
-fn inside(r: &Region, m: &Monitor) -> bool {
-    let u = u32::from;
-    u(r.x) + u(r.w) <= m.w && u(r.y) + u(r.h) <= m.h
-}
 
 impl Video {
     /// A `start` with `codec`: every monitor waits for a keyframe and every request ends.
@@ -88,7 +84,7 @@ impl Video {
         if f.regions.len() > MAX_REGIONS {
             return Err(ChannelError::Video("region_count"));
         }
-        if !f.regions.iter().all(|r| inside(r, m)) {
+        if !f.regions.iter().all(|r| Region::fits_within(r, m.w, m.h)) {
             return Err(ChannelError::Video("region"));
         }
         if Some(f.codec) != self.codec {

@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 
 use jdv_proto::control::{Control, TileAck};
+use jdv_proto::geometry::Region;
 use jdv_proto::local::{self, Monitor};
 use jdv_proto::tiles::Tile;
 use jdv_proto::{channel, local_channel, message_type};
@@ -124,8 +125,13 @@ impl Tiles {
             .iter()
             .find(|m| m.id == t.monitor_id)
             .ok_or(ChannelError::Tile("monitor_id"))?;
-        let u = u32::from;
-        if u(t.x) + u(t.w) > m.w || u(t.y) + u(t.h) > m.h {
+        let rect = Region {
+            x: t.x,
+            y: t.y,
+            w: t.w,
+            h: t.h,
+        };
+        if !rect.fits_within(m.w, m.h) {
             return Err(ChannelError::Tile("rect"));
         }
         if self.frame_dropped(t.frame_seq) {
