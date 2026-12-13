@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 struct Fake {
     next: Cell<u32>,
     live: RefCell<Vec<u32>>,
-    queued: RefCell<Vec<Rect>>,
+    queued: RefCell<Vec<DamageRect>>,
     read: Cell<usize>,
 }
 impl DamageConn for Fake {
@@ -29,20 +29,20 @@ impl DamageConn for Fake {
     fn subtract(&self, _id: u32) -> Result<()> {
         Ok(())
     }
-    fn poll_rects(&self, _id: u32) -> Result<Vec<Rect>> {
+    fn poll_rects(&self, _id: u32) -> Result<Vec<DamageRect>> {
         let out = std::mem::take(&mut *self.queued.borrow_mut());
         self.read.set(self.read.get() + out.len());
         Ok(out)
     }
 }
 
-const FULL: Rect = Rect {
+const FULL: DamageRect = DamageRect {
     x: 0,
     y: 0,
     w: 320,
     h: 200,
 };
-const SMALL: Rect = Rect {
+const SMALL: DamageRect = DamageRect {
     x: 1,
     y: 2,
     w: 3,
@@ -265,7 +265,7 @@ fn captures_pixels_and_damage() {
     assert_eq!(first.bgra.len(), 320 * 200 * 4);
     assert_eq!(
         first.damage,
-        vec![Rect {
+        vec![DamageRect {
             x: 0,
             y: 0,
             w: 320,

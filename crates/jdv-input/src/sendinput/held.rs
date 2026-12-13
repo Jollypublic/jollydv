@@ -5,12 +5,12 @@
 //! injector so that detach, supersede, `pause`, a change of input desktop, end-of-file on the
 //! channel and agent start can release all of it with [`Held::release_all`].
 
-use super::scancode::{Key, lookup};
+use super::scancode::{InjectedKey, lookup};
 
 /// One key or pointer button, as the injector sends it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Input {
-    Key(Key),
+    Key(InjectedKey),
     /// A protocol button (0 primary, 1 middle, 2 secondary, 3 and up extra).
     Button(u8),
 }
