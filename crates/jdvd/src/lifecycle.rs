@@ -13,6 +13,7 @@ use jdv_platform_win::leave::Event;
 use jdv_proto::control::{self as ctl, Control, ErrorCode};
 use jdv_proto::file_quota::QuotaLimits;
 use jdv_proto::media::Codec;
+use jdv_proto::{channel, message_type};
 use jdv_transport::ws::CloseReason;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -20,7 +21,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use crate::agent_relay::{AgentChannel, ChannelError, QUEUE_STALL};
 use crate::auth::Authed;
 use crate::handshake::{Negotiated, is_logout, log_out, refuse};
-use crate::liveness::{Client, TYPE_CLOCK};
+use crate::liveness::Client;
 use crate::sessions::{Attached, End, Ending, Exited, Gone, Platform, Registry, Tick, superseded};
 use crate::win_supervise::Leaving;
 
@@ -141,8 +142,8 @@ async fn attach_one<C: Client>(
             // The wait for an agent may outlast the 10 s, so the `clock` answers are read. `bye logout` signs
             // out as it does before an attach; nothing else has an agent to go to.
             m = ws.recv(), if waiting.load(Relaxed) => match m {
-                Ok(Some(m)) if (m.header.channel, m.header.message_type) == (0, TYPE_CLOCK) => {
-                    let _ = n.authed.liveness.answered(TYPE_CLOCK, &m.body);
+                Ok(Some(m)) if (m.header.channel, m.header.message_type) == (channel::CONTROL, message_type::CLOCK_SYNC) => {
+                    let _ = n.authed.liveness.answered(message_type::CLOCK_SYNC, &m.body);
                 }
                 Ok(Some(m)) if is_logout(m.header.channel, m.header.message_type, &m.body) => {
                     left(&mut a.leaving, Event::ByeLogout);
@@ -367,7 +368,7 @@ fn bye<C: Client>(ws: &C, reason: &str) {
     let body = ctl::Bye {
         reason: reason.into(),
     };
-    let _ = ws.send(crate::auth::frame(0x000F, &body.encode()));
+    let _ = ws.send(crate::auth::frame(message_type::BYE, &body.encode()));
     ws.close(CloseReason::Normal);
 }
 

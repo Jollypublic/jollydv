@@ -23,7 +23,6 @@ use tokio::task::JoinHandle;
 
 use crate::win_lock::Reads;
 
-pub(crate) use jdv_proto::message_type::CONSOLE_STATE;
 const LOG: &str = "jdv::console";
 /// `input_desktop`'s rate: at most this many a second.
 const RATE: u32 = 30;

@@ -320,7 +320,7 @@ async fn dispatch_drops_what_has_no_handler_yet() {
     // Agent `audio` and `audio_state` too: the relay's checks run on them,
     // but nothing is forwarded or counted outside an open epoch.
     let a = msg(
-        AUDIO,
+        message_type::AUDIO,
         &[&1u64.to_le_bytes()[..], &[0; 8], &[1, 0, 7]].concat(),
     );
     for m in [frame(3), t, a, msg(AUDIO_STATE, &[1]), layout2()] {
@@ -456,7 +456,7 @@ async fn to_client(client: &mut Ws) -> Option<(u16, Vec<u8>)> {
     let next = async {
         loop {
             let m = client.recv().await.ok()??;
-            if ![TYPE_LAYOUT, message_type::STATS].contains(&m.header.message_type) {
+            if ![message_type::LAYOUT, message_type::STATS].contains(&m.header.message_type) {
                 return Some((m.header.message_type, m.body));
             }
         }
@@ -580,7 +580,7 @@ async fn the_agents_clipboard_before_started_is_not_relayed() {
 async fn a_clipboard_fault_is_an_error_that_ends_neither_the_link_nor_the_session() {
     let (mut ch, mut agent) = clip_open().await;
     let (mut server, mut client) = authed_pair().await;
-    let too_large = (crate::auth::TYPE_ERROR, Some(ErrorCode::TooLarge));
+    let too_large = (message_type::ERROR, Some(ErrorCode::TooLarge));
     let error = |(ty, b): (u16, Vec<u8>)| (ty, Error::decode(&b).ok().map(|e| e.code));
     during(&mut ch, &mut server, async {
         // Data past the size the offer declared is dropped, with `error`.
@@ -792,7 +792,7 @@ async fn killable(first: &[Vec<u8>]) -> (AgentChannel, DuplexStream, Arc<AtomicB
 
 async fn expect_fatal_messages(client: &mut Ws) {
     let m = client.recv().await.unwrap().unwrap();
-    assert_eq!(m.header.message_type, crate::auth::TYPE_ERROR);
+    assert_eq!(m.header.message_type, message_type::ERROR);
     assert_eq!(Error::decode(&m.body).unwrap().code, ErrorCode::Internal);
     let m = client.recv().await.unwrap().unwrap();
     assert_eq!(m.header.message_type, message_type::BYE);
@@ -882,7 +882,7 @@ async fn a_console_hosts_next_agent_numbers_on_from_the_bases() {
     assert_eq!(r, Err(ChannelError::Video("frame_seq")));
     assert!(killed.load(SeqCst) && !ch.runs() && ch.violated());
     let got = drain(&mut client).await;
-    let error = |m: &jdv_transport::Incoming| m.header.message_type == crate::auth::TYPE_ERROR;
+    let error = |m: &jdv_transport::Incoming| m.header.message_type == message_type::ERROR;
     assert!(!got.is_empty() && !got.iter().any(error));
 }
 
@@ -1072,7 +1072,7 @@ async fn recv_media(client: &mut Ws) -> jdv_transport::Incoming {
 
 async fn recv_layout(client: &mut Ws) -> Layout {
     let m = recv_media(client).await;
-    assert_eq!(m.header.message_type, TYPE_LAYOUT);
+    assert_eq!(m.header.message_type, message_type::LAYOUT);
     Layout::decode(&m.body).unwrap()
 }
 
@@ -1093,12 +1093,12 @@ fn key(frame_seq: u64, monitor_id: u16, n: usize, w: u16) -> Vec<u8> {
         }],
         payload: &payload,
     };
-    msg(VIDEO_FRAME, &f.encode().unwrap())
+    msg(message_type::VIDEO_FRAME, &f.encode().unwrap())
 }
 
 async fn recv_seq(client: &mut Ws) -> u64 {
     let m = recv_media(client).await;
-    assert_eq!(m.header.message_type, VIDEO_FRAME);
+    assert_eq!(m.header.message_type, message_type::VIDEO_FRAME);
     VideoFrame::decode(&m.body).unwrap().frame_seq
 }
 
@@ -1241,7 +1241,7 @@ async fn a_frame_at_a_report_over_the_rate_waits_for_its_layout() {
     let mut last = 0;
     while let Ok(m) = timeout(Duration::from_millis(1), client.recv()).await {
         let m = m.unwrap().unwrap();
-        assert_eq!(m.header.message_type, TYPE_LAYOUT);
+        assert_eq!(m.header.message_type, message_type::LAYOUT);
         last = Layout::decode(&m.body).unwrap().monitors[0].w;
     }
     assert_eq!(last, 1010);
@@ -1336,7 +1336,7 @@ async fn answers_keep_it_open_and_a_malformed_one_gets_bad_message() {
     let got = drain(&mut client).await;
     let mut errors = got
         .iter()
-        .filter(|m| m.header.message_type == crate::auth::TYPE_ERROR);
+        .filter(|m| m.header.message_type == message_type::ERROR);
     let e = Error::decode(&errors.next().unwrap().body).unwrap();
     assert_eq!((e.code, errors.next()), (ErrorCode::BadMessage, None));
 }
@@ -1424,7 +1424,7 @@ async fn relay_frames(ch: &mut AgentChannel, server: &mut Ws, client: &mut Ws, l
     let until = async {
         loop {
             let m = recv_media(client).await;
-            if m.header.message_type == VIDEO_FRAME
+            if m.header.message_type == message_type::VIDEO_FRAME
                 && VideoFrame::decode(&m.body).unwrap().frame_seq == last
             {
                 return;
@@ -1525,7 +1525,7 @@ async fn one_ack_per_sent_frame_a_repeat_and_a_dropped_frames_ack_dropped() {
     let k = key(1, 0, 1, 1);
     let mut delta = VideoFrame::decode(&k[HEADER_LEN..]).unwrap();
     delta.keyframe = false;
-    let delta = msg(VIDEO_FRAME, &delta.encode().unwrap());
+    let delta = msg(message_type::VIDEO_FRAME, &delta.encode().unwrap());
     for f in [delta, key(2, 0, 1, 1), key(3, 0, 1, 1)] {
         agent.write_all(&f).await.unwrap();
     }
@@ -1669,7 +1669,7 @@ async fn ack_batches(
     let got = drain(client).await;
     let mut errors = got
         .iter()
-        .filter(|m| m.header.message_type == crate::auth::TYPE_ERROR);
+        .filter(|m| m.header.message_type == message_type::ERROR);
     let e = Error::decode(&errors.next().unwrap().body).unwrap();
     assert_eq!((e.code, errors.next()), (ErrorCode::BadMessage, None));
     true
@@ -1850,7 +1850,7 @@ async fn console_state_follows_the_layout_with_what_a_lock_wait_read() {
     let (mut server, mut client) = authed_pair().await;
     let script = async {
         let first = client.recv().await.unwrap().unwrap();
-        assert_eq!(first.header.message_type, TYPE_LAYOUT);
+        assert_eq!(first.header.message_type, message_type::LAYOUT);
         let (ty, b) = to_client(&mut client).await.unwrap();
         let s = ConsoleState::decode(&b).unwrap();
         let want = (
@@ -2811,7 +2811,7 @@ async fn a_malformed_resize_request_ack_or_bye_is_bad_message() {
             let got = drain(&mut client).await;
             let e = got
                 .iter()
-                .find(|m| m.header.message_type == crate::auth::TYPE_ERROR)
+                .find(|m| m.header.message_type == message_type::ERROR)
                 .unwrap();
             assert_eq!(Error::decode(&e.body).unwrap().code, ErrorCode::BadMessage);
             let mut b = [0u8; 1];
@@ -2860,7 +2860,7 @@ async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
         (message_type::HELLO, "proto", &text[..]),
         (message_type::SESSION_SELECT, "role", &[0x01][..]),
         (message_type::STATS, "rtt_us", &text[..]),
-        (crate::auth::TYPE_ERROR, "code", &[0x01][..]),
+        (message_type::ERROR, "code", &[0x01][..]),
     ];
     for (ty, key, wrong) in cases {
         for body in bad_bodies(key, wrong) {
@@ -2875,7 +2875,7 @@ async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
             let got = drain(&mut client).await;
             let e = got
                 .iter()
-                .find(|m| m.header.message_type == crate::auth::TYPE_ERROR)
+                .find(|m| m.header.message_type == message_type::ERROR)
                 .unwrap();
             assert_eq!(Error::decode(&e.body).unwrap().code, ErrorCode::BadMessage);
             let mut b = [0u8; 1];
@@ -2910,7 +2910,7 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
         (message_type::HELLO, hello.encode()),
         (message_type::SESSION_SELECT, sel.encode()),
         (message_type::STATS, Stats::default().encode()),
-        (crate::auth::TYPE_ERROR, err.encode()),
+        (message_type::ERROR, err.encode()),
     ];
     for (ty, body) in bodies {
         client.send(cmsg(0, ty, true, &body)).unwrap();
@@ -3043,7 +3043,7 @@ fn abody(seq: u64, flags: u8) -> Vec<u8> {
 /// before the marker.
 async fn heard(agent: &mut DuplexStream, client: &mut Ws, seqs: &[u64]) -> Vec<(u8, u64, u8)> {
     for &s in seqs {
-        put(agent, AUDIO, &abody(s, 0xFF)).await;
+        put(agent, message_type::AUDIO, &abody(s, 0xFF)).await;
     }
     put(agent, CLIPBOARD_OFFER, &offer(2, 1)).await;
     let mut got = vec![];
@@ -3052,7 +3052,9 @@ async fn heard(agent: &mut DuplexStream, client: &mut Ws, seqs: &[u64]) -> Vec<(
             let m = client.recv().await.ok()??;
             let (h, b) = (m.header, m.body);
             match h.message_type {
-                AUDIO => got.push((h.channel, Audio::decode(&b).unwrap().audio_seq, b[17])),
+                message_type::AUDIO => {
+                    got.push((h.channel, Audio::decode(&b).unwrap().audio_seq, b[17]))
+                }
                 CLIPBOARD_OFFER => return Some(()),
                 _ => {} // `layout`, `stats`
             }
@@ -3128,13 +3130,13 @@ async fn a_non_increasing_seq_or_an_empty_payload_ends_the_session_even_while_of
         let (mut ch, mut agent) = audio_open(true, true).await;
         let (mut server, mut client) = authed_pair().await;
         for b in &bodies {
-            put(&mut agent, AUDIO, b).await;
+            put(&mut agent, message_type::AUDIO, b).await;
         }
         let r = timeout(WAIT, ch.attach(&mut server, &mut quiet())).await;
         assert_eq!(r, Ok(Err(ChannelError::Audio(why))), "{why}");
         assert_eq!(to_agent(&mut agent).await.unwrap().0, SHUTDOWN);
         let first = client.recv().await.unwrap().unwrap();
-        assert_eq!(first.header.message_type, TYPE_LAYOUT); // the attach's, before any media
+        assert_eq!(first.header.message_type, message_type::LAYOUT); // the attach's, before any media
         expect_fatal_messages(&mut client).await;
     }
 }
@@ -3157,10 +3159,10 @@ async fn a_refused_audio_send_is_counted_as_a_drop_and_changes_nothing_else() {
     assert_eq!(ch.audio.client_request(true), Some(true));
     let client = Refusing::new(1);
     for s in [1, 2] {
-        put(&mut agent, AUDIO, &abody(s, 0)).await;
+        put(&mut agent, message_type::AUDIO, &abody(s, 0)).await;
         let m = loop {
             let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
-            if m.ty.id == AUDIO {
+            if m.ty.id == message_type::AUDIO {
                 break m;
             }
         };
@@ -3170,7 +3172,12 @@ async fn a_refused_audio_send_is_counted_as_a_drop_and_changes_nothing_else() {
     let sent = &client.0.lock().unwrap().1;
     assert_eq!(
         sent[..],
-        [local::encode_message(AUDIO, 7, false, &abody(2, 0))]
+        [local::encode_message(
+            message_type::AUDIO,
+            7,
+            false,
+            &abody(2, 0)
+        )]
     );
 }
 
@@ -3182,7 +3189,10 @@ async fn feed<C: Session>(
     seqs: std::ops::RangeInclusive<u64>,
 ) {
     for s in seqs {
-        agent.write_all(&msg(AUDIO, &abody(s, 0))).await.unwrap();
+        agent
+            .write_all(&msg(message_type::AUDIO, &abody(s, 0)))
+            .await
+            .unwrap();
         let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
         ch.on_agent_audio(&m, client).unwrap();
     }
@@ -3271,15 +3281,22 @@ async fn a_video_frame_and_a_control_message_queued_with_the_packets_keep_their_
         detail: None,
     };
     server
-        .send(crate::auth::frame(crate::auth::TYPE_ERROR, &e.encode()))
+        .send(crate::auth::frame(message_type::ERROR, &e.encode()))
         .unwrap();
-    for m in [msg(AUDIO, &abody(1, 0)), msg(AUDIO, &abody(2, 0)), frame(3)] {
+    for m in [
+        msg(message_type::AUDIO, &abody(1, 0)),
+        msg(message_type::AUDIO, &abody(2, 0)),
+        frame(3),
+    ] {
         agent.write_all(&m).await.unwrap();
     }
-    agent.write_all(&msg(AUDIO, &abody(3, 0))).await.unwrap();
+    agent
+        .write_all(&msg(message_type::AUDIO, &abody(3, 0)))
+        .await
+        .unwrap();
     for _ in 0..4 {
         let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
-        if m.ty.id == AUDIO {
+        if m.ty.id == message_type::AUDIO {
             ch.on_agent_audio(&m, &server).unwrap();
         } else {
             ch.on_video_frame(&m, &server).await.unwrap();
@@ -3294,8 +3311,18 @@ async fn a_video_frame_and_a_control_message_queued_with_the_packets_keep_their_
             .unwrap();
         got.push(m.header.message_type);
     }
-    let (l, e) = (TYPE_LAYOUT, crate::auth::TYPE_ERROR);
-    assert_eq!(got, [l, VIDEO_FRAME, e, AUDIO, AUDIO, AUDIO]);
+    let (l, e) = (message_type::LAYOUT, message_type::ERROR);
+    assert_eq!(
+        got,
+        [
+            l,
+            message_type::VIDEO_FRAME,
+            e,
+            message_type::AUDIO,
+            message_type::AUDIO,
+            message_type::AUDIO
+        ]
+    );
     assert_eq!(server.close_reason(), None);
 }
 
@@ -3386,7 +3413,10 @@ async fn audio_drops_counts_an_overflow_of_the_clients_queue() {
     );
     ch.barrier(&c, true).await;
     for s in 1..=12 {
-        agent.write_all(&msg(AUDIO, &abody(s, 0))).await.unwrap();
+        agent
+            .write_all(&msg(message_type::AUDIO, &abody(s, 0)))
+            .await
+            .unwrap();
         let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
         ch.on_agent_audio(&m, &c).unwrap();
     }

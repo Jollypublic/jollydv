@@ -67,9 +67,6 @@ const PROTO: u64 = 1;
 const STARTUP: Duration = Duration::from_secs(10);
 const READY: u16 = 0x7F07;
 const LAYOUT_REPORT: u16 = 0x7F10;
-const VIDEO_FRAME: u16 = 0x0100;
-const TILE: u16 = 0x0200;
-const CURSOR: u16 = 0x000B;
 const STARTED: u16 = 0x7F08;
 const ACK: u16 = 0x7F05;
 const BACKPRESSURE: u16 = local::BACKPRESSURE;
@@ -77,7 +74,6 @@ const START: u16 = 0x7F01;
 const PAUSE: u16 = 0x7F02;
 const SHUTDOWN: u16 = 0x7F03;
 pub(crate) const CLIENT_ALIVE: u16 = 0x7F0A;
-const TYPE_LAYOUT: u16 = 0x0006;
 /// At most this many changed `layout`s are written in any [`LAYOUT_WINDOW`] (§2, §3).
 const LAYOUT_RATE: usize = 10;
 const LAYOUT_WINDOW: Duration = Duration::from_secs(1);
@@ -91,7 +87,6 @@ const IGNORED_WINDOW: Duration = Duration::from_secs(1);
 pub(crate) const QUEUE_LIMIT: usize = 1 << 20;
 /// A queue full for this long is an agent failure (§2).
 pub(crate) const QUEUE_STALL: Duration = Duration::from_secs(10);
-const AUDIO: u16 = 0x0600;
 const AUDIO_STATE: u16 = 0x7F12;
 const AUDIO_ON: u16 = 0x7F0B;
 const INPUT_DESKTOP: u16 = 0x7F13;
@@ -231,10 +226,10 @@ fn reencode(id: u16, b: &[u8]) -> Result<Vec<u8>, ChannelError> {
         INPUT_DESKTOP => InputDesktop::decode(b).map_err(bad)?.encode(),
         // Windows host only: windows/lock.rs reads it during a leave's lock; an attach drops it.
         0x7F14 => local::LockResult::decode(b).map_err(bad)?.encode(),
-        0x000B => Cursor::decode(b).map_err(bad)?.encode(),
-        0x0400 => ClipOffer::decode(b).map_err(clip_bad)?.encode(),
-        0x0401 => ClipRequest::decode(b).map_err(clip_bad)?.encode(),
-        0x0402 => ClipData::decode(b).map_err(clip_bad)?.encode(),
+        message_type::CURSOR => Cursor::decode(b).map_err(bad)?.encode(),
+        message_type::CLIPBOARD_OFFER => ClipOffer::decode(b).map_err(clip_bad)?.encode(),
+        message_type::CLIPBOARD_REQUEST => ClipRequest::decode(b).map_err(clip_bad)?.encode(),
+        message_type::CLIPBOARD_DATA => ClipData::decode(b).map_err(clip_bad)?.encode(),
         message_type::FILE_OFFER => FileOffer::decode(b).map_err(bad)?.encode(),
         message_type::FILE_ACCEPT => FileAccept::decode(b).map_err(bad)?.encode(),
         message_type::FILE_CHUNK => FileChunk::decode(b).map_err(bad)?.encode(),
@@ -330,7 +325,7 @@ fn bad_message<C: Session>(client: &C, why: &'static str) {
         code: ErrorCode::BadMessage,
         detail: None,
     };
-    let _ = client.send(crate::auth::frame(crate::auth::TYPE_ERROR, &body.encode()));
+    let _ = client.send(crate::auth::frame(message_type::ERROR, &body.encode()));
     client.close(CloseReason::BadMessage);
 }
 
@@ -906,19 +901,19 @@ impl AgentChannel {
                 },
                 m = self.checked() => {
                     let m = m?;
-                    if m.ty.id == VIDEO_FRAME {
+                    if m.ty.id == message_type::VIDEO_FRAME {
                         // Checked whether dropped or not; outside an open epoch, dropped (§2).
                         self.on_video_frame(&m, client).await?;
-                    } else if m.ty.id == TILE {
+                    } else if m.ty.id == message_type::TILE {
                         let ms = self.layout.as_ref().map_or(&[][..], |l| &l.monitors[..]);
                         let last = self.video.last().map(|(seq, _)| seq);
                         let open = self.open.is_some();
                         self.tiles.on_tile(&m.body, open, last, ms, &self.written, client)?;
-                    } else if m.ty.id == CURSOR
+                    } else if m.ty.id == message_type::CURSOR
                         && let Some(b) =
                             self.cursor.on_cursor(&m.body, self.open.is_some(), Instant::now())?
                     {
-                        drop(client.send(crate::auth::frame(CURSOR, &b)));
+                        drop(client.send(crate::auth::frame(message_type::CURSOR, &b)));
                     } else if CLIP.contains(&m.ty.id) {
                         self.on_agent_clip(&m, client)?;
                     } else if FILE.contains(&m.ty.id) {
@@ -927,7 +922,7 @@ impl AgentChannel {
                         if !self.on_file(client, acts).await? {
                             return Ok(());
                         }
-                    } else if m.ty.id == AUDIO {
+                    } else if m.ty.id == message_type::AUDIO {
                         self.on_agent_audio(&m, client)?;
                     } else if m.ty.id == AUDIO_STATE {
                         self.on_agent_audio_state(&m)?;
@@ -1069,7 +1064,7 @@ impl AgentChannel {
             kind: SessionKind::Virtual,
             monitors: monitors.collect(),
         };
-        let _ = client.send(crate::auth::frame(TYPE_LAYOUT, &layout.encode()));
+        let _ = client.send(crate::auth::frame(message_type::LAYOUT, &layout.encode()));
         l.monitors.clone()
     }
 
@@ -1244,7 +1239,7 @@ impl AgentChannel {
             .as_mut()
             .and_then(crate::win_console::Watch::message)
         {
-            drop(client.send(crate::auth::frame(crate::win_console::CONSOLE_STATE, &b)));
+            drop(client.send(crate::auth::frame(message_type::CONSOLE_STATE, &b)));
         }
     }
 
@@ -1280,7 +1275,7 @@ impl AgentChannel {
             let _ = self.tx.send(m);
         }
         if let Some(b) = self.cursor.on_deadline(now) {
-            drop(client.send(crate::auth::frame(CURSOR, &b)));
+            drop(client.send(crate::auth::frame(message_type::CURSOR, &b)));
         }
         if now < self.stats_due {
             return;
@@ -1362,7 +1357,7 @@ impl AgentChannel {
             }
             Out::Error(code) => {
                 let e = Error { code, detail: None };
-                let _ = client.send(crate::auth::frame(crate::auth::TYPE_ERROR, &e.encode()));
+                let _ = client.send(crate::auth::frame(message_type::ERROR, &e.encode()));
             }
             Out::Drop => {}
             Out::Body | Out::Bad => {
@@ -1530,7 +1525,12 @@ impl AgentChannel {
             Outcome::Drop => {}
             Outcome::Forward(b) => {
                 if client
-                    .send(local::encode_message(AUDIO, 7, false, &b))
+                    .send(local::encode_message(
+                        message_type::AUDIO,
+                        channel::AUDIO,
+                        false,
+                        &b,
+                    ))
                     .is_err()
                 {
                     self.audio_drops += 1;
@@ -1607,7 +1607,7 @@ pub(crate) fn end_fatal<C: Session>(client: &C) {
         code: ErrorCode::Internal,
         detail: None,
     };
-    let _ = client.send(crate::auth::frame(crate::auth::TYPE_ERROR, &e.encode()));
+    let _ = client.send(crate::auth::frame(message_type::ERROR, &e.encode()));
     let bye = Bye {
         reason: "shutdown".into(),
     };
