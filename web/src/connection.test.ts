@@ -1,10 +1,10 @@
-// Mock-WebSocket tests for session.ts.
+// Mock-WebSocket tests for connection.ts.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, HEADER_LEN, decodeHeader, encodeMessage, type Codec } from "./proto.ts";
-import { Session, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken } from "./connection.ts";
-import type { Transport, Wire } from "./transport.ts";
+import { Connection, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken } from "./connection.ts";
+import type { TransportKind, Transport } from "./transport.ts";
 
 const TOKEN = Buffer.alloc(32, 7).toString("base64url");
 const T = { auth_ok: 2, welcome: 4, layout: 6, clock: 8, stats: 9, error: 0xe, bye: 0xf };
@@ -39,7 +39,7 @@ function setup(codecs: Codec[] = ["vp9", "h264"]) {
   };
   let t = 1000;
   let url = "";
-  const s = new Session({
+  const s = new Connection({
     url: "wss://desk.example:8443/ws", codecs, token: TOKEN, storage, maxRes: [1920, 1080], now: () => t++,
     ws: (u) => ((url = u), ws as unknown as WebSocket),
   });
@@ -65,7 +65,7 @@ test("console_state is kept, listened to, and a bad one is counted without endin
   const seen: unknown[] = [];
   const ws = new MockWs();
   const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
-  const s = new Session({
+  const s = new Connection({
     url: "wss://desk.example:8443/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1920, 1080],
     ws: () => ws as unknown as WebSocket, onConsoleState: (c) => seen.push(c),
   });
@@ -211,9 +211,9 @@ test("logout sends bye logout on its socket after auth_ok, never before or after
 
 test("logout is true only with nothing buffered and a message within 3000 ms; the bye is always sent", () => {
   for (const [buffered, ago, want] of [[0, 100, true], [1, 100, false], [0, 3001, false]] as const) {
-    const wire = new FakeWire("websocket");
+    const wire = new FakeTransport("websocket");
     let t = 0;
-    const s = new Session({
+    const s = new Connection({
       url: "wss://x/ws", codecs: ["vp9"], token: TOKEN, storage: { getItem: () => null, setItem() {}, removeItem() {} },
       maxRes: [1, 1], ws: () => { throw new Error("no socket"); }, wire: () => wire, now: () => t,
     });
@@ -324,7 +324,7 @@ test("onRaw sees every message in order, even malformed ones; sendRaw writes the
   const store = new Map<string, string>();
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
   const raw: Uint8Array[] = [];
-  const s = new Session({
+  const s = new Connection({
     url: "wss://x/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1, 1],
     ws: () => ws as unknown as WebSocket, onRaw: (m) => raw.push(m),
   });
@@ -344,24 +344,24 @@ test("onRaw sees every message in order, even malformed ones; sendRaw writes the
 });
 
 /** A fake wire: records what the session sends and lets the test drive its events. */
-class FakeWire implements Wire {
+class FakeTransport implements Transport {
   sent: Uint8Array[] = [];
   closed = false;
   buffered = 0;
   onopen?: () => void;
   onmessage?: (msg: Uint8Array) => void;
   onclose?: (error?: string) => void;
-  readonly transport: Transport;
-  constructor(transport: Transport) { this.transport = transport; }
+  readonly transport: TransportKind;
+  constructor(transport: TransportKind) { this.transport = transport; }
   send(msg: Uint8Array) { this.sent.push(msg); }
   close() { this.closed = true; this.onclose?.(); }
   recv(type: number, v: Value) { this.onmessage?.(encodeMessage(0, type, encode(v), FLAG_CBOR)); }
 }
 
-function onWire(transport: Transport) {
-  const wire = new FakeWire(transport);
+function onTransport(transport: TransportKind) {
+  const wire = new FakeTransport(transport);
   const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
-  const s = new Session({
+  const s = new Connection({
     url: "wss://x/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1, 1],
     ws: () => { throw new Error("the wire is used, not a socket"); }, wire: () => wire,
   });
@@ -371,7 +371,7 @@ function onWire(transport: Transport) {
 test("hello_names_the_wire", () => {
   assert.equal(setup().s.transport, "websocket");
   for (const transport of ["websocket", "webtransport"] as const) {
-    const { wire, s } = onWire(transport);
+    const { wire, s } = onTransport(transport);
     assert.equal(s.transport, transport);
     wire.onopen!();
     wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
@@ -382,7 +382,7 @@ test("hello_names_the_wire", () => {
 });
 
 test("a_custom_wire_is_used", async () => {
-  const { wire, s } = onWire("webtransport");
+  const { wire, s } = onTransport("webtransport");
   wire.onopen!();
   assert.equal(s.state, "authenticating");
   assert.deepEqual([decodeHeader(wire.sent[0]).type, wire.sent[0].length - HEADER_LEN], [1, 32]);
@@ -399,7 +399,7 @@ test("a_custom_wire_is_used", async () => {
   s.close();
   assert.equal(wire.closed, true);
 
-  const r = new FakeWire("webtransport");
+  const r = new FakeTransport("webtransport");
   const p = revokeToken({ url: "wss://x/ws", token: TOKEN, ws: () => { throw new Error("unused"); }, wire: () => r });
   r.onopen!();
   r.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });

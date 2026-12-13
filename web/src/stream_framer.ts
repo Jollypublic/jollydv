@@ -3,15 +3,15 @@
 // server-to-client direction and passes its shared vectors (stream_framing.json).
 import { HEADER_LEN } from "./proto.ts";
 
-export type FramerErrorCode = "bad_channel" | "too_large";
+export type StreamFramerErrorCode = "bad_channel" | "too_large";
 
-export class FramerError extends Error {
-  code: FramerErrorCode;
-  constructor(code: FramerErrorCode) { super(`jdv framer: ${code}`); this.code = code; }
+export class StreamFramerError extends Error {
+  code: StreamFramerErrorCode;
+  constructor(code: StreamFramerErrorCode) { super(`jdv framer: ${code}`); this.code = code; }
 }
 
-export interface Framer {
-  /** Takes the next bytes; returns the messages (header and body) now complete. Throws FramerError. */
+export interface StreamFramer {
+  /** Takes the next bytes; returns the messages (header and body) now complete. Throws StreamFramerError. */
   push(bytes: Uint8Array): Uint8Array[];
 }
 
@@ -21,15 +21,15 @@ export interface Framer {
  * limit (proto.ts's `maxBody(channel, "s2c")`); a header over it throws before any body byte is kept.
  * Holds at most one header and one body; after a throw every push throws the same error.
  */
-export function createFramer(mode: "live" | "bulk", maxBody: (channel: number) => number | undefined): Framer {
+export function createStreamFramer(mode: "live" | "bulk", maxBody: (channel: number) => number | undefined): StreamFramer {
   const head = new Uint8Array(HEADER_LEN);
   let headLen = 0;
   let msg: Uint8Array | undefined; // header and body of the message being filled
   let filled = 0;
   let bound: number | undefined;
-  let failed: FramerError | undefined;
+  let failed: StreamFramerError | undefined;
 
-  const fail = (code: FramerErrorCode): never => { throw (failed = new FramerError(code)); };
+  const fail = (code: StreamFramerErrorCode): never => { throw (failed = new StreamFramerError(code)); };
   const check = (): Uint8Array => {
     const channel = head[0];
     const length = new DataView(head.buffer).getUint32(4, true);

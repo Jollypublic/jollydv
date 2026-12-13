@@ -1,11 +1,11 @@
-// The wire under `Session`: send a message, the bytes not yet written, message and
-// close events, close. `wsWire` wraps a `WebSocket` with the behaviour session.ts had before the wire existed.
+// The transport under `Connection`: send a message, the bytes not yet written, message and
+// close events, close. `createWebSocketTransport` wraps a `WebSocket` with the behaviour connection.ts had before the transport existed.
 
 /** The transport's name, as `hello.transport` and the stats overlay give it. */
-export type Transport = "websocket" | "webtransport";
+export type TransportKind = "websocket" | "webtransport";
 
-export interface Wire {
-  readonly transport: Transport;
+export interface Transport {
+  readonly transport: TransportKind;
   /** Writes one whole protocol message. */
   send(msg: Uint8Array): void;
   /** Bytes sent but not yet on the wire. */
@@ -18,12 +18,12 @@ export interface Wire {
   onclose?: (error?: string) => void;
 }
 
-/** A `WebSocket` wire: binary messages only (a text message closes it), `bufferedAmount` as `buffered`. */
-export function wsWire(url: string, make: (url: string) => WebSocket = (u) => new WebSocket(u)): Wire {
+/** A `WebSocket` transport: binary messages only (a text message closes it), `bufferedAmount` as `buffered`. */
+export function createWebSocketTransport(url: string, make: (url: string) => WebSocket = (u) => new WebSocket(u)): Transport {
   const ws = make(url);
   ws.binaryType = "arraybuffer";
   let error: string | undefined;
-  const w: Wire = {
+  const w: Transport = {
     transport: "websocket",
     send: (msg) => ws.send(msg as Uint8Array<ArrayBuffer>),
     get buffered() { return ws.bufferedAmount; },

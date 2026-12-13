@@ -1,6 +1,6 @@
 // The page's input: keyboard with Keyboard Lock and the key menu, pointer and the
 // remote cursor, clipboard, resize and the stats overlay, attached once in main.ts's `mounted` hook.
-// Everything sends through `page.sendRaw`, which follows the current Session across reconnects.
+// Everything sends through `page.sendRaw`, which follows the current Connection across reconnects.
 import type { Value } from "./cbor.ts";
 import { HEADER_LEN, decodeHeader } from "./proto.ts";
 import type { PageEnv } from "./main.ts";
@@ -157,7 +157,7 @@ export function inputMounted(env: InputEnv) {
         }
         redraw();
       } else if (h.type === TYPE_STATS) {
-        queueMicrotask(refresh); // the Session stores it after the raw tap
+        queueMicrotask(refresh); // the Connection stores it after the raw tap
       }
     });
 

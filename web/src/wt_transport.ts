@@ -1,11 +1,11 @@
-// The WebTransport wire: channels 0 to 3 on one bidirectional live
-// stream (and the server's audio, channel 7; the page sends none), channels 4 and 5 each on a unidirectional stream per direction, every stream read through framer.ts.
-import { createFramer, FramerError, type Framer } from "./stream_framer.ts";
+// The WebTransport transport: channels 0 to 3 on one bidirectional live
+// stream (and the server's audio, channel 7; the page sends none), channels 4 and 5 each on a unidirectional stream per direction, every stream read through stream_framer.ts.
+import { createStreamFramer, StreamFramerError, type StreamFramer } from "./stream_framer.ts";
 import { maxBody } from "./proto.ts";
-import type { Wire } from "./transport.ts";
+import type { Transport } from "./transport.ts";
 
-/** A wire that also knows when bulk streams may be read: `allowBulk()` at the first `layout` (protocol §1). */
-export interface WtWire extends Wire {
+/** A transport that also knows when bulk streams may be read: `allowBulk()` at the first `layout` (protocol §1). */
+export interface WtTransport extends Transport {
   allowBulk(): void;
 }
 
@@ -20,7 +20,7 @@ const MAX_INCOMING_UNI = 2;
 const fromB64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const s2c = (channel: number) => maxBody(channel, "s2c");
 
-export function wtWire(url: string, { hashes, make = (u, o) => new WebTransport(u, o) }: WtOptions): WtWire {
+export function createWtTransport(url: string, { hashes, make = (u, o) => new WebTransport(u, o) }: WtOptions): WtTransport {
   const options: WebTransportOptions = hashes.length === 0 ? {} : {
     serverCertificateHashes: hashes.map((h) => ({ algorithm: "sha-256", value: fromB64url(h) })),
   };
@@ -51,12 +51,12 @@ export function wtWire(url: string, { hashes, make = (u, o) => new WebTransport(
     live?.cancel().catch(() => {}); // the live loop then ends and fires onclose
   };
   /** Delivers the whole messages in `chunk`; false once the wire is closing. */
-  const deliver = (f: Framer, chunk: Uint8Array): boolean => {
+  const deliver = (f: StreamFramer, chunk: Uint8Array): boolean => {
     let msgs: Uint8Array[];
     try {
       msgs = f.push(chunk);
     } catch (e) {
-      if (!(e instanceof FramerError)) throw e;
+      if (!(e instanceof StreamFramerError)) throw e;
       stop(e.message);
       return false;
     }
@@ -68,7 +68,7 @@ export function wtWire(url: string, { hashes, make = (u, o) => new WebTransport(
   };
 
   const readLive = async (r: ReadableStreamDefaultReader<Uint8Array>) => {
-    const f = createFramer("live", s2c);
+    const f = createStreamFramer("live", s2c);
     try {
       for (;;) {
         const { done, value } = await r.read();
@@ -81,7 +81,7 @@ export function wtWire(url: string, { hashes, make = (u, o) => new WebTransport(
   };
   const readBulk = async (s: ReadableStream<Uint8Array>) => {
     const r = s.getReader();
-    const f = createFramer("bulk", s2c);
+    const f = createStreamFramer("bulk", s2c);
     try {
       for (;;) {
         const { done, value } = await r.read();
@@ -117,7 +117,7 @@ export function wtWire(url: string, { hashes, make = (u, o) => new WebTransport(
   // A session that closes before the live stream ends (or before it opens) fires onclose after the live loop.
   t.closed.catch(() => {}).then(() => liveDone).then(end);
 
-  const w: WtWire = {
+  const w: WtTransport = {
     transport: "webtransport",
     send(msg) {
       if (closing) return;

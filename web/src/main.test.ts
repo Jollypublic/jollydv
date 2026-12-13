@@ -289,7 +289,7 @@ test("the hook counts painted frames and drawn tiles for the life of the page", 
   t.mock.timers.tick(5000);
   const ws = r.sockets[1];
   ws.up();
-  assert.deepEqual(hook(), [1, 1]); // a second Session keeps the counts
+  assert.deepEqual(hook(), [1, 1]); // a second Connection keeps the counts
   ws.recv(video(3, true));
   assert.deepEqual(hook(), [2, 1]);
 });

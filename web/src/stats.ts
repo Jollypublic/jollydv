@@ -2,7 +2,7 @@
 // overlay for the server's once-a-second `stats` (spec/protocol.md §4). Rendering only; no timers of its own.
 import { encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, encodeMessage } from "./proto.ts";
-import type { Transport } from "./transport.ts";
+import type { TransportKind } from "./transport.ts";
 
 export const RESIZE_DEBOUNCE_MS = 300;
 const TYPE_RESIZE = 0x0007;
@@ -31,7 +31,7 @@ const num = (v: unknown): v is number => typeof v === "number";
 const ms = (us: number) => `${+(us / 1000).toFixed(2)} ms`;
 
 /** One line per stats key present, in the protocol's order; unknown keys are ignored. */
-export function formatStats(s: Value | undefined, transport?: Transport): string[] {
+export function formatStats(s: Value | undefined, transport?: TransportKind): string[] {
   if (typeof s !== "object" || s === null || Array.isArray(s) || s instanceof Uint8Array) return ["no stats yet"];
   const o = s as { [k: string]: Value };
   const out: string[] = [];
@@ -55,7 +55,7 @@ export function createOverlay(doc: Document = document) {
     el,
     toggle() { el.hidden = !el.hidden; },
     /** `extra`: lines appended after the stats' (the audio lines). */
-    update(s: Value | undefined, transport?: Transport, extra: readonly string[] = []) {
+    update(s: Value | undefined, transport?: TransportKind, extra: readonly string[] = []) {
       if (!el.hidden) el.textContent = [...formatStats(s, transport), ...extra].join("\n");
     },
   };

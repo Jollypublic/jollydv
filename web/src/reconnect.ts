@@ -1,6 +1,6 @@
 // Browser reconnect: dead-link detection from server silence, backoff,
 // re-auth with the token from memory or sessionStorage, a keyframe gate for video and a reconnecting overlay.
-import { savedToken, type Options, type Session } from "./connection.ts";
+import { savedToken, type Options, type Connection } from "./connection.ts";
 
 export const SILENCE_MS = 3000;
 /** Server `error`s retried in a row; 30 s of `active` resets the count. */
@@ -36,12 +36,12 @@ export function overlay(doc: Document = document): (show: boolean, text?: string
   };
 }
 
-type Sess = Pick<Session, "state" | "close" | "notice">;
+type Sess = Pick<Connection, "state" | "close" | "notice">;
 type Hooks = Pick<Options, "token" | "onMessage" | "onClose">;
 
 export interface ReconnectOptions {
   storage: Options["storage"];
-  /** Creates a session for an attempt; it must pass `onMessage` and `onClose` on to `Session`. */
+  /** Creates a session for an attempt; it must pass `onMessage` and `onClose` on to `Connection`. */
   create: (hooks: Hooks) => Sess;
   token?: string;
   random?: () => number;
