@@ -1,7 +1,7 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use jdv_proto::frame::Dir as FDir;
-use jdv_proto::local::{AGENT_TO_JDVD, Monitor, encode_message};
+use jdv_proto::local_channel::{ReportedMonitor, encode_message};
 use jdv_transport::Transport;
 use jdv_transport::ws::WsTransport;
 use tokio::io::{DuplexStream, duplex};
@@ -66,15 +66,15 @@ fn module_has_no_filesystem_code() {
     }
 }
 
+/// A message from the agent; the other relays' tests use it too.
 pub(crate) fn msg(id: u16, body: &[u8]) -> Vec<u8> {
-    let t = AGENT_TO_JDVD.iter().find(|t| t.id == id).unwrap();
-    encode_message(id, t.channel, t.cbor, body)
+    jdv_proto::testing::local_message(LocalDirection::AgentToJdvd, id, body)
 }
 
 pub(crate) fn ready(proto: u64) -> Vec<u8> {
     let codecs = vec![Codec::H264, Codec::Vp9];
     msg(
-        READY,
+        local_channel::message_type::READY,
         &Ready {
             proto,
             codecs,
@@ -85,7 +85,7 @@ pub(crate) fn ready(proto: u64) -> Vec<u8> {
 }
 
 fn layout() -> LayoutReport {
-    let m = Monitor {
+    let m = ReportedMonitor {
         id: 0,
         w: 1920,
         h: 1080,
@@ -97,7 +97,10 @@ fn layout() -> LayoutReport {
 }
 
 pub(crate) fn report() -> Vec<u8> {
-    msg(LAYOUT_REPORT, &layout().encode())
+    msg(
+        local_channel::message_type::LAYOUT_REPORT,
+        &layout().encode(),
+    )
 }
 
 /// A VP9 keyframe for monitor 0 with `frame_seq` n and n payload bytes (`agent_video` checks frames).
@@ -147,7 +150,12 @@ async fn input_desktop_after_layout_report_is_accepted() {
         name: "Winlogon".into(),
     }
     .encode();
-    let (mut ch, _agent) = scripted(&[ready(1), report(), msg(INPUT_DESKTOP, &name)]).await;
+    let (mut ch, _agent) = scripted(&[
+        ready(1),
+        report(),
+        msg(local_channel::message_type::INPUT_DESKTOP, &name),
+    ])
+    .await;
     assert_eq!(ch.startup().await, Ok(()));
     assert_eq!(ch.next().await.expect("not fatal").body, name);
 }
@@ -204,7 +212,10 @@ async fn each_general_fatal_row_ends_the_channel() {
         ),
         (no_cbor, ChannelError::Frame(FrameError::FlagMismatch)),
         (too_long, ChannelError::Frame(FrameError::TooLarge)),
-        (msg(READY, &[0xff, 0xff]), ChannelError::Body),
+        (
+            msg(local_channel::message_type::READY, &[0xff, 0xff]),
+            ChannelError::Body,
+        ),
     ];
     for (bytes, want) in rows {
         let (mut ch, _agent) = scripted(&[bytes]).await;
@@ -242,7 +253,7 @@ fn hex_body(s: &str) -> Vec<u8> {
 }
 
 fn ready_bytes(body: &[u8]) -> Vec<u8> {
-    msg(READY, body)
+    msg(local_channel::message_type::READY, body)
 }
 
 #[tokio::test]
@@ -290,7 +301,7 @@ fn cmsg(channel: u8, id: u16, cbor: bool, body: &[u8]) -> Vec<u8> {
 fn layout2() -> Vec<u8> {
     let mut l = layout();
     l.monitors[0].w = 1280;
-    msg(LAYOUT_REPORT, &l.encode())
+    msg(local_channel::message_type::LAYOUT_REPORT, &l.encode())
 }
 
 async fn pump(ch: &mut AgentChannel, server: &mut Ws) -> bool {
@@ -320,13 +331,19 @@ async fn dispatch_drops_what_has_no_handler_yet() {
     // Agent `audio` and `audio_state` too: the relay's checks run on them,
     // but nothing is forwarded or counted outside an open epoch.
     let a = msg(
-        AUDIO,
+        message_type::AUDIO,
         &[&1u64.to_le_bytes()[..], &[0; 8], &[1, 0, 7]].concat(),
     );
-    for m in [frame(3), t, a, msg(AUDIO_STATE, &[1]), layout2()] {
+    for m in [
+        frame(3),
+        t,
+        a,
+        msg(local_channel::message_type::AUDIO_STATE, &[1]),
+        layout2(),
+    ] {
         agent.write_all(&m).await.unwrap();
     }
-    let kr = ctl::KeyframeRequest { monitor: 9 };
+    let kr = control::KeyframeRequest { monitor: 9 };
     client.send(cmsg(0, 0x0101, true, &kr.encode())).unwrap();
     client.send(cmsg(0, 0x0102, false, &[0; 12])).unwrap();
     assert!(pump(&mut ch, &mut server).await);
@@ -362,7 +379,7 @@ async fn bad_client_messages_end_only_the_connection() {
             panic!("no error message")
         };
         assert_eq!(&b[1..3], &0x000Eu16.to_le_bytes());
-        let e = Error::decode(&b[HEADER_LEN..]).unwrap();
+        let e = ErrorMessage::decode(&b[HEADER_LEN..]).unwrap();
         assert_eq!(e.code, ErrorCode::BadMessage);
     }
     // A text frame: a close with its own reason.
@@ -410,7 +427,10 @@ async fn an_attach_dropped_mid_relay_loses_nothing() {
     // The frames sent while no one was attached were read in order, then the layout.
     agent.write_all(&layout2()).await.unwrap();
     agent.write_all(&frame(6)).await.unwrap();
-    assert_eq!(ch.next().await.unwrap().ty.id, LAYOUT_REPORT);
+    assert_eq!(
+        ch.next().await.unwrap().ty.id,
+        local_channel::message_type::LAYOUT_REPORT
+    );
     assert_eq!(ch.next().await.unwrap().body, frame(6)[HEADER_LEN..]);
 }
 
@@ -429,8 +449,9 @@ async fn queued_messages_reach_the_agent() {
 // The clipboard relay's wiring. Each test authenticates its server (`authed_pair`), since
 // before `auth_done` the transport reads 78 bytes and then stays pending, which once hung a
 // test run; and every wait is bounded, on the paused clock.
+use crate::clipboard::MAX_TRANSFER;
 use crate::clipboard::tests::{data, offer, req};
-use crate::clipboard::{DATA, MAX_TRANSFER, OFFER, REQUEST};
+use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER, CLIPBOARD_REQUEST};
 const WAIT: Duration = Duration::from_secs(5);
 
 async fn clip_open() -> (AgentChannel, DuplexStream) {
@@ -455,7 +476,7 @@ async fn to_client(client: &mut Ws) -> Option<(u16, Vec<u8>)> {
     let next = async {
         loop {
             let m = client.recv().await.ok()??;
-            if ![TYPE_LAYOUT, TYPE_STATS].contains(&m.header.message_type) {
+            if ![message_type::LAYOUT, message_type::STATS].contains(&m.header.message_type) {
                 return Some((m.header.message_type, m.body));
             }
         }
@@ -484,7 +505,7 @@ async fn clipboard_relays_both_ways_in_both_orders_re_encoded() {
         let mime = vec!["image/png".into(), "TEXT/plain".into()];
         put(
             &mut agent,
-            OFFER,
+            CLIPBOARD_OFFER,
             &ClipOffer {
                 id: 2,
                 mime,
@@ -495,18 +516,21 @@ async fn clipboard_relays_both_ways_in_both_orders_re_encoded() {
         .await;
         let (ty, b) = to_client(&mut client).await.unwrap();
         let utf8 = vec!["text/plain;charset=utf-8".to_string()];
-        assert_eq!((ty, ClipOffer::decode(&b).unwrap().mime), (OFFER, utf8));
+        assert_eq!(
+            (ty, ClipOffer::decode(&b).unwrap().mime),
+            (CLIPBOARD_OFFER, utf8)
+        );
         // The paste path, then a request for the agent's offer.
         for (ty, body) in [
-            (OFFER, offer(1, 3)),
-            (DATA, data(1, 0, true, 3)),
-            (REQUEST, req(2)),
+            (CLIPBOARD_OFFER, offer(1, 3)),
+            (CLIPBOARD_DATA, data(1, 0, true, 3)),
+            (CLIPBOARD_REQUEST, req(2)),
         ] {
             client.send(cmsg(4, ty, true, &body)).unwrap();
             assert_eq!(to_agent(&mut agent).await.unwrap().0, ty);
         }
-        put(&mut agent, DATA, &data(2, 0, true, 2)).await;
-        assert_eq!(to_client(&mut client).await.unwrap().0, DATA);
+        put(&mut agent, CLIPBOARD_DATA, &data(2, 0, true, 2)).await;
+        assert_eq!(to_client(&mut client).await.unwrap().0, CLIPBOARD_DATA);
     })
     .await;
     assert_eq!(server.close_reason(), None);
@@ -518,11 +542,13 @@ async fn an_attach_dropped_mid_relay_leaves_no_clipboard_state() {
     let (mut ch, mut agent) = clip_open().await;
     let (mut server, mut client) = authed_pair().await;
     during(&mut ch, &mut server, async {
-        client.send(cmsg(4, OFFER, true, &offer(1, 6))).unwrap();
-        assert_eq!(to_agent(&mut agent).await.unwrap().0, OFFER);
-        put(&mut agent, OFFER, &offer(2, 6)).await;
-        put(&mut agent, DATA, &data(2, 0, false, 3)).await;
-        for ty in [OFFER, DATA] {
+        client
+            .send(cmsg(4, CLIPBOARD_OFFER, true, &offer(1, 6)))
+            .unwrap();
+        assert_eq!(to_agent(&mut agent).await.unwrap().0, CLIPBOARD_OFFER);
+        put(&mut agent, CLIPBOARD_OFFER, &offer(2, 6)).await;
+        put(&mut agent, CLIPBOARD_DATA, &data(2, 0, false, 3)).await;
+        for ty in [CLIPBOARD_OFFER, CLIPBOARD_DATA] {
             assert_eq!(to_client(&mut client).await.unwrap().0, ty);
         }
     })
@@ -531,18 +557,20 @@ async fn an_attach_dropped_mid_relay_leaves_no_clipboard_state() {
     during(&mut ch, &mut server, async {
         // The old client's offer and the agent's transfer to it are gone, then a marker.
         client
-            .send(cmsg(4, DATA, true, &data(1, 0, false, 3)))
+            .send(cmsg(4, CLIPBOARD_DATA, true, &data(1, 0, false, 3)))
             .unwrap();
-        client.send(cmsg(4, OFFER, true, &offer(3, 1))).unwrap();
+        client
+            .send(cmsg(4, CLIPBOARD_OFFER, true, &offer(3, 1)))
+            .unwrap();
         assert_eq!(
             offer_id(to_agent(&mut agent).await.unwrap()),
-            (OFFER, Some(3))
+            (CLIPBOARD_OFFER, Some(3))
         );
-        put(&mut agent, DATA, &data(2, 3, true, 3)).await;
-        put(&mut agent, OFFER, &offer(4, 1)).await;
+        put(&mut agent, CLIPBOARD_DATA, &data(2, 3, true, 3)).await;
+        put(&mut agent, CLIPBOARD_OFFER, &offer(4, 1)).await;
         assert_eq!(
             offer_id(to_client(&mut client).await.unwrap()),
-            (OFFER, Some(4))
+            (CLIPBOARD_OFFER, Some(4))
         );
     })
     .await;
@@ -553,16 +581,19 @@ async fn the_agents_clipboard_before_started_is_not_relayed() {
     // It belonged to the previous client.
     let (mut ch, mut agent) = started().await;
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
-    put(&mut agent, OFFER, &offer(2, 3)).await;
-    put(&mut agent, DATA, &data(2, 0, true, 3)).await;
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
+    put(&mut agent, CLIPBOARD_OFFER, &offer(2, 3)).await;
+    put(&mut agent, CLIPBOARD_DATA, &data(2, 0, true, 3)).await;
     agent.write_all(&started_msg(1)).await.unwrap();
-    put(&mut agent, OFFER, &offer(4, 3)).await;
+    put(&mut agent, CLIPBOARD_OFFER, &offer(4, 3)).await;
     let (mut server, mut client) = authed_pair().await;
     during(&mut ch, &mut server, async {
         assert_eq!(
             offer_id(to_client(&mut client).await.unwrap()),
-            (OFFER, Some(4))
+            (CLIPBOARD_OFFER, Some(4))
         );
     })
     .await;
@@ -572,42 +603,47 @@ async fn the_agents_clipboard_before_started_is_not_relayed() {
 async fn a_clipboard_fault_is_an_error_that_ends_neither_the_link_nor_the_session() {
     let (mut ch, mut agent) = clip_open().await;
     let (mut server, mut client) = authed_pair().await;
-    let too_large = (crate::auth::TYPE_ERROR, Some(ErrorCode::TooLarge));
-    let error = |(ty, b): (u16, Vec<u8>)| (ty, Error::decode(&b).ok().map(|e| e.code));
+    let too_large = (message_type::ERROR, Some(ErrorCode::TooLarge));
+    let error = |(ty, b): (u16, Vec<u8>)| (ty, ErrorMessage::decode(&b).ok().map(|e| e.code));
     during(&mut ch, &mut server, async {
         // Data past the size the offer declared is dropped, with `error`.
-        for (ty, body) in [(OFFER, offer(1, 4)), (DATA, data(1, 0, false, 9))] {
+        for (ty, body) in [
+            (CLIPBOARD_OFFER, offer(1, 4)),
+            (CLIPBOARD_DATA, data(1, 0, false, 9)),
+        ] {
             client.send(cmsg(4, ty, true, &body)).unwrap();
         }
         assert_eq!(error(to_client(&mut client).await.unwrap()), too_large);
         // An offer over the cap is `error` too, and the link stays up.
         for o in [offer(3, MAX_TRANSFER + 1), offer(5, 1)] {
-            client.send(cmsg(4, OFFER, true, &o)).unwrap();
+            client.send(cmsg(4, CLIPBOARD_OFFER, true, &o)).unwrap();
         }
         assert_eq!(error(to_client(&mut client).await.unwrap()), too_large);
         for id in [1, 5] {
             assert_eq!(
                 offer_id(to_agent(&mut agent).await.unwrap()),
-                (OFFER, Some(id))
+                (CLIPBOARD_OFFER, Some(id))
             );
         }
         // The agent's: past the size, then out of sequence. Only the offers go on.
-        put(&mut agent, OFFER, &offer(2, 1)).await;
-        put(&mut agent, DATA, &data(2, 0, false, 2)).await;
-        put(&mut agent, OFFER, &offer(4, 1)).await;
-        put(&mut agent, DATA, &data(4, 1, true, 0)).await;
-        put(&mut agent, OFFER, &offer(6, 1)).await;
+        put(&mut agent, CLIPBOARD_OFFER, &offer(2, 1)).await;
+        put(&mut agent, CLIPBOARD_DATA, &data(2, 0, false, 2)).await;
+        put(&mut agent, CLIPBOARD_OFFER, &offer(4, 1)).await;
+        put(&mut agent, CLIPBOARD_DATA, &data(4, 1, true, 0)).await;
+        put(&mut agent, CLIPBOARD_OFFER, &offer(6, 1)).await;
         for id in [2, 4, 6] {
             assert_eq!(
                 offer_id(to_client(&mut client).await.unwrap()),
-                (OFFER, Some(id))
+                (CLIPBOARD_OFFER, Some(id))
             );
         }
     })
     .await;
     assert_eq!(server.close_reason(), None);
     // A wrong parity is still `bad_message` and a close.
-    client.send(cmsg(4, OFFER, true, &offer(2, 1))).unwrap();
+    client
+        .send(cmsg(4, CLIPBOARD_OFFER, true, &offer(2, 1)))
+        .unwrap();
     let r = timeout(WAIT, ch.attach(&mut server, &mut quiet())).await;
     assert_eq!(r, Ok(Ok(())));
     assert_eq!(server.close_reason(), Some(CloseReason::BadMessage));
@@ -620,16 +656,21 @@ async fn a_full_bulk_queue_stops_the_agents_transfer_until_its_next_offer() {
     // 40 chunks of 32 KiB: more than the client's 1 MiB queue and the socket hold.
     let (n, step) = (40, 32768);
     during(&mut ch, &mut server, async {
-        put(&mut agent, OFFER, &offer(2, n * step + 1)).await;
+        put(&mut agent, CLIPBOARD_OFFER, &offer(2, n * step + 1)).await;
         for i in 0..n {
-            put(&mut agent, DATA, &data(2, i * step, false, step as usize)).await;
+            put(
+                &mut agent,
+                CLIPBOARD_DATA,
+                &data(2, i * step, false, step as usize),
+            )
+            .await;
         }
         let mut got = Vec::new();
         let _ = timeout(WAIT, async {
             while let Some((ty, b)) = to_client(&mut client).await {
                 got.push((
                     ty,
-                    (ty == DATA).then(|| ClipData::decode(&b).unwrap().offset),
+                    (ty == CLIPBOARD_DATA).then(|| ClipData::decode(&b).unwrap().offset),
                 ));
             }
         })
@@ -637,20 +678,23 @@ async fn a_full_bulk_queue_stops_the_agents_transfer_until_its_next_offer() {
         // The offer and a prefix of the data arrived, then nothing more of it.
         let k = got.len() as u64 - 1;
         assert!(0 < k && k < n, "{k} of {n} chunks");
-        let want = (0..k).map(|i| (DATA, Some(i * step)));
+        let want = (0..k).map(|i| (CLIPBOARD_DATA, Some(i * step)));
         assert_eq!(
             got,
-            [(OFFER, None)].into_iter().chain(want).collect::<Vec<_>>()
+            [(CLIPBOARD_OFFER, None)]
+                .into_iter()
+                .chain(want)
+                .collect::<Vec<_>>()
         );
-        put(&mut agent, DATA, &data(2, k * step, false, 1)).await;
-        put(&mut agent, OFFER, &offer(4, 1)).await;
-        put(&mut agent, DATA, &data(4, 0, true, 1)).await;
+        put(&mut agent, CLIPBOARD_DATA, &data(2, k * step, false, 1)).await;
+        put(&mut agent, CLIPBOARD_OFFER, &offer(4, 1)).await;
+        put(&mut agent, CLIPBOARD_DATA, &data(4, 0, true, 1)).await;
         assert_eq!(
             offer_id(to_client(&mut client).await.unwrap()),
-            (OFFER, Some(4))
+            (CLIPBOARD_OFFER, Some(4))
         );
         let (ty, b) = to_client(&mut client).await.unwrap();
-        assert_eq!((ty, ClipData::decode(&b).unwrap().id), (DATA, 4));
+        assert_eq!((ty, ClipData::decode(&b).unwrap().id), (CLIPBOARD_DATA, 4));
     })
     .await;
 }
@@ -680,7 +724,7 @@ impl Transport for Refusing {
     }
 }
 
-impl Session for Refusing {
+impl ServerConnection for Refusing {
     fn send_video(&self, _: Vec<u8>) -> Result<SendVideo, TransportError> {
         unreachable!()
     }
@@ -703,16 +747,20 @@ impl Session for Refusing {
 #[tokio::test(start_paused = true)]
 async fn a_request_refused_by_a_full_queue_reaches_the_client_when_retried() {
     let (mut ch, mut agent) = clip_open().await;
-    let o = ch
-        .clip
-        .handle(Who::Client, Instant::now(), true, OFFER, &offer(1, 3));
+    let o = ch.clip.handle(
+        Who::Client,
+        Instant::now(),
+        true,
+        CLIPBOARD_OFFER,
+        &offer(1, 3),
+    );
     assert!(matches!(o, Out::Forward(_)));
     let client = Refusing::new(1);
     for _ in 0..2 {
-        put(&mut agent, REQUEST, &req(1)).await;
+        put(&mut agent, CLIPBOARD_REQUEST, &req(1)).await;
         let m = loop {
             let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
-            if m.ty.id == REQUEST {
+            if m.ty.id == CLIPBOARD_REQUEST {
                 break m;
             }
         };
@@ -721,7 +769,7 @@ async fn a_request_refused_by_a_full_queue_reaches_the_client_when_retried() {
     let sent = &client.0.lock().unwrap().1;
     assert_eq!(sent.len(), 1, "the retry was dropped");
     let h = Header::decode(sent[0][..HEADER_LEN].try_into().unwrap()).unwrap();
-    assert_eq!(h.message_type, REQUEST);
+    assert_eq!(h.message_type, CLIPBOARD_REQUEST);
 }
 
 #[tokio::test(start_paused = true)]
@@ -731,7 +779,7 @@ async fn an_agents_undecodable_clip_body_and_odd_offer_each_name_their_cause() {
         (offer(1, 1), ChannelError::Clipboard),
     ] {
         let (mut ch, mut agent) = clip_open().await;
-        put(&mut agent, OFFER, &body).await;
+        put(&mut agent, CLIPBOARD_OFFER, &body).await;
         let (mut server, _client) = authed_pair().await;
         let r = timeout(WAIT, ch.attach(&mut server, &mut quiet())).await;
         assert_eq!(r, Ok(Err(e)));
@@ -742,7 +790,10 @@ async fn an_agents_undecodable_clip_body_and_odd_offer_each_name_their_cause() {
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 fn started_msg(epoch: u64) -> Vec<u8> {
-    msg(STARTED, &Started { epoch }.encode())
+    msg(
+        local_channel::message_type::STARTED,
+        &Started { epoch }.encode(),
+    )
 }
 
 pub(crate) async fn read_msg(agent: &mut (impl AsyncRead + Unpin)) -> (u16, Vec<u8>) {
@@ -767,10 +818,13 @@ async fn killable(first: &[Vec<u8>]) -> (AgentChannel, DuplexStream, Arc<AtomicB
 
 async fn expect_fatal_messages(client: &mut Ws) {
     let m = client.recv().await.unwrap().unwrap();
-    assert_eq!(m.header.message_type, crate::auth::TYPE_ERROR);
-    assert_eq!(Error::decode(&m.body).unwrap().code, ErrorCode::Internal);
+    assert_eq!(m.header.message_type, message_type::ERROR);
+    assert_eq!(
+        ErrorMessage::decode(&m.body).unwrap().code,
+        ErrorCode::Internal
+    );
     let m = client.recv().await.unwrap().unwrap();
-    assert_eq!(m.header.message_type, TYPE_BYE);
+    assert_eq!(m.header.message_type, message_type::BYE);
     assert_eq!(Bye::decode(&m.body).unwrap().reason, "shutdown");
     assert!(
         !matches!(client.recv().await, Ok(Some(_))),
@@ -786,7 +840,7 @@ async fn start_only_after_startup_with_the_configured_limits() {
     ch.startup().await.unwrap();
     assert_eq!(ch.start(Codec::Vp9, 20_000_000, 30).await, Some(1));
     let (t, b) = read_msg(&mut agent).await; // the first thing the agent gets
-    assert_eq!(t, START);
+    assert_eq!(t, local_channel::message_type::START);
     let want = Start {
         epoch: 1,
         codec: Codec::Vp9,
@@ -808,7 +862,7 @@ async fn start_says_files_false_only_with_file_transfer_off() {
         ch.startup().await.unwrap();
         ch.start(Codec::Vp9, 1, 1).await;
         let (t, b) = read_msg(&mut agent).await;
-        assert_eq!(t, START);
+        assert_eq!(t, local_channel::message_type::START);
         assert_eq!(Start::decode(&b).unwrap().files, (!on).then_some(false));
     }
 }
@@ -816,7 +870,7 @@ async fn start_says_files_false_only_with_file_transfer_off() {
 /// The epoch and the bases of the `start` the agent reads next.
 async fn start_of(agent: &mut DuplexStream) -> (u64, Option<u64>, Option<u64>) {
     let (t, b) = read_msg(agent).await;
-    assert_eq!(t, START);
+    assert_eq!(t, local_channel::message_type::START);
     let s = Start::decode(&b).unwrap();
     (s.epoch, s.frame_seq_base, s.tile_seq_base)
 }
@@ -857,7 +911,7 @@ async fn a_console_hosts_next_agent_numbers_on_from_the_bases() {
     assert_eq!(r, Err(ChannelError::Video("frame_seq")));
     assert!(killed.load(SeqCst) && !ch.runs() && ch.violated());
     let got = drain(&mut client).await;
-    let error = |m: &jdv_transport::Incoming| m.header.message_type == crate::auth::TYPE_ERROR;
+    let error = |m: &jdv_transport::Incoming| m.header.message_type == message_type::ERROR;
     assert!(!got.is_empty() && !got.iter().any(error));
 }
 
@@ -943,13 +997,19 @@ async fn the_fatal_path_shuts_down_kills_then_ends_the_client() {
         Err(ChannelError::Epoch(7))
     );
     assert!(killed.load(SeqCst));
-    assert_eq!(read_msg(&mut agent).await.0, SHUTDOWN);
+    assert_eq!(
+        read_msg(&mut agent).await.0,
+        local_channel::message_type::SHUTDOWN
+    );
     expect_fatal_messages(&mut client).await;
     // A startup error takes the same path (with no client attached).
     let (mut ch, mut agent, killed) = killable(&[frame(1)]).await;
     assert!(ch.startup().await.is_err());
     assert!(killed.load(SeqCst));
-    assert_eq!(read_msg(&mut agent).await.0, SHUTDOWN);
+    assert_eq!(
+        read_msg(&mut agent).await.0,
+        local_channel::message_type::SHUTDOWN
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1001,30 +1061,31 @@ async fn a_drained_queue_resumes_reading_the_client() {
 }
 
 // The layout barrier.
-use jdv_proto::media::{KeyframeRequest, Region, VideoFrame};
+use jdv_proto::local_channel::LocalKeyframeRequest;
+use jdv_proto::media::{Region, VideoFrame};
 
-fn mon(id: u16) -> Monitor {
-    Monitor { id, ..mon0() }
+fn mon(id: u16) -> ReportedMonitor {
+    ReportedMonitor { id, ..mon0() }
 }
 
-fn mon0() -> Monitor {
+fn mon0() -> ReportedMonitor {
     layout().monitors[0]
 }
 
-fn of(monitors: Vec<Monitor>) -> LayoutReport {
+fn of(monitors: Vec<ReportedMonitor>) -> LayoutReport {
     LayoutReport { monitors }
 }
 
 fn report_w(w: u32) -> Vec<u8> {
     let mut l = layout();
     l.monitors[0].w = w;
-    msg(LAYOUT_REPORT, &l.encode())
+    msg(local_channel::message_type::LAYOUT_REPORT, &l.encode())
 }
 
 /// Epoch 1 on VP9, its `started` written for the next attach to read.
 async fn epoch(ch: &mut AgentChannel, agent: &mut DuplexStream) {
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(agent).await.0, START);
+    assert_eq!(read_msg(agent).await.0, local_channel::message_type::START);
     agent.write_all(&started_msg(1)).await.unwrap();
 }
 
@@ -1039,7 +1100,7 @@ pub(crate) async fn authed_pair() -> (Ws, Ws) {
 async fn recv_media(client: &mut Ws) -> jdv_transport::Incoming {
     loop {
         let m = client.recv().await.unwrap().unwrap();
-        if m.header.message_type != TYPE_STATS {
+        if m.header.message_type != message_type::STATS {
             return m;
         }
     }
@@ -1047,7 +1108,7 @@ async fn recv_media(client: &mut Ws) -> jdv_transport::Incoming {
 
 async fn recv_layout(client: &mut Ws) -> Layout {
     let m = recv_media(client).await;
-    assert_eq!(m.header.message_type, TYPE_LAYOUT);
+    assert_eq!(m.header.message_type, message_type::LAYOUT);
     Layout::decode(&m.body).unwrap()
 }
 
@@ -1068,23 +1129,23 @@ fn key(frame_seq: u64, monitor_id: u16, n: usize, w: u16) -> Vec<u8> {
         }],
         payload: &payload,
     };
-    msg(VIDEO_FRAME, &f.encode().unwrap())
+    msg(message_type::VIDEO_FRAME, &f.encode().unwrap())
 }
 
 async fn recv_seq(client: &mut Ws) -> u64 {
     let m = recv_media(client).await;
-    assert_eq!(m.header.message_type, VIDEO_FRAME);
+    assert_eq!(m.header.message_type, message_type::VIDEO_FRAME);
     VideoFrame::decode(&m.body).unwrap().frame_seq
 }
 
 #[tokio::test]
 async fn each_layout_report_check_is_fatal() {
-    let with = |f: fn(&mut Monitor)| {
+    let with = |f: fn(&mut ReportedMonitor)| {
         let mut m = mon0();
         f(&mut m);
         m
     };
-    let edge = |id| Monitor {
+    let edge = |id| ReportedMonitor {
         id,
         ..with(|m| (m.w, m.h, m.scale, m.x, m.y) = (64, 8192, 0.5, -32767, 32767))
     };
@@ -1117,13 +1178,13 @@ async fn each_layout_report_check_is_fatal() {
         assert_eq!(check_layout(l), Err(ChannelError::Geometry), "{l:?}");
     }
     // At startup, and later through the fatal path; a refused report is never applied.
-    let first = msg(LAYOUT_REPORT, &bad[3].encode());
+    let first = msg(local_channel::message_type::LAYOUT_REPORT, &bad[3].encode());
     let (mut ch, _agent, killed) = killable(&[ready(1), first]).await;
     assert_eq!(ch.startup().await, Err(ChannelError::Geometry));
     assert!(killed.load(SeqCst));
     let (mut ch, mut agent, killed) = killable(&[ready(1), report()]).await;
     ch.startup().await.unwrap();
-    let later = msg(LAYOUT_REPORT, &bad[0].encode());
+    let later = msg(local_channel::message_type::LAYOUT_REPORT, &bad[0].encode());
     agent.write_all(&later).await.unwrap();
     let (mut server, mut client) = ws_pair().await;
     assert_eq!(
@@ -1148,7 +1209,7 @@ async fn every_attach_gets_the_layout_before_the_first_frame() {
         let l = recv_layout(&mut client).await;
         assert_eq!((l.session.as_str(), l.kind), ("s-1", SessionKind::Virtual));
         let [m] = &l.monitors[..] else { panic!() };
-        let want = (0, 1920, 1080, 0, 0, 1.0, ctl::Codec::Vp9);
+        let want = (0, 1920, 1080, 0, 0, 1.0, Codec::Vp9);
         assert_eq!((m.id, m.w, m.h, m.x, m.y, m.scale, m.codec), want);
         assert_eq!(recv_seq(&mut client).await, n);
         agent.write_all(&frame(n as usize + 1)).await.unwrap(); // for the next attach
@@ -1160,7 +1221,10 @@ async fn the_barrier_discards_changed_and_removed_monitors_and_requests_keyframe
     let (mut agent, sock) = duplex(1 << 20);
     let three = of(vec![mon(0), mon(1), mon(2)]).encode();
     agent.write_all(&ready(1)).await.unwrap();
-    agent.write_all(&msg(LAYOUT_REPORT, &three)).await.unwrap();
+    agent
+        .write_all(&msg(local_channel::message_type::LAYOUT_REPORT, &three))
+        .await
+        .unwrap();
     let mut ch = AgentChannel::new(sock, 4);
     ch.startup().await.unwrap();
     epoch(&mut ch, &mut agent).await;
@@ -1169,14 +1233,17 @@ async fn the_barrier_discards_changed_and_removed_monitors_and_requests_keyframe
         agent.write_all(&key(seq, id, n, 1)).await.unwrap();
     }
     // Monitor 0 resized, monitor 1 gone, monitor 2 unchanged.
-    let next = of(vec![Monitor { w: 1280, ..mon0() }, mon(2)]).encode();
-    agent.write_all(&msg(LAYOUT_REPORT, &next)).await.unwrap();
+    let next = of(vec![ReportedMonitor { w: 1280, ..mon0() }, mon(2)]).encode();
+    agent
+        .write_all(&msg(local_channel::message_type::LAYOUT_REPORT, &next))
+        .await
+        .unwrap();
     let (mut server, mut client) = authed_pair().await;
     assert!(pump(&mut ch, &mut server).await);
     // One request, for the changed monitor still in the layout.
     let (t, b) = read_msg(&mut agent).await;
-    assert_eq!(t, local::KEYFRAME_REQUEST);
-    assert_eq!(KeyframeRequest::decode(&b).unwrap().monitor_id, 0);
+    assert_eq!(t, local_channel::message_type::LOCAL_KEYFRAME_REQUEST);
+    assert_eq!(LocalKeyframeRequest::decode(&b).unwrap().monitor_id, 0);
     let mut one = [0u8; 1];
     let idle = timeout(Duration::from_millis(20), agent.read(&mut one));
     assert!(idle.await.is_err());
@@ -1216,13 +1283,16 @@ async fn a_frame_at_a_report_over_the_rate_waits_for_its_layout() {
     let mut last = 0;
     while let Ok(m) = timeout(Duration::from_millis(1), client.recv()).await {
         let m = m.unwrap().unwrap();
-        assert_eq!(m.header.message_type, TYPE_LAYOUT);
+        assert_eq!(m.header.message_type, message_type::LAYOUT);
         last = Layout::decode(&m.body).unwrap().monitors[0].w;
     }
     assert_eq!(last, 1010);
     // The first change asked for a keyframe; the one that answered it waited, so when the
     // window opens the barrier asks again, after the latest layout.
-    let req = (local::KEYFRAME_REQUEST, 0u16.to_le_bytes().to_vec());
+    let req = (
+        local_channel::message_type::LOCAL_KEYFRAME_REQUEST,
+        0u16.to_le_bytes().to_vec(),
+    );
     assert_eq!(read_msg(&mut agent).await, req);
     let mut live = quiet();
     let opens = timeout(LAYOUT_WINDOW, ch.attach(&mut server, &mut live));
@@ -1237,7 +1307,7 @@ async fn a_frame_at_a_report_over_the_rate_waits_for_its_layout() {
 }
 
 // The connection's clock and `stats` during an attach.
-use jdv_proto::control::Clock;
+use jdv_proto::control::ClockSync;
 
 /// The client's messages until none comes for 1 ms.
 pub(crate) async fn drain(client: &mut Ws) -> Vec<jdv_transport::Incoming> {
@@ -1248,23 +1318,27 @@ pub(crate) async fn drain(client: &mut Ws) -> Vec<jdv_transport::Incoming> {
     got
 }
 
-pub(crate) fn clocks(got: &[jdv_transport::Incoming]) -> Vec<Clock> {
-    let c = got.iter().filter(|m| m.header.message_type == TYPE_CLOCK);
-    c.map(|m| Clock::decode(&m.body).unwrap()).collect()
+pub(crate) fn clocks(got: &[jdv_transport::Incoming]) -> Vec<ClockSync> {
+    let c = got
+        .iter()
+        .filter(|m| m.header.message_type == message_type::CLOCK_SYNC);
+    c.map(|m| ClockSync::decode(&m.body).unwrap()).collect()
 }
 
 /// The client's answer to `c`, received and sent at `t_us` on its clock.
-pub(crate) fn answer(client: &Ws, c: &Clock, t_us: u64) {
+pub(crate) fn answer(client: &Ws, c: &ClockSync, t_us: u64) {
     let (t2_us, t3_us) = (Some(t_us), Some(t_us));
     let (seq, t1_us) = (c.seq, c.t1_us);
-    let a = Clock {
+    let a = ClockSync {
         seq,
         t1_us,
         t2_us,
         t3_us,
     }
     .encode();
-    client.send(cmsg(0, TYPE_CLOCK, true, &a)).unwrap();
+    client
+        .send(cmsg(0, message_type::CLOCK_SYNC, true, &a))
+        .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -1299,14 +1373,16 @@ async fn answers_keep_it_open_and_a_malformed_one_gets_bad_message() {
         }
     }
     assert_eq!(server.close_reason(), None);
-    client.send(cmsg(0, TYPE_CLOCK, true, &[0xa0])).unwrap(); // {}: no seq
+    client
+        .send(cmsg(0, message_type::CLOCK_SYNC, true, &[0xa0]))
+        .unwrap(); // {}: no seq
     assert_eq!(ch.attach(&mut server, &mut live).await, Ok(()));
     assert_eq!(server.close_reason(), Some(CloseReason::BadMessage));
     let got = drain(&mut client).await;
     let mut errors = got
         .iter()
-        .filter(|m| m.header.message_type == crate::auth::TYPE_ERROR);
-    let e = Error::decode(&errors.next().unwrap().body).unwrap();
+        .filter(|m| m.header.message_type == message_type::ERROR);
+    let e = ErrorMessage::decode(&errors.next().unwrap().body).unwrap();
     assert_eq!((e.code, errors.next()), (ErrorCode::BadMessage, None));
 }
 
@@ -1340,14 +1416,16 @@ async fn stats_each_second_from_the_latest_answer_and_the_frames_sent() {
     assert!(r.await.is_err());
     w.await.unwrap();
     let got = drain(&mut client).await;
-    let stats = got.iter().filter(|m| m.header.message_type == TYPE_STATS);
+    let stats = got
+        .iter()
+        .filter(|m| m.header.message_type == message_type::STATS);
     let stats: Vec<_> = stats.map(|m| Stats::decode(&m.body).unwrap()).collect();
     let want = Stats {
         rtt_us: Some(t4 - c.t1_us),
         offset_us: Some(1_000_000),
         fps: Some(3.0),
         bitrate_bps: Some(bytes as u64 * 8),
-        codec: Some(ctl::Codec::Vp9),
+        codec: Some(Codec::Vp9),
         drops: Some(0),
         // `attach` is a connection whose `welcome` carried `audio`.
         audio: Some(AudioStat::Off),
@@ -1364,7 +1442,7 @@ fn fack(frame_seq: u64) -> Vec<u8> {
         frame_seq,
         decoded_us: frame_seq * 10,
     };
-    cmsg(0, FRAME_ACK, false, &a.encode())
+    cmsg(0, message_type::FRAME_ACK, false, &a.encode())
 }
 
 /// Relays until `until` is done.
@@ -1391,7 +1469,7 @@ async fn relay_frames(ch: &mut AgentChannel, server: &mut Ws, client: &mut Ws, l
     let until = async {
         loop {
             let m = recv_media(client).await;
-            if m.header.message_type == VIDEO_FRAME
+            if m.header.message_type == message_type::VIDEO_FRAME
                 && VideoFrame::decode(&m.body).unwrap().frame_seq == last
             {
                 return;
@@ -1470,7 +1548,7 @@ async fn relay_acks(
         let mut out = (Vec::new(), Vec::new());
         loop {
             let (t, b) = read_msg(agent).await;
-            if t == ACK {
+            if t == local_channel::message_type::RELAYED_FRAME_ACK {
                 let a = Ack::decode(&b).unwrap();
                 out.0.push((a.frame_seq, a.client_decoded_us));
                 out.1.push(a.jdvd_recv_us);
@@ -1492,7 +1570,7 @@ async fn one_ack_per_sent_frame_a_repeat_and_a_dropped_frames_ack_dropped() {
     let k = key(1, 0, 1, 1);
     let mut delta = VideoFrame::decode(&k[HEADER_LEN..]).unwrap();
     delta.keyframe = false;
-    let delta = msg(VIDEO_FRAME, &delta.encode().unwrap());
+    let delta = msg(message_type::VIDEO_FRAME, &delta.encode().unwrap());
     for f in [delta, key(2, 0, 1, 1), key(3, 0, 1, 1)] {
         agent.write_all(&f).await.unwrap();
     }
@@ -1561,7 +1639,10 @@ fn cursor(w: u64) -> Vec<u8> {
 async fn a_cursor_between_start_and_started_is_dropped_but_still_checked() {
     let (mut ch, mut agent) = started().await;
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(&mut agent).await.0, START);
+    assert_eq!(
+        read_msg(&mut agent).await.0,
+        local_channel::message_type::START
+    );
     let (stale, fresh) = (cursor(1), cursor(2));
     for m in [msg(0x000B, &stale), started_msg(1), msg(0x000B, &fresh)] {
         agent.write_all(&m).await.unwrap();
@@ -1596,7 +1677,7 @@ fn tack(tile_seq: u64) -> Vec<u8> {
         tile_seq,
         decoded_us: 0,
     };
-    cmsg(0, TILE_ACK, true, &a.encode())
+    cmsg(0, message_type::TILE_ACK, true, &a.encode())
 }
 
 /// One attach, on the paused clock, while the client sends each batch 500 ms after the last;
@@ -1636,8 +1717,8 @@ async fn ack_batches(
     let got = drain(client).await;
     let mut errors = got
         .iter()
-        .filter(|m| m.header.message_type == crate::auth::TYPE_ERROR);
-    let e = Error::decode(&errors.next().unwrap().body).unwrap();
+        .filter(|m| m.header.message_type == message_type::ERROR);
+    let e = ErrorMessage::decode(&errors.next().unwrap().body).unwrap();
     assert_eq!((e.code, errors.next()), (ErrorCode::BadMessage, None));
     true
 }
@@ -1689,7 +1770,7 @@ async fn accepted_acks_do_not_count() {
     // Each accepted one reached the agent as its `ack`.
     let mut got = Vec::new();
     while let Some((t, b)) = to_agent(&mut agent).await {
-        if t == ACK {
+        if t == local_channel::message_type::RELAYED_FRAME_ACK {
             got.push(Ack::decode(&b).unwrap().frame_seq);
         }
     }
@@ -1697,8 +1778,9 @@ async fn accepted_acks_do_not_count() {
 }
 
 // The client's input, through the gate, to the agent on channel 3.
-use crate::input::{KEY, MAX_PER_SECOND, POINTER_BUTTON, POINTER_MOVE, TOUCH};
+use crate::input::MAX_PER_SECOND;
 use jdv_proto::input::{Key as KeyEvent, PointerButton, PointerMove};
+use jdv_proto::message_type::{KEY, POINTER_BUTTON, POINTER_MOVE, TOUCH};
 
 fn key_event(code: &str) -> Vec<u8> {
     let k = KeyEvent {
@@ -1798,25 +1880,33 @@ async fn ctrl_alt_delete_goes_to_the_sequence_not_the_agent() {
 #[tokio::test]
 async fn console_state_follows_the_layout_with_what_a_lock_wait_read() {
     use jdv_proto::control::{ConsoleCapture, ConsoleState, DesktopKind};
-    use jdv_proto::local::CaptureReason::OtherDesktop;
+    use jdv_proto::local_channel::CaptureReason::OtherDesktop;
     let (ch, mut agent) = started().await;
     let mut ch = ch.with_console(Some(crate::win_console::tests::flags(&[Some(1)])));
     put(
         &mut agent,
-        CAPTURE_STATE,
+        local_channel::message_type::CAPTURE_STATE,
         &CaptureState::Waiting(OtherDesktop).encode(),
     )
     .await;
-    assert_eq!(ch.next().await.unwrap().ty.id, CAPTURE_STATE); // as a lock's wait reads it
+    assert_eq!(
+        ch.next().await.unwrap().ty.id,
+        local_channel::message_type::CAPTURE_STATE
+    ); // as a lock's wait reads it
     epoch(&mut ch, &mut agent).await;
     let name = InputDesktop {
         name: "Winlogon".into(),
     };
-    put(&mut agent, INPUT_DESKTOP, &name.encode()).await;
+    put(
+        &mut agent,
+        local_channel::message_type::INPUT_DESKTOP,
+        &name.encode(),
+    )
+    .await;
     let (mut server, mut client) = authed_pair().await;
     let script = async {
         let first = client.recv().await.unwrap().unwrap();
-        assert_eq!(first.header.message_type, TYPE_LAYOUT);
+        assert_eq!(first.header.message_type, message_type::LAYOUT);
         let (ty, b) = to_client(&mut client).await.unwrap();
         let s = ConsoleState::decode(&b).unwrap();
         let want = (
@@ -1849,7 +1939,10 @@ async fn a_smaller_layout_bounds_input_and_a_removed_monitor_drops() {
     let mut right = two.monitors[0];
     (right.id, right.x) = (1, 1920);
     two.monitors.push(right);
-    let first = [ready(1), msg(LAYOUT_REPORT, &two.encode())];
+    let first = [
+        ready(1),
+        msg(local_channel::message_type::LAYOUT_REPORT, &two.encode()),
+    ];
     let (mut ch, mut agent) = scripted(&first).await;
     ch.startup().await.unwrap();
     epoch(&mut ch, &mut agent).await;
@@ -1861,7 +1954,7 @@ async fn a_smaller_layout_bounds_input_and_a_removed_monitor_drops() {
         client.send(input(POINTER_MOVE, &pmove(1, 5000))).unwrap();
         let m = input_to_agent(&mut agent).await;
         assert_eq!(m, Some((3, POINTER_MOVE, pmove(1, 1919))));
-        let r = msg(LAYOUT_REPORT, &small.encode());
+        let r = msg(local_channel::message_type::LAYOUT_REPORT, &small.encode());
         agent.write_all(&r).await.unwrap();
         assert_eq!(recv_layout(&mut client).await.monitors.len(), 1);
         client.send(input(POINTER_MOVE, &pmove(1, 10))).unwrap();
@@ -1932,7 +2025,8 @@ async fn the_pending_tile_dropped_waits_until_the_queue_to_the_agent_drains() {
 // The file relay's wiring, against a scripted agent and an in-memory client.
 use jdv_proto::control::Bstr;
 use jdv_proto::file::CHUNK;
-use jdv_proto::file_relay::{Direction, FILE_ACCEPT, FILE_CHUNK, FILE_DONE, FILE_OFFER};
+use jdv_proto::file_relay::Direction;
+use jdv_proto::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE, FILE_OFFER};
 
 const C: u64 = CHUNK as u64;
 
@@ -1969,7 +2063,7 @@ async fn files_open() -> (AgentChannel, DuplexStream) {
 }
 
 fn csend(client: &Ws, ty: u16, body: &[u8]) {
-    client.send(cmsg(FILE_CHANNEL, ty, true, body)).unwrap();
+    client.send(cmsg(channel::FILE, ty, true, body)).unwrap();
 }
 
 /// The one Record the relay returned, which must be `dir`'s and done.
@@ -2107,7 +2201,10 @@ async fn an_ended_agent_ends_a_console_clients_transfers_io_and_its_offers_gone(
 async fn an_agent_file_offer_before_started_is_dropped() {
     let (mut ch, mut agent) = started().await;
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     put(&mut agent, FILE_OFFER, &fo(2, "old.txt", 1).encode()).await;
     agent.write_all(&started_msg(1)).await.unwrap();
     let o = fo(4, "new.txt", 1);
@@ -2142,7 +2239,7 @@ async fn an_odd_agent_file_offer_or_a_malformed_file_body_is_fatal() {
 }
 
 // The relay's 1 s tick and its `jdv::file` lines, on the paused clock.
-use jdv_proto::file_relay::FILE_CANCEL;
+use jdv_proto::message_type::FILE_CANCEL;
 
 /// This thread's `jdv::file` lines since the last `capture::start` or `take`.
 fn file_lines() -> Vec<String> {
@@ -2310,7 +2407,10 @@ async fn mid_upload(client: &mut Ws, agent: &mut DuplexStream) {
 /// Paused once: one `detached` Record and its `jdv::file` line, and nothing else was sent.
 async fn paused_detached(ch: &mut AgentChannel, agent: &mut DuplexStream) {
     ch.pause().await;
-    assert_eq!(to_agent(agent).await.unwrap().0, PAUSE);
+    assert_eq!(
+        to_agent(agent).await.unwrap().0,
+        local_channel::message_type::PAUSE
+    );
     let recs: Vec<_> = (ch.file_log.iter())
         .filter_map(|a| match a {
             Action::Record(r) => Some((r.direction, r.outcome, r.bytes)),
@@ -2329,7 +2429,10 @@ async fn paused_detached(ch: &mut AgentChannel, agent: &mut DuplexStream) {
 /// A new epoch, and the next attach relays the agent's fresh offer 2 and a new upload 1.
 async fn next_attach_is_clean(ch: &mut AgentChannel, agent: &mut DuplexStream) {
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     agent.write_all(&started_msg(2)).await.unwrap();
     let (mut server, mut client) = authed_pair().await;
     during(ch, &mut server, async {
@@ -2465,7 +2568,7 @@ async fn a_refused_file_cancel_waits_in_its_slot_until_there_is_room() {
     ch.send_pending_cancels(&client);
     ch.send_pending_cancels(&client);
     let sent = client.0.lock().unwrap().1.clone();
-    assert_eq!(sent[1..], [cmsg(FILE_CHANNEL, FILE_CANCEL, true, &cancel)]);
+    assert_eq!(sent[1..], [cmsg(channel::FILE, FILE_CANCEL, true, &cancel)]);
     assert_eq!(records(&ch), [(Direction::Download, "io")]);
 }
 
@@ -2484,7 +2587,7 @@ async fn a_refused_file_offer_is_forgotten_as_if_never_made() {
     let acts = ch.files.from_agent(FILE_OFFER, &o, now(), true);
     assert!(ch.on_file(&client, acts).await.unwrap());
     let sent = client.0.lock().unwrap().1.clone();
-    assert_eq!(sent, [cmsg(FILE_CHANNEL, FILE_OFFER, true, &o)]);
+    assert_eq!(sent, [cmsg(channel::FILE, FILE_OFFER, true, &o)]);
     assert_eq!(records(&ch), []);
 }
 
@@ -2519,10 +2622,12 @@ async fn clipboard_off_relays_nothing_either_way() {
     let mut ch = ch.with_clipboard(false);
     let (mut server, mut client) = authed_pair().await;
     during(&mut ch, &mut server, async {
-        put(&mut agent, OFFER, &offer(2, 3)).await;
-        client.send(cmsg(4, OFFER, true, &offer(1, 3))).unwrap();
+        put(&mut agent, CLIPBOARD_OFFER, &offer(2, 3)).await;
         client
-            .send(cmsg(4, DATA, true, &data(1, 0, true, 3)))
+            .send(cmsg(4, CLIPBOARD_OFFER, true, &offer(1, 3)))
+            .unwrap();
+        client
+            .send(cmsg(4, CLIPBOARD_DATA, true, &data(1, 0, true, 3)))
             .unwrap();
         assert_eq!(to_agent(&mut agent).await, None);
         assert_eq!(to_client(&mut client).await, None);
@@ -2530,7 +2635,9 @@ async fn clipboard_off_relays_nothing_either_way() {
     .await;
     assert_eq!(server.close_reason(), None);
     let (mut server, client) = authed_pair().await;
-    client.send(cmsg(4, OFFER, true, &[0xff])).unwrap();
+    client
+        .send(cmsg(4, CLIPBOARD_OFFER, true, &[0xff]))
+        .unwrap();
     let _ = timeout(WAIT, ch.attach(&mut server, &mut quiet())).await;
     assert_eq!(server.close_reason(), Some(CloseReason::BadMessage));
     assert_eq!(to_agent(&mut agent).await, None);
@@ -2610,7 +2717,7 @@ async fn audio_open(can: bool, on: bool) -> (AgentChannel, DuplexStream) {
     let audio = if can { vec![AudioCodec::Opus] } else { vec![] };
     let codecs = vec![Codec::Vp9];
     let r = msg(
-        READY,
+        local_channel::message_type::READY,
         &Ready {
             proto: 1,
             codecs,
@@ -2627,7 +2734,9 @@ async fn audio_open(can: bool, on: bool) -> (AgentChannel, DuplexStream) {
 
 fn areq(client: &Ws, on: bool) {
     let b = AudioRequest { on }.encode();
-    client.send(cmsg(0, AUDIO_REQUEST, true, &b)).unwrap();
+    client
+        .send(cmsg(0, message_type::AUDIO_REQUEST, true, &b))
+        .unwrap();
 }
 
 /// One attach, with `welcome.audio` when `audio`, on which the client sends `reqs` and then
@@ -2642,11 +2751,15 @@ async fn audio_ons(
     let mut got = vec![];
     let script = async {
         reqs.iter().for_each(|&on| areq(&client, on));
-        client.send(cmsg(4, OFFER, true, &offer(1, 3))).unwrap();
+        client
+            .send(cmsg(4, CLIPBOARD_OFFER, true, &offer(1, 3)))
+            .unwrap();
         loop {
             match to_agent(agent).await.expect("the marker reached the agent") {
-                (AUDIO_ON, b) => got.push(AudioOn::decode(&b).unwrap()),
-                (ty, _) => break assert_eq!(ty, OFFER),
+                (local_channel::message_type::AUDIO_ON, b) => {
+                    got.push(AudioOn::decode(&b).unwrap())
+                }
+                (ty, _) => break assert_eq!(ty, CLIPBOARD_OFFER),
             }
         }
     };
@@ -2682,9 +2795,15 @@ async fn a_reattach_starts_off_and_a_new_request_turns_it_on_again() {
     assert_eq!(audio_ons(&mut ch, &mut agent, true, &[true]).await, [true]);
     // lifecycle.rs pauses after each attach and starts the next.
     ch.pause().await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, PAUSE);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::PAUSE
+    );
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     agent.write_all(&started_msg(2)).await.unwrap();
     // Off already, so `on: false` changes nothing.
     let got = audio_ons(&mut ch, &mut agent, true, &[false, true]).await;
@@ -2729,7 +2848,9 @@ async fn an_audio_request_without_welcome_audio_is_skipped_and_counted() {
 async fn a_malformed_audio_request_is_bad_message() {
     let (mut ch, _agent) = audio_open(true, true).await;
     let (mut server, client) = authed_pair().await;
-    client.send(cmsg(0, AUDIO_REQUEST, true, &[0xa0])).unwrap();
+    client
+        .send(cmsg(0, message_type::AUDIO_REQUEST, true, &[0xa0]))
+        .unwrap();
     assert_eq!(ch.attach(&mut server, &mut quiet()).await, Ok(()));
     assert_eq!(server.close_reason(), Some(CloseReason::BadMessage));
 }
@@ -2748,10 +2869,10 @@ fn bad_bodies(key: &str, wrong: &[u8]) -> [Vec<u8>; 2] {
 async fn a_malformed_resize_request_ack_or_bye_is_bad_message() {
     let text = [0x61, b'x']; // a text where a number goes; the integer 1 where `reason` goes
     let cases = [
-        (RESIZE, "monitor", &text[..]),
-        (KEYFRAME_REQUEST, "monitor", &text[..]),
-        (TILE_ACK, "tile_seq", &text[..]),
-        (TYPE_BYE, "reason", &[0x01][..]),
+        (message_type::RESIZE, "monitor", &text[..]),
+        (message_type::KEYFRAME_REQUEST, "monitor", &text[..]),
+        (message_type::TILE_ACK, "tile_seq", &text[..]),
+        (message_type::BYE, "reason", &[0x01][..]),
     ];
     for (ty, key, wrong) in cases {
         for body in bad_bodies(key, wrong) {
@@ -2766,9 +2887,12 @@ async fn a_malformed_resize_request_ack_or_bye_is_bad_message() {
             let got = drain(&mut client).await;
             let e = got
                 .iter()
-                .find(|m| m.header.message_type == crate::auth::TYPE_ERROR)
+                .find(|m| m.header.message_type == message_type::ERROR)
                 .unwrap();
-            assert_eq!(Error::decode(&e.body).unwrap().code, ErrorCode::BadMessage);
+            assert_eq!(
+                ErrorMessage::decode(&e.body).unwrap().code,
+                ErrorCode::BadMessage
+            );
             let mut b = [0u8; 1];
             let read = timeout(Duration::from_millis(20), agent.read(&mut b)).await;
             assert!(read.is_err(), "{ty:#x} reached the agent");
@@ -2780,21 +2904,25 @@ async fn a_malformed_resize_request_ack_or_bye_is_bad_message() {
 async fn a_well_formed_resize_request_or_ack_that_is_dropped_stays_open() {
     let (mut ch, mut agent) = started().await;
     let (mut server, client) = authed_pair().await;
-    let rz = ctl::Resize {
+    let rz = control::Resize {
         monitor: 9,
         w: 800,
         h: 600,
     };
-    let kr = ctl::KeyframeRequest { monitor: 9 };
+    let kr = control::KeyframeRequest { monitor: 9 };
     let bye = Bye {
         reason: "idle".into(),
     };
-    client.send(cmsg(0, RESIZE, true, &rz.encode())).unwrap();
     client
-        .send(cmsg(0, KEYFRAME_REQUEST, true, &kr.encode()))
+        .send(cmsg(0, message_type::RESIZE, true, &rz.encode()))
+        .unwrap();
+    client
+        .send(cmsg(0, message_type::KEYFRAME_REQUEST, true, &kr.encode()))
         .unwrap();
     client.send(tack(9)).unwrap();
-    client.send(cmsg(0, TYPE_BYE, true, &bye.encode())).unwrap();
+    client
+        .send(cmsg(0, message_type::BYE, true, &bye.encode()))
+        .unwrap();
     assert!(pump(&mut ch, &mut server).await);
     assert_eq!(server.close_reason(), None);
     let mut b = [0u8; 1];
@@ -2808,10 +2936,10 @@ async fn a_well_formed_resize_request_or_ack_that_is_dropped_stays_open() {
 async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
     let text = [0x61, b'x']; // a text where a number goes; the integer 1 where a text goes
     let cases = [
-        (TYPE_HELLO, "proto", &text[..]),
-        (TYPE_SESSION_SELECT, "role", &[0x01][..]),
-        (TYPE_STATS, "rtt_us", &text[..]),
-        (crate::auth::TYPE_ERROR, "code", &[0x01][..]),
+        (message_type::HELLO, "proto", &text[..]),
+        (message_type::SESSION_SELECT, "role", &[0x01][..]),
+        (message_type::STATS, "rtt_us", &text[..]),
+        (message_type::ERROR, "code", &[0x01][..]),
     ];
     for (ty, key, wrong) in cases {
         for body in bad_bodies(key, wrong) {
@@ -2826,9 +2954,12 @@ async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
             let got = drain(&mut client).await;
             let e = got
                 .iter()
-                .find(|m| m.header.message_type == crate::auth::TYPE_ERROR)
+                .find(|m| m.header.message_type == message_type::ERROR)
                 .unwrap();
-            assert_eq!(Error::decode(&e.body).unwrap().code, ErrorCode::BadMessage);
+            assert_eq!(
+                ErrorMessage::decode(&e.body).unwrap().code,
+                ErrorCode::BadMessage
+            );
             let mut b = [0u8; 1];
             let read = timeout(Duration::from_millis(20), agent.read(&mut b)).await;
             assert!(read.is_err(), "{ty:#x} reached the agent");
@@ -2840,7 +2971,7 @@ async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
 async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     let (mut ch, mut agent) = started().await;
     let (mut server, client) = authed_pair().await;
-    let hello = ctl::Hello {
+    let hello = control::Hello {
         proto: 1,
         codecs: vec![],
         max_res: [1920, 1080],
@@ -2848,20 +2979,20 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
         extensions: Default::default(),
         audio: vec![],
     };
-    let sel = ctl::SessionSelect {
-        role: ctl::Role::Owner,
+    let sel = control::SessionSelect {
+        role: control::Role::Owner,
         kind: None,
         session: None,
     };
-    let err = Error {
+    let err = ErrorMessage {
         code: ErrorCode::BadMessage,
         detail: None,
     };
     let bodies = [
-        (TYPE_HELLO, hello.encode()),
-        (TYPE_SESSION_SELECT, sel.encode()),
-        (TYPE_STATS, Stats::default().encode()),
-        (crate::auth::TYPE_ERROR, err.encode()),
+        (message_type::HELLO, hello.encode()),
+        (message_type::SESSION_SELECT, sel.encode()),
+        (message_type::STATS, Stats::default().encode()),
+        (message_type::ERROR, err.encode()),
     ];
     for (ty, body) in bodies {
         client.send(cmsg(0, ty, true, &body)).unwrap();
@@ -2872,12 +3003,14 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     let read = timeout(Duration::from_millis(20), agent.read(&mut b)).await;
     assert!(read.is_err(), "an ignored message reached the agent");
     // A later valid resize still gets through.
-    let rz = ctl::Resize {
+    let rz = control::Resize {
         monitor: 0,
         w: 800,
         h: 600,
     };
-    client.send(cmsg(0, RESIZE, true, &rz.encode())).unwrap();
+    client
+        .send(cmsg(0, message_type::RESIZE, true, &rz.encode()))
+        .unwrap();
     assert!(pump(&mut ch, &mut server).await);
     assert_eq!(server.close_reason(), None);
     let read = timeout(Duration::from_millis(200), agent.read(&mut b)).await;
@@ -2888,8 +3021,8 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
 use crate::tx_count::Counted;
 use jdv_proto::file::quota_cancel;
 
-/// Runs `script` while one attach relays over `server`, of any `Session` type.
-async fn during_on<C: Session + SendStamped>(
+/// Runs `script` while one attach relays over `server`, of any `ServerConnection` type.
+async fn during_on<C: ServerConnection + SendStamped>(
     ch: &mut AgentChannel,
     server: &mut C,
     script: impl Future<Output = ()>,
@@ -2902,7 +3035,8 @@ async fn during_on<C: Session + SendStamped>(
 }
 
 /// One attach, over the WebSocket pair or, `wrapped`, that pair inside `Counted` (another
-/// `Session` type, standing for WebTransport's): the client's valid offer `id` reaches the agent.
+/// `ServerConnection` type, standing for WebTransport's): the client's valid offer `id`
+/// reaches the agent.
 async fn forwarded_on(ch: &mut AgentChannel, agent: &mut DuplexStream, id: u64, wrapped: bool) {
     let (mut server, client) = authed_pair().await;
     let o = fo(id, "report.txt", 1).encode();
@@ -2992,17 +3126,19 @@ fn abody(seq: u64, flags: u8) -> Vec<u8> {
 /// before the marker.
 async fn heard(agent: &mut DuplexStream, client: &mut Ws, seqs: &[u64]) -> Vec<(u8, u64, u8)> {
     for &s in seqs {
-        put(agent, AUDIO, &abody(s, 0xFF)).await;
+        put(agent, message_type::AUDIO, &abody(s, 0xFF)).await;
     }
-    put(agent, OFFER, &offer(2, 1)).await;
+    put(agent, CLIPBOARD_OFFER, &offer(2, 1)).await;
     let mut got = vec![];
     let next = async {
         loop {
             let m = client.recv().await.ok()??;
             let (h, b) = (m.header, m.body);
             match h.message_type {
-                AUDIO => got.push((h.channel, Audio::decode(&b).unwrap().audio_seq, b[17])),
-                OFFER => return Some(()),
+                message_type::AUDIO => {
+                    got.push((h.channel, Audio::decode(&b).unwrap().audio_seq, b[17]))
+                }
+                CLIPBOARD_OFFER => return Some(()),
                 _ => {} // `layout`, `stats`
             }
         }
@@ -3018,7 +3154,10 @@ async fn heard(agent: &mut DuplexStream, client: &mut Ws, seqs: &[u64]) -> Vec<(
 /// The client asks for audio and the agent is told.
 async fn ask(client: &Ws, agent: &mut DuplexStream, on: bool) {
     areq(client, on);
-    let want = (AUDIO_ON, AudioOn::encode(on).to_vec());
+    let want = (
+        local_channel::message_type::AUDIO_ON,
+        AudioOn::encode(on).to_vec(),
+    );
     assert_eq!(to_agent(agent).await, Some(want));
 }
 
@@ -3053,9 +3192,15 @@ async fn no_packet_before_a_request_after_off_or_after_a_reattach_until_asked() 
     })
     .await;
     ch.pause().await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, PAUSE);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::PAUSE
+    );
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     agent.write_all(&started_msg(2)).await.unwrap();
     let (mut server, mut client) = authed_pair().await;
     during(&mut ch, &mut server, async {
@@ -3077,13 +3222,16 @@ async fn a_non_increasing_seq_or_an_empty_payload_ends_the_session_even_while_of
         let (mut ch, mut agent) = audio_open(true, true).await;
         let (mut server, mut client) = authed_pair().await;
         for b in &bodies {
-            put(&mut agent, AUDIO, b).await;
+            put(&mut agent, message_type::AUDIO, b).await;
         }
         let r = timeout(WAIT, ch.attach(&mut server, &mut quiet())).await;
         assert_eq!(r, Ok(Err(ChannelError::Audio(why))), "{why}");
-        assert_eq!(to_agent(&mut agent).await.unwrap().0, SHUTDOWN);
+        assert_eq!(
+            to_agent(&mut agent).await.unwrap().0,
+            local_channel::message_type::SHUTDOWN
+        );
         let first = client.recv().await.unwrap().unwrap();
-        assert_eq!(first.header.message_type, TYPE_LAYOUT); // the attach's, before any media
+        assert_eq!(first.header.message_type, message_type::LAYOUT); // the attach's, before any media
         expect_fatal_messages(&mut client).await;
     }
 }
@@ -3106,10 +3254,10 @@ async fn a_refused_audio_send_is_counted_as_a_drop_and_changes_nothing_else() {
     assert_eq!(ch.audio.client_request(true), Some(true));
     let client = Refusing::new(1);
     for s in [1, 2] {
-        put(&mut agent, AUDIO, &abody(s, 0)).await;
+        put(&mut agent, message_type::AUDIO, &abody(s, 0)).await;
         let m = loop {
             let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
-            if m.ty.id == AUDIO {
+            if m.ty.id == message_type::AUDIO {
                 break m;
             }
         };
@@ -3119,19 +3267,27 @@ async fn a_refused_audio_send_is_counted_as_a_drop_and_changes_nothing_else() {
     let sent = &client.0.lock().unwrap().1;
     assert_eq!(
         sent[..],
-        [local::encode_message(AUDIO, 7, false, &abody(2, 0))]
+        [local_channel::encode_message(
+            message_type::AUDIO,
+            7,
+            false,
+            &abody(2, 0)
+        )]
     );
 }
 
 /// Feeds agent `audio` packets `seqs` to the handler one by one, as `attach` would.
-async fn feed<C: Session>(
+async fn feed<C: ServerConnection>(
     ch: &mut AgentChannel,
     agent: &mut DuplexStream,
     client: &C,
     seqs: std::ops::RangeInclusive<u64>,
 ) {
     for s in seqs {
-        agent.write_all(&msg(AUDIO, &abody(s, 0))).await.unwrap();
+        agent
+            .write_all(&msg(message_type::AUDIO, &abody(s, 0)))
+            .await
+            .unwrap();
         let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
         ch.on_agent_audio(&m, client).unwrap();
     }
@@ -3141,7 +3297,7 @@ async fn feed<C: Session>(
 async fn audio_before_started_reaches_no_client_and_takes_no_place_in_the_rate() {
     let (ch, mut agent) = scripted(&[
         msg(
-            READY,
+            local_channel::message_type::READY,
             &Ready {
                 proto: 1,
                 codecs: vec![Codec::Vp9],
@@ -3155,7 +3311,10 @@ async fn audio_before_started_reaches_no_client_and_takes_no_place_in_the_rate()
     let mut ch = ch.with_audio(true);
     ch.startup().await.unwrap();
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(&mut agent).await.0, START);
+    assert_eq!(
+        read_msg(&mut agent).await.0,
+        local_channel::message_type::START
+    );
     assert_eq!(ch.audio.client_request(true), Some(true));
     let client = Refusing::new(0);
     feed(&mut ch, &mut agent, &client, 1..=150).await;
@@ -3163,7 +3322,7 @@ async fn audio_before_started_reaches_no_client_and_takes_no_place_in_the_rate()
     assert!(client.0.lock().unwrap().1.is_empty());
     agent.write_all(&started_msg(1)).await.unwrap();
     let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
-    assert_eq!(m.ty.id, STARTED);
+    assert_eq!(m.ty.id, local_channel::message_type::STARTED);
     feed(&mut ch, &mut agent, &client, 151..=250).await;
     assert_eq!(ch.audio_drops + ch.audio.take_dropped(), 0);
     assert_eq!(client.0.lock().unwrap().1.len(), 100);
@@ -3178,7 +3337,7 @@ async fn a_second_over_the_rate_logs_one_line_and_the_next_within_a_minute_none(
     let (server, _client) = authed_pair().await;
     assert_eq!(
         timeout(WAIT, ch.checked()).await.unwrap().unwrap().ty.id,
-        STARTED
+        local_channel::message_type::STARTED
     );
     let mut seq = 0;
     for want in [vec!["[s1] audio: 3 packets over the rate dropped"], vec![]] {
@@ -3212,23 +3371,35 @@ async fn a_video_frame_and_a_control_message_queued_with_the_packets_keep_their_
     server.auth_done();
     assert_eq!(
         timeout(WAIT, ch.checked()).await.unwrap().unwrap().ty.id,
-        STARTED
+        local_channel::message_type::STARTED
     );
     ch.barrier(&server, true).await;
-    let e = Error {
+    let e = ErrorMessage {
         code: ErrorCode::TooLarge,
         detail: None,
     };
     server
-        .send(crate::auth::frame(crate::auth::TYPE_ERROR, &e.encode()))
+        .send(jdv_proto::encode_message(
+            channel::CONTROL,
+            message_type::ERROR,
+            FLAG_CBOR,
+            &e.encode(),
+        ))
         .unwrap();
-    for m in [msg(AUDIO, &abody(1, 0)), msg(AUDIO, &abody(2, 0)), frame(3)] {
+    for m in [
+        msg(message_type::AUDIO, &abody(1, 0)),
+        msg(message_type::AUDIO, &abody(2, 0)),
+        frame(3),
+    ] {
         agent.write_all(&m).await.unwrap();
     }
-    agent.write_all(&msg(AUDIO, &abody(3, 0))).await.unwrap();
+    agent
+        .write_all(&msg(message_type::AUDIO, &abody(3, 0)))
+        .await
+        .unwrap();
     for _ in 0..4 {
         let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
-        if m.ty.id == AUDIO {
+        if m.ty.id == message_type::AUDIO {
             ch.on_agent_audio(&m, &server).unwrap();
         } else {
             ch.on_video_frame(&m, &server).await.unwrap();
@@ -3243,8 +3414,18 @@ async fn a_video_frame_and_a_control_message_queued_with_the_packets_keep_their_
             .unwrap();
         got.push(m.header.message_type);
     }
-    let (l, e) = (TYPE_LAYOUT, crate::auth::TYPE_ERROR);
-    assert_eq!(got, [l, VIDEO_FRAME, e, AUDIO, AUDIO, AUDIO]);
+    let (l, e) = (message_type::LAYOUT, message_type::ERROR);
+    assert_eq!(
+        got,
+        [
+            l,
+            message_type::VIDEO_FRAME,
+            e,
+            message_type::AUDIO,
+            message_type::AUDIO,
+            message_type::AUDIO
+        ]
+    );
     assert_eq!(server.close_reason(), None);
 }
 
@@ -3256,7 +3437,7 @@ async fn next_stats(client: &mut Ws) -> Stats {
     let next = async {
         loop {
             let m = client.recv().await.ok()??;
-            if m.header.message_type == TYPE_STATS {
+            if m.header.message_type == message_type::STATS {
                 return Stats::decode(&m.body).ok();
             }
         }
@@ -3267,7 +3448,7 @@ async fn next_stats(client: &mut Ws) -> Stats {
 /// `stats.audio` once the agent's `audio_state`s before it are handled.
 async fn audio_stat(agent: &mut DuplexStream, client: &mut Ws, states: &[u8]) -> AudioStat {
     for &s in states {
-        put(agent, AUDIO_STATE, &[s]).await;
+        put(agent, local_channel::message_type::AUDIO_STATE, &[s]).await;
     }
     assert_eq!(heard(agent, client, &[]).await, []);
     next_stats(client).await.audio.expect("stats.audio")
@@ -3297,8 +3478,10 @@ async fn stats_audio_is_none_when_the_agents_ready_lists_no_audio_and_the_client
     during(&mut ch, &mut server, async {
         areq(&client, true);
         // A client clipboard offer behind it: once the agent has it, the request is handled.
-        client.send(cmsg(4, OFFER, true, &offer(1, 3))).unwrap();
-        assert_eq!(to_agent(&mut agent).await.unwrap().0, OFFER);
+        client
+            .send(cmsg(4, CLIPBOARD_OFFER, true, &offer(1, 3)))
+            .unwrap();
+        assert_eq!(to_agent(&mut agent).await.unwrap().0, CLIPBOARD_OFFER);
         assert_eq!(next_stats(&mut client).await.audio, Some(AudioStat::None));
     })
     .await;
@@ -3329,11 +3512,14 @@ async fn audio_drops_counts_an_overflow_of_the_clients_queue() {
     let c = Counted::new(&mut server, ch.count.clone());
     assert_eq!(
         timeout(WAIT, ch.checked()).await.unwrap().unwrap().ty.id,
-        STARTED
+        local_channel::message_type::STARTED
     );
     ch.barrier(&c, true).await;
     for s in 1..=12 {
-        agent.write_all(&msg(AUDIO, &abody(s, 0))).await.unwrap();
+        agent
+            .write_all(&msg(message_type::AUDIO, &abody(s, 0)))
+            .await
+            .unwrap();
         let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
         ch.on_agent_audio(&m, &c).unwrap();
     }
@@ -3360,7 +3546,7 @@ async fn each_audio_line_once_however_often_its_event_repeats() {
             ask(&client, &mut agent, on).await;
         }
         for s in [0, 1, 0] {
-            put(&mut agent, AUDIO_STATE, &[s]).await;
+            put(&mut agent, local_channel::message_type::AUDIO_STATE, &[s]).await;
         }
         assert_eq!(heard(&mut agent, &mut client, &[]).await, []);
     })
@@ -3369,14 +3555,20 @@ async fn each_audio_line_once_however_often_its_event_repeats() {
     assert_eq!(audio_lines(), [on, "[s1] audio: no source"]);
     // The next attach logs its own first `audio on`; `no source` is once a session.
     ch.pause().await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, PAUSE);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::PAUSE
+    );
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     agent.write_all(&started_msg(2)).await.unwrap();
     let (mut server, mut client) = authed_pair().await;
     during(&mut ch, &mut server, async {
         ask(&client, &mut agent, true).await;
-        put(&mut agent, AUDIO_STATE, &[0]).await;
+        put(&mut agent, local_channel::message_type::AUDIO_STATE, &[0]).await;
         assert_eq!(heard(&mut agent, &mut client, &[]).await, []);
     })
     .await;
@@ -3387,8 +3579,11 @@ async fn each_audio_line_once_however_often_its_event_repeats() {
 async fn audio_state_3_ends_the_session() {
     let (mut ch, mut agent) = audio_open(true, true).await;
     let (mut server, _client) = authed_pair().await;
-    put(&mut agent, AUDIO_STATE, &[3]).await;
+    put(&mut agent, local_channel::message_type::AUDIO_STATE, &[3]).await;
     let r = timeout(WAIT, ch.attach(&mut server, &mut quiet())).await;
     assert_eq!(r, Ok(Err(ChannelError::Audio("audio_state"))));
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, SHUTDOWN);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::SHUTDOWN
+    );
 }

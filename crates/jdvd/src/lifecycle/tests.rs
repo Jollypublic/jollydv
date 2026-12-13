@@ -1,16 +1,16 @@
 // Off Unix, the helpers of the Unix-only tests below go unused.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use super::*;
-use crate::auth::TYPE_ERROR;
 #[cfg(unix)]
 use crate::sessions::tests::serving::{Client, next_answering, select, start_with};
 #[cfg(unix)]
 use crate::sessions::tests::{Fake, Reg, ip, own, row, select_id};
 use crate::sessions::{Registry, SelectError};
 use futures_util::SinkExt;
-use jdv_proto::control::{Bye, Control, Error};
+use jdv_proto::control::{Bye, Control, ErrorMessage};
 use jdv_proto::frame::{HEADER_LEN, Header};
-use jdv_proto::local::Start;
+use jdv_proto::local_channel::{self, Start};
+use jdv_proto::media::Codec;
 use jdv_transport::ws::WsTransport;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
@@ -18,9 +18,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(unix)]
 use tokio::net::UnixStream;
 
-const START: u16 = 0x7F01;
-pub(crate) const PAUSE: u16 = 0x7F02;
-pub(crate) const SHUTDOWN: u16 = 0x7F03;
+// The old names, kept for linux/platform/tests.rs and sessions/tests.rs.
+pub(crate) use jdv_proto::local_channel::message_type::{PAUSE, SHUTDOWN};
 
 #[test]
 fn default_config_caps_at_10_mbit_and_30_fps() {
@@ -62,13 +61,13 @@ pub(crate) async fn read(a: &mut UnixStream) -> (u16, Vec<u8>) {
 #[cfg(unix)]
 pub(crate) async fn started(a: &mut UnixStream) -> Start {
     let (t, body) = read(a).await;
-    assert_eq!(t, START);
+    assert_eq!(t, local_channel::message_type::START);
     Start::decode(&body).unwrap()
 }
 
 /// A connection with `codec` that selects the user's own session.
 #[cfg(unix)]
-pub(crate) async fn attach_as(r: &Reg, codec: ctl::Codec) -> (tokio::task::JoinHandle<()>, Client) {
+pub(crate) async fn attach_as(r: &Reg, codec: Codec) -> (tokio::task::JoinHandle<()>, Client) {
     let (h, mut c) = start_with(r.clone(), codec).await;
     c.send(select("owner")).await.unwrap();
     (h, c)
@@ -80,13 +79,16 @@ async fn start_with_the_configured_values_on_attach_and_pause_on_detach() {
     let mut cfg = Config::default();
     (cfg.max_bitrate_bps, cfg.max_fps) = (5_000_000, 15);
     let (r, fake) = reg(Fake::default(), cfg);
-    let (h, c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, c) = attach_as(&r, Codec::Vp9).await;
     let mut a = agent(&fake).await;
     let s = started(&mut a).await;
     assert_eq!((s.epoch, s.codec), (1, Codec::Vp9));
     assert_eq!((s.max_bitrate_bps, s.max_fps), (5_000_000, 15));
     drop(c);
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
     h.await.unwrap();
 }
 
@@ -137,7 +139,7 @@ async fn attach_takes_any_client() {
         assert_eq!(next_answering(&mut c).await.unwrap().0, 0x0002);
         let hello = Hello {
             proto: 1,
-            codecs: vec![ctl::Codec::Vp9],
+            codecs: vec![Codec::Vp9],
             max_res: [1920, 1080],
             transport: vec!["websocket-binary-frames".into()],
             extensions: Default::default(),
@@ -157,7 +159,10 @@ async fn attach_takes_any_client() {
         let mut ag = agent(&fake).await;
         assert_eq!(started(&mut ag).await.codec, Codec::Vp9);
         drop(c);
-        assert_eq!(read(&mut ag).await, (PAUSE, vec![]));
+        assert_eq!(
+            read(&mut ag).await,
+            (local_channel::message_type::PAUSE, vec![])
+        );
     };
     tokio::join!(relay, agent_side);
     let l = count.take("s", 1.0).unwrap();
@@ -168,7 +173,7 @@ fn bye(reason: &str) -> tokio_tungstenite::tungstenite::Message {
     let body = Bye {
         reason: reason.into(),
     };
-    let f = crate::auth::frame(0x000F, &body.encode());
+    let f = jdv_proto::encode_message(channel::CONTROL, 0x000F, FLAG_CBOR, &body.encode());
     tokio_tungstenite::tungstenite::Message::Binary(f.into())
 }
 
@@ -179,12 +184,15 @@ async fn logout_revokes_the_token_and_the_session_keeps_running() {
     let (r, fake) = reg(Fake::default(), Config::default());
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
     crate::log::capture::start();
-    let (tok, (h, mut c)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (tok, (h, mut c)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
     c.send(select("owner")).await.unwrap();
     let mut a = agent(&fake).await;
     assert_eq!(started(&mut a).await.epoch, 1);
     c.send(bye("logout")).await.unwrap();
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
     // The audit lines: the attach's, then the revoke's.
@@ -197,7 +205,7 @@ async fn logout_revokes_the_token_and_the_session_keeps_running() {
     use crate::tokens::Open;
     assert_eq!(crate::login::lock(&tokens).open(&tok, now), Open::Unknown);
     // A fresh token still attaches to the running session.
-    let (fresh, (_h2, mut c2)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (fresh, (_h2, mut c2)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
     c2.send(select("owner")).await.unwrap();
     assert_eq!(started(&mut a).await.epoch, 2);
     assert!(matches!(
@@ -222,7 +230,7 @@ pub(crate) fn audit(tok: &[u8; 32]) -> Vec<String> {
 #[tokio::test(start_paused = true)]
 async fn bye_expired_at_12h_and_the_session_is_kept() {
     let (r, fake) = reg(Fake::default(), Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, Codec::Vp9).await;
     let mut a = agent(&fake).await;
     started(&mut a).await;
     let t0 = tokio::time::Instant::now();
@@ -238,7 +246,10 @@ async fn bye_expired_at_12h_and_the_session_is_kept() {
     assert!(t0.elapsed() <= h12 && t0.elapsed() > h12 - Duration::from_secs(1));
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
     assert_eq!((fake.calls.load(SeqCst), fake.kills.load(SeqCst)), (1, 0));
 }
 
@@ -248,13 +259,16 @@ async fn unsupported_codec_refuses_only_that_connection() {
     let mut fake = Fake::default();
     fake.h264_only = true;
     let (r, fake) = reg(fake, Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, Codec::Vp9).await;
     let (t, body) = next_answering(&mut c).await.expect("error");
-    assert_eq!(t, TYPE_ERROR);
-    assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Unsupported);
+    assert_eq!(t, message_type::ERROR);
+    assert_eq!(
+        ErrorMessage::decode(&body).unwrap().code,
+        ErrorCode::Unsupported
+    );
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
-    let (_h, _c) = attach_as(&r, ctl::Codec::H264).await;
+    let (_h, _c) = attach_as(&r, Codec::H264).await;
     let mut a = agent(&fake).await;
     assert_eq!(started(&mut a).await.codec, Codec::H264);
     assert_eq!(fake.calls.load(SeqCst), 1);
@@ -264,16 +278,19 @@ async fn unsupported_codec_refuses_only_that_connection() {
 #[tokio::test]
 async fn superseding_connection_gets_the_channel_after_bye_superseded() {
     let (r, fake) = reg(Fake::default(), Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, Codec::Vp9).await;
     let mut a = agent(&fake).await;
     assert_eq!(started(&mut a).await.epoch, 1);
-    let (_h2, _c2) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (_h2, _c2) = attach_as(&r, Codec::Vp9).await;
     let (t, body) = next_answering(&mut c).await.expect("bye");
     assert_eq!(t, 0x000F);
     assert_eq!(Bye::decode(&body).unwrap().reason, "superseded");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
     assert_eq!(started(&mut a).await.epoch, 2);
     assert_eq!(fake.calls.load(SeqCst), 1);
 }
@@ -282,15 +299,21 @@ async fn superseding_connection_gets_the_channel_after_bye_superseded() {
 #[tokio::test]
 async fn agent_violation_during_an_attach_calls_the_kill_hook() {
     let (r, fake) = reg(Fake::default(), Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, Codec::Vp9).await;
     let mut a = agent(&fake).await;
     started(&mut a).await;
     a.write_all(&[0xFF; HEADER_LEN]).await.unwrap(); // bad framing
     let (t, body) = next_answering(&mut c).await.expect("error");
-    assert_eq!(t, TYPE_ERROR);
-    assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Internal);
+    assert_eq!(t, message_type::ERROR);
+    assert_eq!(
+        ErrorMessage::decode(&body).unwrap().code,
+        ErrorCode::Internal
+    );
     h.await.unwrap();
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     assert_eq!(fake.kills.load(SeqCst), 1);
 }
 
@@ -344,7 +367,10 @@ async fn an_agent_exit_while_detached_ends_the_session() {
     let mut a = agent(&fake).await;
     exit(&fake, End::Failed);
     ended(&fake).await;
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     new_session(&r, &fake, &old).await;
 }
 
@@ -368,7 +394,10 @@ async fn idle_timeout_ends_a_detached_session_and_without_one_it_stays() {
     // The agent's end stays open, so its kill comes after `shutdown`'s 5 s.
     let grace = idle + crate::sessions::SHUTDOWN_GRACE;
     assert!(t.elapsed() >= grace && t.elapsed() <= grace + TICK);
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     new_session(&r, &fake, &old).await;
     // Off by default: a detached session stays.
     let (r, fake) = reg(Fake::default(), Config::default());
@@ -395,14 +424,17 @@ pub(crate) async fn bye_reason(c: &mut Client) -> String {
 #[tokio::test(start_paused = true)]
 async fn an_agent_failure_inside_attach_then_the_users_select_creates_a_new_session() {
     let (r, fake) = reg(Fake::default(), Config::default());
-    let (h, mut c) = attach_as(&r, ctl::Codec::Vp9).await;
+    let (h, mut c) = attach_as(&r, Codec::Vp9).await;
     let mut a = agent(&fake).await;
     started(&mut a).await;
     let t0 = Instant::now();
     a.write_all(&[0xFF; HEADER_LEN]).await.unwrap(); // bad framing
     let (t, body) = next_answering(&mut c).await.expect("error");
-    assert_eq!(t, TYPE_ERROR);
-    assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Internal);
+    assert_eq!(t, message_type::ERROR);
+    assert_eq!(
+        ErrorMessage::decode(&body).unwrap().code,
+        ErrorCode::Internal
+    );
     // Only an agent EOF waits for the platform's end.
     assert!(t0.elapsed() < EOF_WAIT, "{:?}", t0.elapsed());
     assert_eq!(bye_reason(&mut c).await, "shutdown");
@@ -432,7 +464,7 @@ async fn attached_on(
 ) {
     use crate::sessions::tests::serving::start_on;
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-    let (tok, (h, mut c)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (tok, (h, mut c)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
     c.send(select("owner")).await.unwrap();
     let mut a = agent(fake).await;
     started(&mut a).await;
@@ -458,9 +490,12 @@ async fn an_attached_connection_whose_token_is_revoked_gets_bye_expired() {
     assert_eq!(bye_soon(&mut c).await, "expired");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
     assert_eq!((fake.calls.load(SeqCst), fake.kills.load(SeqCst)), (1, 0));
-    let (_tok, (_h2, mut c2)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (_tok, (_h2, mut c2)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
     c2.send(select("owner")).await.unwrap();
     assert_eq!(started(&mut a).await.epoch, 2);
     assert_eq!((fake.calls.load(SeqCst), fake.kills.load(SeqCst)), (1, 0));
@@ -476,7 +511,7 @@ async fn a_connection_waiting_for_the_channel_gets_bye_expired_on_the_revoke() {
     let mut held = r.select("alice", ip(), &own()).await.unwrap();
     let guard = held.channel.lock().await;
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-    let (tok, (h, mut c)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
+    let (tok, (h, mut c)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
     c.send(select("owner")).await.unwrap();
     // Its select has superseded the test's hold: it waits for the lock now.
     assert_eq!((&mut held.superseded).await, Ok(Gone::Superseded));
@@ -502,8 +537,14 @@ async fn close_of_an_attached_session_says_bye_ended_revokes_then_shutdown_and_k
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
     assert!(!valid(&tokens, &tok), "revoked as for bye logout");
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     ended(&fake).await;
     new_session(&r, &fake, "s1").await;
 }
@@ -520,8 +561,14 @@ async fn shutdown_all_says_bye_shutdown_and_revokes_nothing() {
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
     assert!(valid(&tokens, &tok));
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     drop(a); // the agent exits
     stop.await.unwrap();
     assert_eq!(fake.kills.load(SeqCst), 1);
@@ -536,7 +583,10 @@ async fn close_of_a_detached_session_and_of_an_unknown_id() {
     assert!(!r.close("nope"));
     assert_eq!(fake.kills.load(SeqCst), 0);
     assert!(r.close(&old));
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     ended(&fake).await;
     assert!(!r.close(&old), "gone now");
     new_session(&r, &fake, &old).await;
@@ -550,9 +600,15 @@ async fn close_after_the_page_detached_sends_nothing_and_revokes_nothing() {
     let (tokens, tok, (h, c), mut a) = attached_on(&r, &fake).await;
     drop(c); // the page detaches
     h.await.unwrap();
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
     assert!(r.close("s1"));
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     ended(&fake).await;
     assert!(valid(&tokens, &tok));
 }
@@ -576,8 +632,14 @@ async fn a_final_end_while_attached_says_bye_ended_revokes_then_shutdown_and_kil
         audit(&tok),
         [ATTACH.to_owned(), format!("INFO jdv::auth: {why}")]
     );
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     ended(&fake).await;
     assert!(t.elapsed() <= TICK, "{:?}", t.elapsed());
     new_session(&r, &fake, "s1").await;
@@ -591,9 +653,15 @@ async fn a_final_end_while_detached_ends_the_session_and_sends_nothing() {
     let (tokens, tok, (h, c), mut a) = attached_on(&r, &fake).await;
     drop(c); // the page detaches
     h.await.unwrap();
-    assert_eq!(read(&mut a).await, (PAUSE, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::PAUSE, vec![])
+    );
     exit(&fake, End::Final);
-    assert_eq!(read(&mut a).await, (SHUTDOWN, vec![]));
+    assert_eq!(
+        read(&mut a).await,
+        (local_channel::message_type::SHUTDOWN, vec![])
+    );
     ended(&fake).await;
     assert!(valid(&tokens, &tok));
     new_session(&r, &fake, "s1").await;
@@ -626,8 +694,11 @@ async fn an_agent_eof_and_no_end_gives_error_internal_after_2s() {
     let t0 = Instant::now();
     drop(a); // the agent's EOF
     let (t, body) = next_answering(&mut c).await.expect("error");
-    assert_eq!(t, TYPE_ERROR);
-    assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Internal);
+    assert_eq!(t, message_type::ERROR);
+    assert_eq!(
+        ErrorMessage::decode(&body).unwrap().code,
+        ErrorCode::Internal
+    );
     let waited = t0.elapsed();
     assert!(
         waited >= EOF_WAIT && waited <= EOF_WAIT + TICK,
@@ -674,13 +745,8 @@ pub(crate) async fn sent(a: &mut UnixStream) -> Vec<u16> {
 /// A `key` press of KeyA on monitor 0 (channel 3, type 0x0300).
 fn key() -> tokio_tungstenite::tungstenite::Message {
     let body = [0u8, 0, 1, 0, 4, b'K', b'e', b'y', b'A'];
-    let h = Header {
-        channel: 3,
-        message_type: 0x0300,
-        flags: 0,
-        length: body.len() as u32,
-    };
-    tokio_tungstenite::tungstenite::Message::Binary([&h.encode()[..], &body].concat().into())
+    let m = encode_message(channel::INPUT, message_type::KEY, 0, &body);
+    tokio_tungstenite::tungstenite::Message::Binary(m.into())
 }
 
 /// The parked connection `c` sends `session_select` and 100 key presses in one burst, then
@@ -707,13 +773,16 @@ async fn a_parked_connection_selects_nothing_after_logout() {
     for _ in 0..60 {
         let (r, fake) = reg(Fake::default(), Config::default());
         let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-        let (tok, (ha, mut ca)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
-        let (hb, mut cb) = start_again(r.clone(), ctl::Codec::Vp9, tokens.clone(), tok).await;
+        let (tok, (ha, mut ca)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
+        let (hb, mut cb) = start_again(r.clone(), Codec::Vp9, tokens.clone(), tok).await;
         ca.send(select("owner")).await.unwrap();
         let mut a = agent(&fake).await;
         assert_eq!(started(&mut a).await.epoch, 1);
         ca.send(bye("logout")).await.unwrap();
-        assert_eq!(read(&mut a).await, (PAUSE, vec![]));
+        assert_eq!(
+            read(&mut a).await,
+            (local_channel::message_type::PAUSE, vec![])
+        );
         assert!(next_answering(&mut ca).await.is_none());
         ha.await.unwrap();
         assert!(!valid(&tokens, &tok));
@@ -732,8 +801,8 @@ async fn a_parked_connection_creates_nothing_after_session_close() {
     for _ in 0..60 {
         let (r, fake) = reg(Fake::default(), Config::default());
         let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-        let (tok, (ha, mut ca)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
-        let (hb, mut cb) = start_again(r.clone(), ctl::Codec::Vp9, tokens.clone(), tok).await;
+        let (tok, (ha, mut ca)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
+        let (hb, mut cb) = start_again(r.clone(), Codec::Vp9, tokens.clone(), tok).await;
         ca.send(select("owner")).await.unwrap();
         let mut a = agent(&fake).await;
         assert_eq!(started(&mut a).await.epoch, 1);
@@ -745,7 +814,11 @@ async fn a_parked_connection_creates_nothing_after_session_close() {
         select_dead(&mut cb, hb).await;
         // Its `pause` and `shutdown` may still be on the way.
         let got = sent(&mut a).await;
-        assert!(!got.iter().any(|t| [START, 0x0300].contains(t)), "{got:?}");
+        assert!(
+            !got.iter()
+                .any(|t| [local_channel::message_type::START, 0x0300].contains(t)),
+            "{got:?}"
+        );
         assert_eq!(fake.calls.load(SeqCst), 1, "no second session");
     }
 }
@@ -759,8 +832,8 @@ async fn a_select_in_the_window_of_a_final_end_creates_nothing() {
     for _ in 0..40 {
         let (r, fake) = reg(Fake::default(), Config::default());
         let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-        let (tok, (ha, mut ca)) = start_on(r.clone(), ctl::Codec::Vp9, tokens.clone()).await;
-        let (hb, mut cb) = start_again(r.clone(), ctl::Codec::Vp9, tokens.clone(), tok).await;
+        let (tok, (ha, mut ca)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
+        let (hb, mut cb) = start_again(r.clone(), Codec::Vp9, tokens.clone(), tok).await;
         ca.send(select("owner")).await.unwrap();
         let mut a = agent(&fake).await;
         assert_eq!(started(&mut a).await.epoch, 1);
@@ -776,7 +849,10 @@ async fn a_select_in_the_window_of_a_final_end_creates_nothing() {
         while next_answering(&mut ca).await.is_some() {}
         ha.await.unwrap();
         let got = sent(&mut a).await;
-        assert!(!got.contains(&START), "{got:?}");
+        assert!(
+            !got.contains(&local_channel::message_type::START),
+            "{got:?}"
+        );
         assert_eq!(fake.calls.load(SeqCst), 1, "no second session");
     }
 }

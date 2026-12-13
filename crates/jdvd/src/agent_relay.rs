@@ -35,24 +35,29 @@ use std::time::Duration;
 
 use jdv_proto::audio::AudioRequest;
 use jdv_proto::audio_relay::{AudioRelay, Outcome, StateOutcome};
-use jdv_proto::control::{self as ctl, AudioCodec, Layout, SessionKind};
+use jdv_proto::control::{self, AudioCodec, Layout, SessionKind};
 use jdv_proto::control::{Bye, Stats};
-use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control, Cursor, Error, ErrorCode};
+use jdv_proto::control::{
+    ClipData, ClipOffer, ClipRequest, Control, Cursor, ErrorCode, ErrorMessage,
+};
 use jdv_proto::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer, IO};
 use jdv_proto::file_quota::{Quota, QuotaLimits};
 use jdv_proto::file_relay::{self as fr, Action, FileRelay};
 use jdv_proto::frame::{FrameError, HEADER_LEN, Header};
-use jdv_proto::local::{self, Ack, AudioOn, Dir, LayoutReport, LocalType, Monitor, Ready};
-use jdv_proto::local::{AudioState, CaptureState, InputDesktop, Start, Started};
-use jdv_proto::media::{Backpressure, Codec, FrameAck};
+use jdv_proto::header::{FLAG_CBOR, encode_message};
+use jdv_proto::local_channel::{self, Ack, AudioOn, Backpressure, LayoutReport, LocalDirection};
+use jdv_proto::local_channel::{AudioState, CaptureState, InputDesktop, Start, Started};
+use jdv_proto::local_channel::{LocalType, Ready, ReportedMonitor};
+use jdv_proto::media::{Codec, FrameAck};
+use jdv_proto::{channel, message_type};
 use jdv_transport::slots::{SendVideo, SlotState};
 use jdv_transport::ws::CloseReason;
-use jdv_transport::{Session, Transport, TransportError};
+use jdv_transport::{ServerConnection, Transport, TransportError};
 
 use crate::clipboard::{Clipboard, Out, Who};
 use crate::control_rate::ControlRate;
 use crate::input::{self, InputGate, Verdict};
-use crate::liveness::{AlivePacer, Answer, Liveness, SendStamped, TYPE_CLOCK};
+use crate::liveness::{AlivePacer, Answer, Liveness, SendStamped};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -60,31 +65,8 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout
 
 pub use crate::clock::monotonic_us;
 
-/// `ready.proto` jdvd speaks.
-const PROTO: u64 = 1;
 /// `ready` and `layout_report` must both arrive within this long of spawn (§1).
 const STARTUP: Duration = Duration::from_secs(10);
-const READY: u16 = 0x7F07;
-const LAYOUT_REPORT: u16 = 0x7F10;
-const VIDEO_FRAME: u16 = 0x0100;
-const TILE: u16 = 0x0200;
-/// Client → jdvd (protocol §2).
-const KEYFRAME_REQUEST: u16 = 0x0101;
-const FRAME_ACK: u16 = 0x0102;
-const TILE_ACK: u16 = 0x0201;
-const RESIZE: u16 = 0x0007;
-const CURSOR: u16 = 0x000B;
-const STARTED: u16 = 0x7F08;
-const ACK: u16 = 0x7F05;
-const BACKPRESSURE: u16 = local::BACKPRESSURE;
-const START: u16 = 0x7F01;
-const PAUSE: u16 = 0x7F02;
-const SHUTDOWN: u16 = 0x7F03;
-pub(crate) const CLIENT_ALIVE: u16 = 0x7F0A;
-const TYPE_BYE: u16 = 0x000F;
-const TYPE_HELLO: u16 = 0x0003;
-const TYPE_SESSION_SELECT: u16 = 0x0005;
-const TYPE_LAYOUT: u16 = 0x0006;
 /// At most this many changed `layout`s are written in any [`LAYOUT_WINDOW`] (§2, §3).
 const LAYOUT_RATE: usize = 10;
 const LAYOUT_WINDOW: Duration = Duration::from_secs(1);
@@ -98,23 +80,14 @@ const IGNORED_WINDOW: Duration = Duration::from_secs(1);
 pub(crate) const QUEUE_LIMIT: usize = 1 << 20;
 /// A queue full for this long is an agent failure (§2).
 pub(crate) const QUEUE_STALL: Duration = Duration::from_secs(10);
-const TYPE_STATS: u16 = 0x0009;
-const AUDIO: u16 = 0x0600;
-const AUDIO_STATE: u16 = 0x7F12;
-const AUDIO_ON: u16 = 0x7F0B;
-const INPUT_DESKTOP: u16 = 0x7F13;
-const CAPTURE_STATE: u16 = 0x7F11;
-const AUDIO_REQUEST: u16 = 0x0601;
 /// `clip_offer`, `clip_request` and `clip_data`, on the clipboard channel (protocol §2).
 const CLIP: [u16; 3] = [
-    crate::clipboard::OFFER,
-    crate::clipboard::REQUEST,
-    crate::clipboard::DATA,
+    message_type::CLIPBOARD_OFFER,
+    message_type::CLIPBOARD_REQUEST,
+    message_type::CLIPBOARD_DATA,
 ];
-const CLIP_CHANNEL: u8 = 4;
 /// `file_offer` to `file_cancel`, on the file channel (protocol §2).
-const FILE: std::ops::RangeInclusive<u16> = fr::FILE_OFFER..=fr::FILE_CANCEL;
-const FILE_CHANNEL: u8 = 5;
+const FILE: std::ops::RangeInclusive<u16> = message_type::FILE_OFFER..=message_type::FILE_CANCEL;
 /// The file relay's stall timers and summaries are checked this often.
 const FILE_TICK: Duration = Duration::from_secs(1);
 /// `stats` goes once a second (protocol §4.2), over the last second of frames.
@@ -181,15 +154,6 @@ fn check_layout(l: &LayoutReport) -> Result<(), ChannelError> {
     }
 }
 
-/// jdv_proto's two codec enums have no conversion.
-fn control_codec(c: Codec) -> ctl::Codec {
-    match c {
-        Codec::H264 => ctl::Codec::H264,
-        Codec::Vp9 => ctl::Codec::Vp9,
-        Codec::Vp8 => ctl::Codec::Vp8,
-    }
-}
-
 /// Bytes queued to the agent and not yet written, and since when that is at the limit.
 #[derive(Debug, Clone, Copy, Default)]
 struct Queued {
@@ -233,24 +197,32 @@ pub struct Msg {
 /// Decodes and re-encodes a CBOR body, which drops unknown keys.
 fn reencode(id: u16, b: &[u8]) -> Result<Vec<u8>, ChannelError> {
     Ok(match id {
-        READY => Ready::decode(b).map_err(bad)?.encode(),
-        0x7F08 => Started::decode(b).map_err(bad)?.encode(),
-        LAYOUT_REPORT => LayoutReport::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::READY => Ready::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::STARTED => Started::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::LAYOUT_REPORT => {
+            LayoutReport::decode(b).map_err(bad)?.encode()
+        }
         // Windows host only; read and checked here, not forwarded.
-        0x7F11 => CaptureState::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::CAPTURE_STATE => {
+            CaptureState::decode(b).map_err(bad)?.encode()
+        }
         // Windows host only: the attention sequence's outcome.
-        INPUT_DESKTOP => InputDesktop::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::INPUT_DESKTOP => {
+            InputDesktop::decode(b).map_err(bad)?.encode()
+        }
         // Windows host only: windows/lock.rs reads it during a leave's lock; an attach drops it.
-        0x7F14 => local::LockResult::decode(b).map_err(bad)?.encode(),
-        0x000B => Cursor::decode(b).map_err(bad)?.encode(),
-        0x0400 => ClipOffer::decode(b).map_err(clip_bad)?.encode(),
-        0x0401 => ClipRequest::decode(b).map_err(clip_bad)?.encode(),
-        0x0402 => ClipData::decode(b).map_err(clip_bad)?.encode(),
-        fr::FILE_OFFER => FileOffer::decode(b).map_err(bad)?.encode(),
-        fr::FILE_ACCEPT => FileAccept::decode(b).map_err(bad)?.encode(),
-        fr::FILE_CHUNK => FileChunk::decode(b).map_err(bad)?.encode(),
-        fr::FILE_DONE => FileDone::decode(b).map_err(bad)?.encode(),
-        fr::FILE_CANCEL => FileCancel::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::LOCK_RESULT => {
+            local_channel::LockResult::decode(b).map_err(bad)?.encode()
+        }
+        message_type::CURSOR => Cursor::decode(b).map_err(bad)?.encode(),
+        message_type::CLIPBOARD_OFFER => ClipOffer::decode(b).map_err(clip_bad)?.encode(),
+        message_type::CLIPBOARD_REQUEST => ClipRequest::decode(b).map_err(clip_bad)?.encode(),
+        message_type::CLIPBOARD_DATA => ClipData::decode(b).map_err(clip_bad)?.encode(),
+        message_type::FILE_OFFER => FileOffer::decode(b).map_err(bad)?.encode(),
+        message_type::FILE_ACCEPT => FileAccept::decode(b).map_err(bad)?.encode(),
+        message_type::FILE_CHUNK => FileChunk::decode(b).map_err(bad)?.encode(),
+        message_type::FILE_DONE => FileDone::decode(b).map_err(bad)?.encode(),
+        message_type::FILE_CANCEL => FileCancel::decode(b).map_err(bad)?.encode(),
         _ => return Err(ChannelError::Body),
     })
 }
@@ -269,7 +241,8 @@ async fn read_one<R: AsyncRead + Unpin>(r: &mut R) -> Result<Msg, ChannelError> 
     let mut hb = [0u8; HEADER_LEN];
     read_exact(r, &mut hb).await?;
     let h = Header::decode(&hb).map_err(ChannelError::Frame)?;
-    let ty = local::validate_header(Dir::AgentToJdvd, &h).map_err(ChannelError::Frame)?;
+    let ty = local_channel::validate_header(LocalDirection::AgentToJdvd, &h)
+        .map_err(ChannelError::Frame)?;
     // The length is within the table's limit (at most 8 MiB), so this allocation is bounded.
     let mut body = vec![0; h.length as usize];
     read_exact(r, &mut body).await?;
@@ -307,7 +280,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
 
 /// Ends one client connection after a transport error: a registry failure gets `error`
 /// `bad_message` first (the transport leaves the stream open for it), anything else just a close.
-fn end_client<C: Session>(client: &C, e: &TransportError) {
+fn end_client<C: ServerConnection>(client: &C, e: &TransportError) {
     if matches!(
         e,
         TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)
@@ -322,26 +295,31 @@ fn end_client<C: Session>(client: &C, e: &TransportError) {
 /// is `bad_message`, where a well-formed one the relay doesn't act on is dropped.
 fn is_well_formed(message_type: u16, body: &[u8]) -> bool {
     match message_type {
-        RESIZE => ctl::Resize::decode(body).is_ok(),
-        KEYFRAME_REQUEST => ctl::KeyframeRequest::decode(body).is_ok(),
-        TILE_ACK => ctl::TileAck::decode(body).is_ok(),
-        TYPE_BYE => Bye::decode(body).is_ok(),
-        TYPE_HELLO => ctl::Hello::decode(body).is_ok(),
-        TYPE_SESSION_SELECT => ctl::SessionSelect::decode(body).is_ok(),
-        TYPE_STATS => Stats::decode(body).is_ok(),
-        crate::auth::TYPE_ERROR => Error::decode(body).is_ok(),
+        message_type::RESIZE => control::Resize::decode(body).is_ok(),
+        message_type::KEYFRAME_REQUEST => control::KeyframeRequest::decode(body).is_ok(),
+        message_type::TILE_ACK => control::TileAck::decode(body).is_ok(),
+        message_type::BYE => Bye::decode(body).is_ok(),
+        message_type::HELLO => control::Hello::decode(body).is_ok(),
+        message_type::SESSION_SELECT => control::SessionSelect::decode(body).is_ok(),
+        message_type::STATS => Stats::decode(body).is_ok(),
+        message_type::ERROR => ErrorMessage::decode(body).is_ok(),
         _ => true,
     }
 }
 
 /// `error bad_message`, then a close; `why` goes to the log.
-fn bad_message<C: Session>(client: &C, why: &'static str) {
+fn bad_message<C: ServerConnection>(client: &C, why: &'static str) {
     log::warn!(target: "jdv::relay", "bad_message: {why}");
-    let body = Error {
+    let body = ErrorMessage {
         code: ErrorCode::BadMessage,
         detail: None,
     };
-    let _ = client.send(crate::auth::frame(crate::auth::TYPE_ERROR, &body.encode()));
+    let _ = client.send(encode_message(
+        channel::CONTROL,
+        message_type::ERROR,
+        FLAG_CBOR,
+        &body.encode(),
+    ));
     client.close(CloseReason::BadMessage);
 }
 
@@ -361,7 +339,7 @@ pub struct AgentChannel {
     /// The latest `layout_report` received, which media is validated against (§3).
     layout: Option<LayoutReport>,
     /// The monitors of the `layout` last written to the attached client.
-    written: Vec<Monitor>,
+    written: Vec<ReportedMonitor>,
     /// When the changed `layout`s of the last second were written.
     writes: VecDeque<Instant>,
     session: String,
@@ -611,7 +589,12 @@ impl AgentChannel {
             && p.on_echo(Instant::now(), runs)
         {
             let _ = self
-                .send(local::encode_message(CLIENT_ALIVE, 0, false, &[]))
+                .send(local_channel::encode_message(
+                    local_channel::message_type::CLIENT_ALIVE,
+                    0,
+                    false,
+                    &[],
+                ))
                 .await;
         }
     }
@@ -629,25 +612,26 @@ impl AgentChannel {
 
     async fn startup_inner(&mut self) -> Result<(), ChannelError> {
         let m = self.recv().await?;
-        if m.ty.id != READY {
+        if m.ty.id != local_channel::message_type::READY {
             return Err(ChannelError::Unexpected(m.ty.name));
         }
         let ready = Ready::decode(&m.body).map_err(bad)?;
-        if ready.proto != PROTO {
+        if ready.proto != local_channel::PROTOCOL_VERSION {
             eprintln!(
-                "jdvd: agent ready.proto {} differs from jdvd's {PROTO}",
-                ready.proto
+                "jdvd: agent ready.proto {} differs from jdvd's {}",
+                ready.proto,
+                local_channel::PROTOCOL_VERSION
             );
             return Err(ChannelError::ProtoMismatch {
                 agent: ready.proto,
-                jdvd: PROTO,
+                jdvd: local_channel::PROTOCOL_VERSION,
             });
         }
         self.codecs = ready.codecs;
         self.audio
             .set_agent(ready.audio.contains(&AudioCodec::Opus));
         let m = self.recv().await?;
-        if m.ty.id != LAYOUT_REPORT {
+        if m.ty.id != local_channel::message_type::LAYOUT_REPORT {
             return Err(ChannelError::Unexpected(m.ty.name));
         }
         self.report(&m.body)
@@ -665,22 +649,24 @@ impl AgentChannel {
     pub async fn next(&mut self) -> Result<Msg, ChannelError> {
         let m = self.recv().await?;
         match m.ty.id {
-            READY => Err(ChannelError::Unexpected(m.ty.name)),
-            LAYOUT_REPORT => self.report(&m.body).map(|()| m),
+            local_channel::message_type::READY => Err(ChannelError::Unexpected(m.ty.name)),
+            local_channel::message_type::LAYOUT_REPORT => self.report(&m.body).map(|()| m),
             // Kept here, so that one a lock's wait reads is not lost (#2213).
-            CAPTURE_STATE => {
+            local_channel::message_type::CAPTURE_STATE => {
                 let state = CaptureState::decode(&m.body).map_err(bad)?;
                 if let Some(c) = &mut self.console {
                     c.on_capture(state);
                 }
                 Ok(m)
             }
-            INPUT_DESKTOP => self.on_input_desktop(&m.body).map(|()| m),
+            local_channel::message_type::INPUT_DESKTOP => {
+                self.on_input_desktop(&m.body).map(|()| m)
+            }
             _ => Ok(m),
         }
     }
 
-    /// `next` for `attach` (`--spike` keeps plain `next`): a `started` is checked
+    /// `next` for `attach` (`--no-sign-in` keeps plain `next`): a `started` is checked
     /// against the epochs (§2), and an error takes the fatal path.
     async fn checked(&mut self) -> Result<Msg, ChannelError> {
         let r = self.next().await.and_then(|m| self.on_started(m));
@@ -688,7 +674,7 @@ impl AgentChannel {
     }
 
     fn on_started(&mut self, m: Msg) -> Result<Msg, ChannelError> {
-        if m.ty.id != STARTED {
+        if m.ty.id != local_channel::message_type::STARTED {
             return Ok(m);
         }
         let e = Started::decode(&m.body).map_err(bad)?.epoch;
@@ -734,7 +720,12 @@ impl AgentChannel {
             files: (!self.files_on).then_some(false),
         };
         let _ = self
-            .send(local::encode_message(START, 0, true, &s.encode()))
+            .send(local_channel::encode_message(
+                local_channel::message_type::START,
+                0,
+                true,
+                &s.encode(),
+            ))
             .await;
         Some(self.epoch)
     }
@@ -748,7 +739,14 @@ impl AgentChannel {
         (self.open, self.paused) = (None, true);
         self.on_epoch();
         self.audio.on_pause();
-        let _ = self.send(local::encode_message(PAUSE, 0, false, &[])).await;
+        let _ = self
+            .send(local_channel::encode_message(
+                local_channel::message_type::PAUSE,
+                0,
+                false,
+                &[],
+            ))
+            .await;
     }
 
     /// Since when the queue to the agent has been full, if it is (the session's watcher reads it).
@@ -779,7 +777,8 @@ impl AgentChannel {
     /// session has already ended.
     pub fn shut_down(&mut self) -> Option<Box<dyn FnOnce() + Send + Sync>> {
         let kill = self.kill.take()?;
-        let shutdown = local::encode_message(SHUTDOWN, 0, false, &[]);
+        let shutdown =
+            local_channel::encode_message(local_channel::message_type::SHUTDOWN, 0, false, &[]);
         add(&self.queued, shutdown.len());
         let _ = self.tx.send(shutdown);
         Some(kill)
@@ -806,7 +805,7 @@ impl AgentChannel {
     /// `auth_ok`: going over either is `error bad_message` and a close.
     /// `audio` is whether the connection's `welcome` carried `audio`: without it,
     /// an `audio_request` is skipped and counted with the unknown types.
-    pub async fn attach_counted<C: Session + SendStamped>(
+    pub async fn attach_counted<C: ServerConnection + SendStamped>(
         &mut self,
         client: &mut C,
         live: &mut Liveness,
@@ -832,7 +831,7 @@ impl AgentChannel {
 
     /// [`Self::attach_counted`] with a fresh window, for tests of one attach.
     #[cfg(test)]
-    pub async fn attach<C: Session + SendStamped>(
+    pub async fn attach<C: ServerConnection + SendStamped>(
         &mut self,
         client: &mut C,
         live: &mut Liveness,
@@ -841,7 +840,7 @@ impl AgentChannel {
             .await
     }
 
-    async fn relay<C: Session + SendStamped>(
+    async fn relay<C: ServerConnection + SendStamped>(
         &mut self,
         client: &mut C,
         live: &mut Liveness,
@@ -917,19 +916,19 @@ impl AgentChannel {
                 },
                 m = self.checked() => {
                     let m = m?;
-                    if m.ty.id == VIDEO_FRAME {
+                    if m.ty.id == message_type::VIDEO_FRAME {
                         // Checked whether dropped or not; outside an open epoch, dropped (§2).
                         self.on_video_frame(&m, client).await?;
-                    } else if m.ty.id == TILE {
+                    } else if m.ty.id == message_type::TILE {
                         let ms = self.layout.as_ref().map_or(&[][..], |l| &l.monitors[..]);
                         let last = self.video.last().map(|(seq, _)| seq);
                         let open = self.open.is_some();
                         self.tiles.on_tile(&m.body, open, last, ms, &self.written, client)?;
-                    } else if m.ty.id == CURSOR
+                    } else if m.ty.id == message_type::CURSOR
                         && let Some(b) =
                             self.cursor.on_cursor(&m.body, self.open.is_some(), Instant::now())?
                     {
-                        drop(client.send(crate::auth::frame(CURSOR, &b)));
+                        drop(client.send(encode_message(channel::CONTROL, message_type::CURSOR, FLAG_CBOR, &b)));
                     } else if CLIP.contains(&m.ty.id) {
                         self.on_agent_clip(&m, client)?;
                     } else if FILE.contains(&m.ty.id) {
@@ -938,9 +937,9 @@ impl AgentChannel {
                         if !self.on_file(client, acts).await? {
                             return Ok(());
                         }
-                    } else if m.ty.id == AUDIO {
+                    } else if m.ty.id == message_type::AUDIO {
                         self.on_agent_audio(&m, client)?;
-                    } else if m.ty.id == AUDIO_STATE {
+                    } else if m.ty.id == local_channel::message_type::AUDIO_STATE {
                         self.on_agent_audio_state(&m)?;
                     }
                 }
@@ -957,13 +956,13 @@ impl AgentChannel {
                     Ok(Some(m)) => {
                         let h = m.header;
                         // Without `welcome.audio`, `audio_request` is skipped.
-                        let known = m.known && (audio || h.message_type != AUDIO_REQUEST);
+                        let known = m.known && (audio || h.message_type != message_type::AUDIO_REQUEST);
                         if !rate.count(h.channel, h.message_type, known) {
                             bad_message(client, "over the control or skipped-message cap");
                             return Ok(());
                         }
-                        if m.header.message_type == TYPE_CLOCK {
-                            match live.answered(TYPE_CLOCK, &m.body) {
+                        if m.header.message_type == message_type::CLOCK_SYNC {
+                            match live.answered(message_type::CLOCK_SYNC, &m.body) {
                                 Answer::Malformed => {
                                     bad_message(client, "a malformed clock answer");
                                     return Ok(());
@@ -976,11 +975,11 @@ impl AgentChannel {
                             return Ok(());
                         } else if known {
                             match m.header.message_type {
-                                KEYFRAME_REQUEST => {
+                                message_type::KEYFRAME_REQUEST => {
                                     self.on_client_keyframe_request(&m.body).await
                                 }
-                                t @ (FRAME_ACK | TILE_ACK) => {
-                                    let took = if t == FRAME_ACK {
+                                t @ (message_type::FRAME_ACK | message_type::TILE_ACK) => {
+                                    let took = if t == message_type::FRAME_ACK {
                                         self.on_client_frame_ack(&m.body).await
                                     } else {
                                         self.tiles.on_ack(&m.body)
@@ -990,12 +989,12 @@ impl AgentChannel {
                                         return Ok(());
                                     }
                                 }
-                                RESIZE => {
+                                message_type::RESIZE => {
                                     let l = self.layout.as_ref();
                                     let ms = l.map_or(&[][..], |l| &l.monitors[..]);
                                     let now = Instant::now();
                                     if let Some(b) = self.resizer.on_resize(&m.body, ms, now) {
-                                        let r = local::encode_message(RESIZE, 0, true, &b);
+                                        let r = local_channel::encode_message(message_type::RESIZE, 0, true, &b);
                                         let _ = self.send(r).await;
                                     }
                                 }
@@ -1007,7 +1006,7 @@ impl AgentChannel {
                                             if !self.sas_forwards(ty, &b, now) {
                                                 continue;
                                             }
-                                            let b = local::encode_message(ty, 3, false, &b);
+                                            let b = local_channel::encode_message(ty, channel::INPUT, false, &b);
                                             let _ = self.send(b).await;
                                         }
                                         // Before the first `layout` too: no monitor exists yet.
@@ -1030,13 +1029,13 @@ impl AgentChannel {
                                         return Ok(());
                                     }
                                 }
-                                AUDIO_REQUEST => {
+                                message_type::AUDIO_REQUEST => {
                                     if !self.on_client_audio_request(&m.body).await {
                                         bad_message(client, "a malformed audio_request");
                                         return Ok(());
                                     }
                                 }
-                                TYPE_BYE
+                                message_type::BYE
                                     if Bye::decode(&m.body).is_ok_and(|b| b.reason == "logout") =>
                                 {
                                     self.logout = true;
@@ -1062,25 +1061,30 @@ impl AgentChannel {
     /// Writes the current layout through the client's layout slot and returns its monitors.
     /// Nothing is written before the first `start` (lifecycle.rs starts an epoch before it attaches),
     /// whose codec each monitor carries; no media goes out without one.
-    fn write_layout<C: Session>(&self, client: &C) -> Vec<Monitor> {
+    fn write_layout<C: ServerConnection>(&self, client: &C) -> Vec<ReportedMonitor> {
         let (Some(l), Some(codec)) = (&self.layout, self.video.codec()) else {
             return Vec::new();
         };
-        let monitors = l.monitors.iter().map(|m| ctl::Monitor {
+        let monitors = l.monitors.iter().map(|m| control::LayoutMonitor {
             id: m.id.into(),
             w: m.w.into(),
             h: m.h.into(),
             scale: m.scale,
             x: m.x.into(),
             y: m.y.into(),
-            codec: control_codec(codec),
+            codec,
         });
         let layout = Layout {
             session: self.session.clone(),
             kind: SessionKind::Virtual,
             monitors: monitors.collect(),
         };
-        let _ = client.send(crate::auth::frame(TYPE_LAYOUT, &layout.encode()));
+        let _ = client.send(encode_message(
+            channel::CONTROL,
+            message_type::LAYOUT,
+            FLAG_CBOR,
+            &layout.encode(),
+        ));
         l.monitors.clone()
     }
 
@@ -1091,7 +1095,7 @@ impl AgentChannel {
     /// is done and the time the window opens is returned. A change to `x`, `y` or `scale` alone
     /// counts too, which costs a keyframe but never sends media against a stale layout. At
     /// `attach` the layout is written even unchanged, whatever the rate.
-    async fn barrier<C: Session>(&mut self, client: &C, attach: bool) -> Option<Instant> {
+    async fn barrier<C: ServerConnection>(&mut self, client: &C, attach: bool) -> Option<Instant> {
         let l = self.layout.as_ref()?;
         if self.video.codec().is_none() || (!attach && l.monitors == self.written) {
             return None;
@@ -1123,7 +1127,7 @@ impl AgentChannel {
     }
 
     /// An agent `video_frame`, open epoch or not: agent_video.rs's checks, then `send_video`.
-    async fn on_video_frame<C: Session>(
+    async fn on_video_frame<C: ServerConnection>(
         &mut self,
         m: &Msg,
         client: &C,
@@ -1157,7 +1161,14 @@ impl AgentChannel {
     /// every slot is empty, then the requests deferred after dropped keyframes. The watch may
     /// merge changes, so a `drained` count that moved means a full ended, seen or not.
     async fn on_slots(&mut self, state: SlotState) {
-        let bp = |b: Backpressure| local::encode_message(BACKPRESSURE, 0, false, &b.encode());
+        let bp = |b: Backpressure| {
+            local_channel::encode_message(
+                local_channel::message_type::BACKPRESSURE,
+                0,
+                false,
+                &b.encode(),
+            )
+        };
         let mut out = Vec::new();
         if state.drained != self.drained {
             self.drained = state.drained;
@@ -1249,13 +1260,18 @@ impl AgentChannel {
     }
 
     /// The `console_state` the attached client is owed, after its `layout`.
-    fn send_console<C: Session>(&mut self, client: &C) {
+    fn send_console<C: ServerConnection>(&mut self, client: &C) {
         if let Some(b) = self
             .console
             .as_mut()
             .and_then(crate::win_console::Watch::message)
         {
-            drop(client.send(crate::auth::frame(crate::win_console::CONSOLE_STATE, &b)));
+            drop(client.send(encode_message(
+                channel::CONTROL,
+                message_type::CONSOLE_STATE,
+                FLAG_CBOR,
+                &b,
+            )));
         }
     }
 
@@ -1273,7 +1289,7 @@ impl AgentChannel {
     /// Whatever [`Self::next_deadline`] made due: the clipboard's ended rate windows, a pending
     /// `resize` or `cursor` whose window opened, and `stats` (protocol §4), each key left out
     /// until it has a value.
-    fn on_deadline<C: Session>(&mut self, client: &C, live: &Liveness) {
+    fn on_deadline<C: ServerConnection>(&mut self, client: &C, live: &Liveness) {
         let now = Instant::now();
         self.clip.on_deadline(now);
         #[cfg(any(windows, test))]
@@ -1286,12 +1302,17 @@ impl AgentChannel {
         let ms = self.layout.as_ref().map_or(&[][..], |l| &l.monitors[..]);
         let room = self.queued.borrow().bytes < QUEUE_LIMIT;
         if room && let Some(b) = self.resizer.on_deadline(ms, now) {
-            let m = local::encode_message(RESIZE, 0, true, &b);
+            let m = local_channel::encode_message(message_type::RESIZE, 0, true, &b);
             add(&self.queued, m.len());
             let _ = self.tx.send(m);
         }
         if let Some(b) = self.cursor.on_deadline(now) {
-            drop(client.send(crate::auth::frame(CURSOR, &b)));
+            drop(client.send(encode_message(
+                channel::CONTROL,
+                message_type::CURSOR,
+                FLAG_CBOR,
+                &b,
+            )));
         }
         if now < self.stats_due {
             return;
@@ -1310,13 +1331,18 @@ impl AgentChannel {
             offset_us: live.estimate().map(|e| e.1),
             fps: Some(self.sent.len() as f64),
             bitrate_bps: Some(bytes as u64 * 8),
-            codec: self.video.codec().map(control_codec),
+            codec: self.video.codec(),
             drops: Some(self.drops),
             audio: self.client_audio.then(|| self.audio.stat()),
             audio_drops: self.client_audio.then_some(audio_drops),
             ..Stats::default()
         };
-        let _ = client.send(crate::auth::frame(TYPE_STATS, &s.encode()));
+        let _ = client.send(encode_message(
+            channel::CONTROL,
+            message_type::STATS,
+            FLAG_CBOR,
+            &s.encode(),
+        ));
         if now >= self.tx_since + TX_PERIOD {
             self.log_tx();
         }
@@ -1335,14 +1361,23 @@ impl AgentChannel {
     /// An agent `clip_*`: checked against the open epoch and re-encoded, then sent on. A full
     /// bulk queue stops the agent's transfer (§2, Overflow, clipboard), or forgets its request;
     /// an odd offer or an undecodable body is fatal.
-    fn on_agent_clip<C: Session>(&mut self, m: &Msg, client: &C) -> Result<(), ChannelError> {
+    fn on_agent_clip<C: ServerConnection>(
+        &mut self,
+        m: &Msg,
+        client: &C,
+    ) -> Result<(), ChannelError> {
         let (ty, open, now) = (m.ty.id, self.open.is_some(), Instant::now());
         match self.clip.handle(Who::Agent, now, open, ty, &m.body) {
             Out::Forward(_) if !self.clip_on => {}
             Out::Forward(b) => {
-                let r = client.send(local::encode_message(ty, CLIP_CHANNEL, true, &b));
+                let r = client.send(local_channel::encode_message(
+                    ty,
+                    channel::CLIPBOARD,
+                    true,
+                    &b,
+                ));
                 if r == Err(TransportError::Full) {
-                    if ty != crate::clipboard::REQUEST {
+                    if ty != message_type::CLIPBOARD_REQUEST {
                         self.clip.overflow(now);
                     } else if let Ok(r) = ClipRequest::decode(&b) {
                         // Not part of the agent's transfer: it was never made, so a retry goes on.
@@ -1360,7 +1395,12 @@ impl AgentChannel {
 
     /// A client `clip_*`, sent on to the agent re-encoded. A fault gets `error` and keeps the
     /// connection; false when it was closed with `bad_message`.
-    async fn on_client_clip<C: Session>(&mut self, client: &C, ty: u16, body: &[u8]) -> bool {
+    async fn on_client_clip<C: ServerConnection>(
+        &mut self,
+        client: &C,
+        ty: u16,
+        body: &[u8],
+    ) -> bool {
         match self
             .clip
             .handle(Who::Client, Instant::now(), true, ty, body)
@@ -1368,12 +1408,22 @@ impl AgentChannel {
             Out::Forward(_) | Out::Error(_) if !self.clip_on => {}
             Out::Forward(b) => {
                 let _ = self
-                    .send(local::encode_message(ty, CLIP_CHANNEL, true, &b))
+                    .send(local_channel::encode_message(
+                        ty,
+                        channel::CLIPBOARD,
+                        true,
+                        &b,
+                    ))
                     .await;
             }
             Out::Error(code) => {
-                let e = Error { code, detail: None };
-                let _ = client.send(crate::auth::frame(crate::auth::TYPE_ERROR, &e.encode()));
+                let e = ErrorMessage { code, detail: None };
+                let _ = client.send(encode_message(
+                    channel::CONTROL,
+                    message_type::ERROR,
+                    FLAG_CBOR,
+                    &e.encode(),
+                ));
             }
             Out::Drop => {}
             Out::Body | Out::Bad => {
@@ -1388,7 +1438,7 @@ impl AgentChannel {
     /// agent messages through the queue to the agent, `bad_message` (then false) and the agent's
     /// fatal rule through their usual paths; records and summaries go to [`Self::file_log`]. A
     /// message the client's queue refuses is handled by [`Self::file_refused`] first.
-    async fn on_file<C: Session>(
+    async fn on_file<C: ServerConnection>(
         &mut self,
         client: &C,
         acts: Vec<Action>,
@@ -1397,7 +1447,7 @@ impl AgentChannel {
         while let Some(a) = acts.pop_front() {
             match a {
                 Action::ToClient(ty, b) => {
-                    let m = local::encode_message(ty, FILE_CHANNEL, true, &b);
+                    let m = local_channel::encode_message(ty, channel::FILE, true, &b);
                     if client.send(m) == Err(TransportError::Full) {
                         for a in self.file_refused(ty, &b).into_iter().rev() {
                             acts.push_front(a);
@@ -1405,7 +1455,7 @@ impl AgentChannel {
                     }
                 }
                 Action::ToAgent(ty, b) => {
-                    let m = local::encode_message(ty, FILE_CHANNEL, true, &b);
+                    let m = local_channel::encode_message(ty, channel::FILE, true, &b);
                     let _ = self.send(m).await;
                 }
                 Action::BadMessage => {
@@ -1426,10 +1476,10 @@ impl AgentChannel {
     /// upload's receipt), only the client is left waiting, so its `file_cancel` is made pending.
     fn file_refused(&mut self, ty: u16, b: &[u8]) -> Vec<Action> {
         let id = match ty {
-            fr::FILE_OFFER => FileOffer::decode(b).map(|m| m.id),
-            fr::FILE_ACCEPT => FileAccept::decode(b).map(|m| m.id),
-            fr::FILE_CHUNK => FileChunk::decode(b).map(|m| m.id),
-            fr::FILE_DONE => FileDone::decode(b).map(|m| m.id),
+            message_type::FILE_OFFER => FileOffer::decode(b).map(|m| m.id),
+            message_type::FILE_ACCEPT => FileAccept::decode(b).map(|m| m.id),
+            message_type::FILE_CHUNK => FileChunk::decode(b).map(|m| m.id),
+            message_type::FILE_DONE => FileDone::decode(b).map(|m| m.id),
             _ => FileCancel::decode(b).map(|m| m.id),
         };
         // The relay made these bodies, so they decode.
@@ -1437,9 +1487,9 @@ impl AgentChannel {
         let upload = !id.is_multiple_of(2);
         let slot = usize::from(!upload);
         match ty {
-            fr::FILE_OFFER => self.files.forget(id),
-            fr::FILE_CANCEL => {
-                let m = local::encode_message(ty, FILE_CHANNEL, true, b);
+            message_type::FILE_OFFER => self.files.forget(id),
+            message_type::FILE_CANCEL => {
+                let m = local_channel::encode_message(ty, channel::FILE, true, b);
                 self.file_pending[slot] = Some(m);
             }
             _ => {
@@ -1457,7 +1507,12 @@ impl AgentChannel {
                         reason: IO.into(),
                     }
                     .encode();
-                    let m = local::encode_message(fr::FILE_CANCEL, FILE_CHANNEL, true, &c);
+                    let m = local_channel::encode_message(
+                        message_type::FILE_CANCEL,
+                        channel::FILE,
+                        true,
+                        &c,
+                    );
                     self.file_pending[slot] = Some(m);
                 }
                 return acts;
@@ -1467,7 +1522,7 @@ impl AgentChannel {
     }
 
     /// Sends each pending `file_cancel` the client's queue now takes; the rest stay pending.
-    fn send_pending_cancels<C: Session>(&mut self, client: &C) {
+    fn send_pending_cancels<C: ServerConnection>(&mut self, client: &C) {
         for slot in &mut self.file_pending {
             if let Some(m) = slot.clone()
                 && client.send(m) != Err(TransportError::Full)
@@ -1520,7 +1575,12 @@ impl AgentChannel {
             jdvd_recv_us,
         };
         let _ = self
-            .send(local::encode_message(ACK, 0, false, &ack.encode()))
+            .send(local_channel::encode_message(
+                local_channel::message_type::RELAYED_FRAME_ACK,
+                0,
+                false,
+                &ack.encode(),
+            ))
             .await;
         true
     }
@@ -1528,7 +1588,11 @@ impl AgentChannel {
     /// An agent `audio`, checked by the relay whether dropped or not: a
     /// `Forward` goes to the client's channel 7 queue, and a send the transport refuses is counted
     /// as a drop; a `Fatal` takes the fatal path, as a bad `frame_seq` does.
-    fn on_agent_audio<C: Session>(&mut self, m: &Msg, client: &C) -> Result<(), ChannelError> {
+    fn on_agent_audio<C: ServerConnection>(
+        &mut self,
+        m: &Msg,
+        client: &C,
+    ) -> Result<(), ChannelError> {
         // Before the epoch's `started` (§2) media is dropped silently: only `agent_audio_early`'s checks run.
         let out = if self.open.is_some() {
             self.audio.agent_audio(&m.body, self.now_us())
@@ -1540,7 +1604,12 @@ impl AgentChannel {
             Outcome::Drop => {}
             Outcome::Forward(b) => {
                 if client
-                    .send(local::encode_message(AUDIO, 7, false, &b))
+                    .send(local_channel::encode_message(
+                        message_type::AUDIO,
+                        channel::AUDIO,
+                        false,
+                        &b,
+                    ))
                     .is_err()
                 {
                     self.audio_drops += 1;
@@ -1576,7 +1645,12 @@ impl AgentChannel {
             return false;
         };
         if let Some(on) = self.audio.client_request(r.on) {
-            let m = local::encode_message(AUDIO_ON, 0, false, &AudioOn::encode(on));
+            let m = local_channel::encode_message(
+                local_channel::message_type::AUDIO_ON,
+                0,
+                false,
+                &AudioOn::encode(on),
+            );
             let _ = self.send(m).await;
             if on && !self.audio_logged {
                 self.audio_logged = true;
@@ -1612,16 +1686,26 @@ impl AgentChannel {
 }
 
 /// The fatal path on the client's side: `error internal`, `bye shutdown`, then a close.
-pub(crate) fn end_fatal<C: Session>(client: &C) {
-    let e = Error {
+pub(crate) fn end_fatal<C: ServerConnection>(client: &C) {
+    let e = ErrorMessage {
         code: ErrorCode::Internal,
         detail: None,
     };
-    let _ = client.send(crate::auth::frame(crate::auth::TYPE_ERROR, &e.encode()));
+    let _ = client.send(encode_message(
+        channel::CONTROL,
+        message_type::ERROR,
+        FLAG_CBOR,
+        &e.encode(),
+    ));
     let bye = Bye {
         reason: "shutdown".into(),
     };
-    let _ = client.send(crate::auth::frame(TYPE_BYE, &bye.encode()));
+    let _ = client.send(encode_message(
+        channel::CONTROL,
+        message_type::BYE,
+        FLAG_CBOR,
+        &bye.encode(),
+    ));
     client.close(CloseReason::Normal);
 }
 
