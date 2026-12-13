@@ -20,9 +20,9 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use crate::queues::{LinkState, Make, Queues};
 // `ws::CloseReason` stays a path: the server names it there.
 pub use crate::shared::CloseReason;
-use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, WriteMsg, write_loop};
-use crate::slots::{SendVideo, SlotState, Slots};
-use crate::{Incoming, SendOutcome, ServerConnection, Transport, TransportError};
+use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, SharedTransport, WriteMsg, write_loop};
+use crate::slots::Slots;
+use crate::{Incoming, ServerConnection, TransportError};
 
 pub(crate) const TYPE_LAYOUT: u16 = 0x0006;
 pub(crate) const TYPE_CURSOR: u16 = 0x000B;
@@ -148,7 +148,7 @@ async fn writer<S: AsyncRead + AsyncWrite + Unpin + Send>(s: Arc<Shared>, mut tx
     drop(tx);
 }
 
-/// A [`Transport`] over one WebSocket connection.
+/// A [`Transport`](crate::Transport) over one WebSocket connection.
 pub struct WsTransport<S> {
     own: Dir,
     ext_limit: Option<u32>,
@@ -207,12 +207,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> WsTransport<S> {
     /// progress, sends what control already holds, then a close frame carrying `reason`, all
     /// within 2 s of this call. A pending or the next `recv` then returns `Closed`.
     pub fn close(&self, reason: CloseReason) {
-        self.shared.end(reason, true);
+        ServerConnection::close(self, reason);
     }
 
     /// Why the connection ended locally, if it did (the first reason wins).
     pub fn close_reason(&self) -> Option<CloseReason> {
-        self.shared.close.borrow().map(|c| c.reason)
+        ServerConnection::close_reason(self)
     }
 
     /// Lifts the pre-auth read cap and the 64-byte message check.
@@ -238,78 +238,29 @@ impl<S> WsTransport<S> {
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> ServerConnection for WsTransport<S> {
-    fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
-        self.shared.send_video(msg)
-    }
-
-    fn auth_done(&self) {
-        WsTransport::auth_done(self);
-    }
-
-    fn close(&self, reason: CloseReason) {
-        WsTransport::close(self, reason);
-    }
-
-    fn close_reason(&self) -> Option<CloseReason> {
-        WsTransport::close_reason(self)
-    }
-
-    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
-        self.link.clone()
-    }
-
-    fn slot_events(&self) -> watch::Receiver<SlotState> {
-        self.shared.slots.lock().unwrap().subscribe()
-    }
-
-    fn discard_monitor(&self, monitor: u16) {
-        self.shared.slots.lock().unwrap().discard_monitor(monitor);
-    }
-
-    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
-        self.shared.ended.subscribe()
-    }
-
-    fn audio_dropped(&self) -> u64 {
-        self.shared.audio_dropped()
-    }
-
-    fn carries_audio(&self) -> bool {
-        true
-    }
-}
-
 impl<S> Drop for WsTransport<S> {
     fn drop(&mut self) {
         self.shared.end(CloseReason::Normal, true);
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Transport for WsTransport<S> {
-    fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError> {
-        self.shared.send(msg)
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> SharedTransport for WsTransport<S> {
+    fn shared(&self) -> &Shared {
+        &self.shared
     }
 
-    async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
-        match self.read_one().await {
-            // Registry failures are the caller's to answer (protocol §1.1, "Who enforces what"),
-            // with `error` `bad_message` (§1, §2) and then `close`: the stream is still in sync,
-            // so the connection stays open for that one reply (§1).
-            Err(
-                e @ TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir),
-            ) => Err(e),
-            Err(e) if e != TransportError::Closed => {
-                self.failed = true;
-                self.shared.end(CloseReason::for_error(&e), false);
-                Err(e)
-            }
-            r => r,
-        }
+    fn control_queue_receiver(&self) -> &watch::Receiver<LinkState> {
+        &self.link
     }
-}
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> WsTransport<S> {
+    fn lift_pre_auth_cap(&self) {
+        WsTransport::auth_done(self);
+    }
+
+    fn set_failed(&mut self) {
+        self.failed = true;
+    }
+
     /// Cancel-safe: tungstenite keeps a partly read message in its own buffer, every future in
     /// the `select!` is cancel-safe, and nothing awaits once a message has been taken.
     async fn read_one(&mut self) -> Result<Option<Incoming>, TransportError> {

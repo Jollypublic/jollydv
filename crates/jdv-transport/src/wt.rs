@@ -1,22 +1,22 @@
 //! WebTransport transport: the live stream's reader (protocol
-//! §1.1); the bulk streams' reader is wt_bulk.rs, the writer wt_send.rs; the traits.
+//! §1.1); the bulk streams' reader is wt_bulk.rs, the writer wt_send.rs.
 
 use std::sync::{Arc, Mutex};
 
-use jdv_proto::frame::{Dir, FrameError};
+use jdv_proto::frame::Dir;
 use jdv_proto::stream::{PRE_AUTH_BYTES, StreamFramer, StreamMode};
 use tokio::sync::{Notify, watch};
 use wtransport::error::{ConnectionError, StreamReadError};
 use wtransport::{Connection, RecvStream};
 
 use crate::queues::{LinkState, Make, Queues};
-use crate::shared::{Closing, Shared};
-use crate::slots::{SendVideo, SlotState, Slots};
+use crate::shared::{Closing, Shared, SharedTransport};
+use crate::slots::Slots;
 use crate::wt_bulk::Bulk;
 use crate::wt_config::after_auth;
 use crate::wt_pace::Pacer;
 use crate::wt_send::{Streams, writer};
-use crate::{CloseReason, Incoming, SendOutcome, ServerConnection, Transport, TransportError};
+use crate::{CloseReason, Incoming, ServerConnection, Transport, TransportError};
 
 /// What one read from the live stream may take; the buffer is fixed.
 pub(crate) const READ_BUF: usize = 16 * 1024;
@@ -99,37 +99,43 @@ impl WtTransport {
     /// Records the end of the connection (the first reason wins); the writer closes it in order
     /// (wt_close.rs).
     pub fn close(&self, reason: CloseReason) {
-        self.shared.end(reason, true);
+        ServerConnection::close(self, reason);
     }
 
     pub fn close_reason(&self) -> Option<CloseReason> {
-        self.shared.close.borrow().map(|c| c.reason)
+        ServerConnection::close_reason(self)
     }
 
     /// The control-queue state; `paused` is the stop-reading state.
     pub fn control_queue_state(&self) -> watch::Receiver<LinkState> {
-        self.link.clone()
+        ServerConnection::control_queue_state(self)
     }
 
-    /// Next message from the live stream; `Ok(None)` when the peer closed the connection.
-    /// A registry failure (`FrameError::LocalType`, `FrameError::WrongChannelOrDir`) leaves the
-    /// connection open for the caller's one `error` `bad_message` and its `close`; any other
-    /// error ends it. Cancel-safe: the partial message is the framer's and the unread bytes
-    /// `buf`'s, never the future's.
+    /// Next message from the live stream: [`Transport::recv`], callable without the trait.
     pub async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
-        match self.read_one().await {
-            Err(
-                e @ TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir),
-            ) => Err(e),
-            Err(e) if e != TransportError::Closed => {
-                self.failed = true;
-                self.shared.end(CloseReason::for_error(&e), false);
-                Err(e)
-            }
-            r => r,
-        }
+        Transport::recv(self).await
+    }
+}
+
+impl SharedTransport for WtTransport {
+    fn shared(&self) -> &Shared {
+        &self.shared
     }
 
+    fn control_queue_receiver(&self) -> &watch::Receiver<LinkState> {
+        &self.link
+    }
+
+    fn lift_pre_auth_cap(&self) {
+        WtTransport::auth_done(self);
+    }
+
+    fn set_failed(&mut self) {
+        self.failed = true;
+    }
+
+    /// Cancel-safe: the partial message is the framer's and the unread bytes `buf`'s, never the
+    /// future's.
     async fn read_one(&mut self) -> Result<Option<Incoming>, TransportError> {
         loop {
             // A local close (not one our own error caused) releases the live stream.
@@ -236,63 +242,11 @@ impl Drop for WtTransport {
     }
 }
 
-impl Transport for WtTransport {
-    fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError> {
-        self.shared.send(msg)
-    }
-
-    async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
-        WtTransport::recv(self).await
-    }
-}
-
-impl ServerConnection for WtTransport {
-    fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
-        self.shared.send_video(msg)
-    }
-
-    fn auth_done(&self) {
-        WtTransport::auth_done(self);
-    }
-
-    fn close(&self, reason: CloseReason) {
-        WtTransport::close(self, reason);
-    }
-
-    fn close_reason(&self) -> Option<CloseReason> {
-        WtTransport::close_reason(self)
-    }
-
-    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
-        WtTransport::control_queue_state(self)
-    }
-
-    fn slot_events(&self) -> watch::Receiver<SlotState> {
-        self.shared.slots.lock().unwrap().subscribe()
-    }
-
-    fn discard_monitor(&self, monitor: u16) {
-        self.shared.slots.lock().unwrap().discard_monitor(monitor);
-    }
-
-    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
-        self.shared.ended.subscribe()
-    }
-
-    fn audio_dropped(&self) -> u64 {
-        self.shared.audio_dropped()
-    }
-
-    /// Channel 7 rides the live stream, which the stream framers read.
-    fn carries_audio(&self) -> bool {
-        true
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::wt_config::tests::pair_with;
+    use jdv_proto::frame::FrameError;
     use std::time::Duration;
     use tokio::time::{Instant, timeout};
     use wtransport::endpoint::endpoint_side::{Client, Server};

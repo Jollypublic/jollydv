@@ -13,7 +13,7 @@ use tokio::time::Instant;
 use crate::queues::{Entry, LinkState, Make, Queues};
 use crate::slots::{SendVideo, Slots};
 use crate::ws::{TYPE_CURSOR, TYPE_LAYOUT};
-use crate::{SendOutcome, TransportError};
+use crate::{Incoming, SendOutcome, TransportError};
 
 /// The whole close, from the `close` call (or the stall or error) to the socket being released.
 pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -68,7 +68,7 @@ pub(crate) enum Turn {
     Audio,
 }
 
-pub(crate) struct Shared {
+pub struct Shared {
     /// Lock order: `q`, then `slots`.
     pub(crate) q: Mutex<Queues>,
     pub(crate) slots: Mutex<Slots>,
@@ -79,6 +79,23 @@ pub(crate) struct Shared {
     pub(crate) close: watch::Sender<Option<Closing>>,
     pub(crate) own: Dir,
     pub(crate) ext_limit: Option<u32>,
+}
+
+/// A transport whose send side is a [`Shared`], as both are. [`Transport`](crate::Transport) and
+/// [`ServerConnection`](crate::ServerConnection) are written once, in lib.rs, for every such
+/// transport, over `shared()`; this is what each transport does its own way. Public in a private
+/// module, so no other crate can name or implement it.
+pub trait SharedTransport: Send {
+    fn shared(&self) -> &Shared;
+    /// The reader's receiver of the control-queue state.
+    fn control_queue_receiver(&self) -> &watch::Receiver<LinkState>;
+    /// Lifts the pre-auth read cap (`auth_done`).
+    fn lift_pre_auth_cap(&self);
+    /// `recv` ended the connection itself by returning an error.
+    fn set_failed(&mut self);
+    /// The next message as read, before `recv` acts on an error.
+    fn read_one(&mut self)
+    -> impl Future<Output = Result<Option<Incoming>, TransportError>> + Send;
 }
 
 impl Shared {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{ServerConnection, Transport};
 use jdv_proto::tiles::Tile;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
