@@ -45,7 +45,7 @@ use jdv_proto::frame::{FrameError, HEADER_LEN, Header};
 use jdv_proto::local::{self, Ack, AudioOn, Dir, LayoutReport, LocalType, Monitor, Ready};
 use jdv_proto::local::{AudioState, CaptureState, InputDesktop, Start, Started};
 use jdv_proto::media::{Backpressure, Codec, FrameAck};
-use jdv_proto::{channel, message_type};
+use jdv_proto::{channel, local_channel, message_type};
 use jdv_transport::slots::{SendVideo, SlotState};
 use jdv_transport::ws::CloseReason;
 use jdv_transport::{Session, Transport, TransportError};
@@ -61,19 +61,8 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout
 
 pub use crate::clock::monotonic_us;
 
-/// `ready.proto` jdvd speaks.
-const PROTO: u64 = 1;
 /// `ready` and `layout_report` must both arrive within this long of spawn (§1).
 const STARTUP: Duration = Duration::from_secs(10);
-const READY: u16 = 0x7F07;
-const LAYOUT_REPORT: u16 = 0x7F10;
-const STARTED: u16 = 0x7F08;
-const ACK: u16 = 0x7F05;
-const BACKPRESSURE: u16 = local::BACKPRESSURE;
-const START: u16 = 0x7F01;
-const PAUSE: u16 = 0x7F02;
-const SHUTDOWN: u16 = 0x7F03;
-pub(crate) const CLIENT_ALIVE: u16 = 0x7F0A;
 /// At most this many changed `layout`s are written in any [`LAYOUT_WINDOW`] (§2, §3).
 const LAYOUT_RATE: usize = 10;
 const LAYOUT_WINDOW: Duration = Duration::from_secs(1);
@@ -87,10 +76,6 @@ const IGNORED_WINDOW: Duration = Duration::from_secs(1);
 pub(crate) const QUEUE_LIMIT: usize = 1 << 20;
 /// A queue full for this long is an agent failure (§2).
 pub(crate) const QUEUE_STALL: Duration = Duration::from_secs(10);
-const AUDIO_STATE: u16 = 0x7F12;
-const AUDIO_ON: u16 = 0x7F0B;
-const INPUT_DESKTOP: u16 = 0x7F13;
-const CAPTURE_STATE: u16 = 0x7F11;
 /// `clip_offer`, `clip_request` and `clip_data`, on the clipboard channel (protocol §2).
 const CLIP: [u16; 3] = [
     message_type::CLIPBOARD_OFFER,
@@ -217,15 +202,23 @@ pub struct Msg {
 /// Decodes and re-encodes a CBOR body, which drops unknown keys.
 fn reencode(id: u16, b: &[u8]) -> Result<Vec<u8>, ChannelError> {
     Ok(match id {
-        READY => Ready::decode(b).map_err(bad)?.encode(),
-        0x7F08 => Started::decode(b).map_err(bad)?.encode(),
-        LAYOUT_REPORT => LayoutReport::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::READY => Ready::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::STARTED => Started::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::LAYOUT_REPORT => {
+            LayoutReport::decode(b).map_err(bad)?.encode()
+        }
         // Windows host only; read and checked here, not forwarded.
-        0x7F11 => CaptureState::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::CAPTURE_STATE => {
+            CaptureState::decode(b).map_err(bad)?.encode()
+        }
         // Windows host only: the attention sequence's outcome.
-        INPUT_DESKTOP => InputDesktop::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::INPUT_DESKTOP => {
+            InputDesktop::decode(b).map_err(bad)?.encode()
+        }
         // Windows host only: windows/lock.rs reads it during a leave's lock; an attach drops it.
-        0x7F14 => local::LockResult::decode(b).map_err(bad)?.encode(),
+        local_channel::message_type::LOCK_RESULT => {
+            local::LockResult::decode(b).map_err(bad)?.encode()
+        }
         message_type::CURSOR => Cursor::decode(b).map_err(bad)?.encode(),
         message_type::CLIPBOARD_OFFER => ClipOffer::decode(b).map_err(clip_bad)?.encode(),
         message_type::CLIPBOARD_REQUEST => ClipRequest::decode(b).map_err(clip_bad)?.encode(),
@@ -595,7 +588,12 @@ impl AgentChannel {
             && p.on_echo(Instant::now(), runs)
         {
             let _ = self
-                .send(local::encode_message(CLIENT_ALIVE, 0, false, &[]))
+                .send(local::encode_message(
+                    local_channel::message_type::CLIENT_ALIVE,
+                    0,
+                    false,
+                    &[],
+                ))
                 .await;
         }
     }
@@ -613,25 +611,26 @@ impl AgentChannel {
 
     async fn startup_inner(&mut self) -> Result<(), ChannelError> {
         let m = self.recv().await?;
-        if m.ty.id != READY {
+        if m.ty.id != local_channel::message_type::READY {
             return Err(ChannelError::Unexpected(m.ty.name));
         }
         let ready = Ready::decode(&m.body).map_err(bad)?;
-        if ready.proto != PROTO {
+        if ready.proto != local_channel::PROTOCOL_VERSION {
             eprintln!(
-                "jdvd: agent ready.proto {} differs from jdvd's {PROTO}",
-                ready.proto
+                "jdvd: agent ready.proto {} differs from jdvd's {}",
+                ready.proto,
+                local_channel::PROTOCOL_VERSION
             );
             return Err(ChannelError::ProtoMismatch {
                 agent: ready.proto,
-                jdvd: PROTO,
+                jdvd: local_channel::PROTOCOL_VERSION,
             });
         }
         self.codecs = ready.codecs;
         self.audio
             .set_agent(ready.audio.contains(&AudioCodec::Opus));
         let m = self.recv().await?;
-        if m.ty.id != LAYOUT_REPORT {
+        if m.ty.id != local_channel::message_type::LAYOUT_REPORT {
             return Err(ChannelError::Unexpected(m.ty.name));
         }
         self.report(&m.body)
@@ -649,17 +648,19 @@ impl AgentChannel {
     pub async fn next(&mut self) -> Result<Msg, ChannelError> {
         let m = self.recv().await?;
         match m.ty.id {
-            READY => Err(ChannelError::Unexpected(m.ty.name)),
-            LAYOUT_REPORT => self.report(&m.body).map(|()| m),
+            local_channel::message_type::READY => Err(ChannelError::Unexpected(m.ty.name)),
+            local_channel::message_type::LAYOUT_REPORT => self.report(&m.body).map(|()| m),
             // Kept here, so that one a lock's wait reads is not lost (#2213).
-            CAPTURE_STATE => {
+            local_channel::message_type::CAPTURE_STATE => {
                 let state = CaptureState::decode(&m.body).map_err(bad)?;
                 if let Some(c) = &mut self.console {
                     c.on_capture(state);
                 }
                 Ok(m)
             }
-            INPUT_DESKTOP => self.on_input_desktop(&m.body).map(|()| m),
+            local_channel::message_type::INPUT_DESKTOP => {
+                self.on_input_desktop(&m.body).map(|()| m)
+            }
             _ => Ok(m),
         }
     }
@@ -672,7 +673,7 @@ impl AgentChannel {
     }
 
     fn on_started(&mut self, m: Msg) -> Result<Msg, ChannelError> {
-        if m.ty.id != STARTED {
+        if m.ty.id != local_channel::message_type::STARTED {
             return Ok(m);
         }
         let e = Started::decode(&m.body).map_err(bad)?.epoch;
@@ -718,7 +719,12 @@ impl AgentChannel {
             files: (!self.files_on).then_some(false),
         };
         let _ = self
-            .send(local::encode_message(START, 0, true, &s.encode()))
+            .send(local::encode_message(
+                local_channel::message_type::START,
+                0,
+                true,
+                &s.encode(),
+            ))
             .await;
         Some(self.epoch)
     }
@@ -732,7 +738,14 @@ impl AgentChannel {
         (self.open, self.paused) = (None, true);
         self.on_epoch();
         self.audio.on_pause();
-        let _ = self.send(local::encode_message(PAUSE, 0, false, &[])).await;
+        let _ = self
+            .send(local::encode_message(
+                local_channel::message_type::PAUSE,
+                0,
+                false,
+                &[],
+            ))
+            .await;
     }
 
     /// Since when the queue to the agent has been full, if it is (the session's watcher reads it).
@@ -763,7 +776,7 @@ impl AgentChannel {
     /// session has already ended.
     pub fn shut_down(&mut self) -> Option<Box<dyn FnOnce() + Send + Sync>> {
         let kill = self.kill.take()?;
-        let shutdown = local::encode_message(SHUTDOWN, 0, false, &[]);
+        let shutdown = local::encode_message(local_channel::message_type::SHUTDOWN, 0, false, &[]);
         add(&self.queued, shutdown.len());
         let _ = self.tx.send(shutdown);
         Some(kill)
@@ -924,7 +937,7 @@ impl AgentChannel {
                         }
                     } else if m.ty.id == message_type::AUDIO {
                         self.on_agent_audio(&m, client)?;
-                    } else if m.ty.id == AUDIO_STATE {
+                    } else if m.ty.id == local_channel::message_type::AUDIO_STATE {
                         self.on_agent_audio_state(&m)?;
                     }
                 }
@@ -1141,7 +1154,14 @@ impl AgentChannel {
     /// every slot is empty, then the requests deferred after dropped keyframes. The watch may
     /// merge changes, so a `drained` count that moved means a full ended, seen or not.
     async fn on_slots(&mut self, state: SlotState) {
-        let bp = |b: Backpressure| local::encode_message(BACKPRESSURE, 0, false, &b.encode());
+        let bp = |b: Backpressure| {
+            local::encode_message(
+                local_channel::message_type::BACKPRESSURE,
+                0,
+                false,
+                &b.encode(),
+            )
+        };
         let mut out = Vec::new();
         if state.drained != self.drained {
             self.drained = state.drained;
@@ -1505,7 +1525,12 @@ impl AgentChannel {
             jdvd_recv_us,
         };
         let _ = self
-            .send(local::encode_message(ACK, 0, false, &ack.encode()))
+            .send(local::encode_message(
+                local_channel::message_type::RELAYED_FRAME_ACK,
+                0,
+                false,
+                &ack.encode(),
+            ))
             .await;
         true
     }
@@ -1566,7 +1591,12 @@ impl AgentChannel {
             return false;
         };
         if let Some(on) = self.audio.client_request(r.on) {
-            let m = local::encode_message(AUDIO_ON, 0, false, &AudioOn::encode(on));
+            let m = local::encode_message(
+                local_channel::message_type::AUDIO_ON,
+                0,
+                false,
+                &AudioOn::encode(on),
+            );
             let _ = self.send(m).await;
             if on && !self.audio_logged {
                 self.audio_logged = true;

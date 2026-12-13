@@ -74,7 +74,7 @@ pub(crate) fn msg(id: u16, body: &[u8]) -> Vec<u8> {
 pub(crate) fn ready(proto: u64) -> Vec<u8> {
     let codecs = vec![Codec::H264, Codec::Vp9];
     msg(
-        READY,
+        local_channel::message_type::READY,
         &Ready {
             proto,
             codecs,
@@ -97,7 +97,10 @@ fn layout() -> LayoutReport {
 }
 
 pub(crate) fn report() -> Vec<u8> {
-    msg(LAYOUT_REPORT, &layout().encode())
+    msg(
+        local_channel::message_type::LAYOUT_REPORT,
+        &layout().encode(),
+    )
 }
 
 /// A VP9 keyframe for monitor 0 with `frame_seq` n and n payload bytes (`agent_video` checks frames).
@@ -147,7 +150,12 @@ async fn input_desktop_after_layout_report_is_accepted() {
         name: "Winlogon".into(),
     }
     .encode();
-    let (mut ch, _agent) = scripted(&[ready(1), report(), msg(INPUT_DESKTOP, &name)]).await;
+    let (mut ch, _agent) = scripted(&[
+        ready(1),
+        report(),
+        msg(local_channel::message_type::INPUT_DESKTOP, &name),
+    ])
+    .await;
     assert_eq!(ch.startup().await, Ok(()));
     assert_eq!(ch.next().await.expect("not fatal").body, name);
 }
@@ -204,7 +212,10 @@ async fn each_general_fatal_row_ends_the_channel() {
         ),
         (no_cbor, ChannelError::Frame(FrameError::FlagMismatch)),
         (too_long, ChannelError::Frame(FrameError::TooLarge)),
-        (msg(READY, &[0xff, 0xff]), ChannelError::Body),
+        (
+            msg(local_channel::message_type::READY, &[0xff, 0xff]),
+            ChannelError::Body,
+        ),
     ];
     for (bytes, want) in rows {
         let (mut ch, _agent) = scripted(&[bytes]).await;
@@ -242,7 +253,7 @@ fn hex_body(s: &str) -> Vec<u8> {
 }
 
 fn ready_bytes(body: &[u8]) -> Vec<u8> {
-    msg(READY, body)
+    msg(local_channel::message_type::READY, body)
 }
 
 #[tokio::test]
@@ -290,7 +301,7 @@ fn cmsg(channel: u8, id: u16, cbor: bool, body: &[u8]) -> Vec<u8> {
 fn layout2() -> Vec<u8> {
     let mut l = layout();
     l.monitors[0].w = 1280;
-    msg(LAYOUT_REPORT, &l.encode())
+    msg(local_channel::message_type::LAYOUT_REPORT, &l.encode())
 }
 
 async fn pump(ch: &mut AgentChannel, server: &mut Ws) -> bool {
@@ -323,7 +334,13 @@ async fn dispatch_drops_what_has_no_handler_yet() {
         message_type::AUDIO,
         &[&1u64.to_le_bytes()[..], &[0; 8], &[1, 0, 7]].concat(),
     );
-    for m in [frame(3), t, a, msg(AUDIO_STATE, &[1]), layout2()] {
+    for m in [
+        frame(3),
+        t,
+        a,
+        msg(local_channel::message_type::AUDIO_STATE, &[1]),
+        layout2(),
+    ] {
         agent.write_all(&m).await.unwrap();
     }
     let kr = ctl::KeyframeRequest { monitor: 9 };
@@ -410,7 +427,10 @@ async fn an_attach_dropped_mid_relay_loses_nothing() {
     // The frames sent while no one was attached were read in order, then the layout.
     agent.write_all(&layout2()).await.unwrap();
     agent.write_all(&frame(6)).await.unwrap();
-    assert_eq!(ch.next().await.unwrap().ty.id, LAYOUT_REPORT);
+    assert_eq!(
+        ch.next().await.unwrap().ty.id,
+        local_channel::message_type::LAYOUT_REPORT
+    );
     assert_eq!(ch.next().await.unwrap().body, frame(6)[HEADER_LEN..]);
 }
 
@@ -561,7 +581,10 @@ async fn the_agents_clipboard_before_started_is_not_relayed() {
     // It belonged to the previous client.
     let (mut ch, mut agent) = started().await;
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     put(&mut agent, CLIPBOARD_OFFER, &offer(2, 3)).await;
     put(&mut agent, CLIPBOARD_DATA, &data(2, 0, true, 3)).await;
     agent.write_all(&started_msg(1)).await.unwrap();
@@ -767,7 +790,10 @@ async fn an_agents_undecodable_clip_body_and_odd_offer_each_name_their_cause() {
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 fn started_msg(epoch: u64) -> Vec<u8> {
-    msg(STARTED, &Started { epoch }.encode())
+    msg(
+        local_channel::message_type::STARTED,
+        &Started { epoch }.encode(),
+    )
 }
 
 pub(crate) async fn read_msg(agent: &mut (impl AsyncRead + Unpin)) -> (u16, Vec<u8>) {
@@ -811,7 +837,7 @@ async fn start_only_after_startup_with_the_configured_limits() {
     ch.startup().await.unwrap();
     assert_eq!(ch.start(Codec::Vp9, 20_000_000, 30).await, Some(1));
     let (t, b) = read_msg(&mut agent).await; // the first thing the agent gets
-    assert_eq!(t, START);
+    assert_eq!(t, local_channel::message_type::START);
     let want = Start {
         epoch: 1,
         codec: Codec::Vp9,
@@ -833,7 +859,7 @@ async fn start_says_files_false_only_with_file_transfer_off() {
         ch.startup().await.unwrap();
         ch.start(Codec::Vp9, 1, 1).await;
         let (t, b) = read_msg(&mut agent).await;
-        assert_eq!(t, START);
+        assert_eq!(t, local_channel::message_type::START);
         assert_eq!(Start::decode(&b).unwrap().files, (!on).then_some(false));
     }
 }
@@ -841,7 +867,7 @@ async fn start_says_files_false_only_with_file_transfer_off() {
 /// The epoch and the bases of the `start` the agent reads next.
 async fn start_of(agent: &mut DuplexStream) -> (u64, Option<u64>, Option<u64>) {
     let (t, b) = read_msg(agent).await;
-    assert_eq!(t, START);
+    assert_eq!(t, local_channel::message_type::START);
     let s = Start::decode(&b).unwrap();
     (s.epoch, s.frame_seq_base, s.tile_seq_base)
 }
@@ -968,13 +994,19 @@ async fn the_fatal_path_shuts_down_kills_then_ends_the_client() {
         Err(ChannelError::Epoch(7))
     );
     assert!(killed.load(SeqCst));
-    assert_eq!(read_msg(&mut agent).await.0, SHUTDOWN);
+    assert_eq!(
+        read_msg(&mut agent).await.0,
+        local_channel::message_type::SHUTDOWN
+    );
     expect_fatal_messages(&mut client).await;
     // A startup error takes the same path (with no client attached).
     let (mut ch, mut agent, killed) = killable(&[frame(1)]).await;
     assert!(ch.startup().await.is_err());
     assert!(killed.load(SeqCst));
-    assert_eq!(read_msg(&mut agent).await.0, SHUTDOWN);
+    assert_eq!(
+        read_msg(&mut agent).await.0,
+        local_channel::message_type::SHUTDOWN
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1043,13 +1075,13 @@ fn of(monitors: Vec<Monitor>) -> LayoutReport {
 fn report_w(w: u32) -> Vec<u8> {
     let mut l = layout();
     l.monitors[0].w = w;
-    msg(LAYOUT_REPORT, &l.encode())
+    msg(local_channel::message_type::LAYOUT_REPORT, &l.encode())
 }
 
 /// Epoch 1 on VP9, its `started` written for the next attach to read.
 async fn epoch(ch: &mut AgentChannel, agent: &mut DuplexStream) {
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(agent).await.0, START);
+    assert_eq!(read_msg(agent).await.0, local_channel::message_type::START);
     agent.write_all(&started_msg(1)).await.unwrap();
 }
 
@@ -1142,13 +1174,13 @@ async fn each_layout_report_check_is_fatal() {
         assert_eq!(check_layout(l), Err(ChannelError::Geometry), "{l:?}");
     }
     // At startup, and later through the fatal path; a refused report is never applied.
-    let first = msg(LAYOUT_REPORT, &bad[3].encode());
+    let first = msg(local_channel::message_type::LAYOUT_REPORT, &bad[3].encode());
     let (mut ch, _agent, killed) = killable(&[ready(1), first]).await;
     assert_eq!(ch.startup().await, Err(ChannelError::Geometry));
     assert!(killed.load(SeqCst));
     let (mut ch, mut agent, killed) = killable(&[ready(1), report()]).await;
     ch.startup().await.unwrap();
-    let later = msg(LAYOUT_REPORT, &bad[0].encode());
+    let later = msg(local_channel::message_type::LAYOUT_REPORT, &bad[0].encode());
     agent.write_all(&later).await.unwrap();
     let (mut server, mut client) = ws_pair().await;
     assert_eq!(
@@ -1185,7 +1217,10 @@ async fn the_barrier_discards_changed_and_removed_monitors_and_requests_keyframe
     let (mut agent, sock) = duplex(1 << 20);
     let three = of(vec![mon(0), mon(1), mon(2)]).encode();
     agent.write_all(&ready(1)).await.unwrap();
-    agent.write_all(&msg(LAYOUT_REPORT, &three)).await.unwrap();
+    agent
+        .write_all(&msg(local_channel::message_type::LAYOUT_REPORT, &three))
+        .await
+        .unwrap();
     let mut ch = AgentChannel::new(sock, 4);
     ch.startup().await.unwrap();
     epoch(&mut ch, &mut agent).await;
@@ -1195,12 +1230,15 @@ async fn the_barrier_discards_changed_and_removed_monitors_and_requests_keyframe
     }
     // Monitor 0 resized, monitor 1 gone, monitor 2 unchanged.
     let next = of(vec![Monitor { w: 1280, ..mon0() }, mon(2)]).encode();
-    agent.write_all(&msg(LAYOUT_REPORT, &next)).await.unwrap();
+    agent
+        .write_all(&msg(local_channel::message_type::LAYOUT_REPORT, &next))
+        .await
+        .unwrap();
     let (mut server, mut client) = authed_pair().await;
     assert!(pump(&mut ch, &mut server).await);
     // One request, for the changed monitor still in the layout.
     let (t, b) = read_msg(&mut agent).await;
-    assert_eq!(t, local::KEYFRAME_REQUEST);
+    assert_eq!(t, local_channel::message_type::LOCAL_KEYFRAME_REQUEST);
     assert_eq!(KeyframeRequest::decode(&b).unwrap().monitor_id, 0);
     let mut one = [0u8; 1];
     let idle = timeout(Duration::from_millis(20), agent.read(&mut one));
@@ -1247,7 +1285,10 @@ async fn a_frame_at_a_report_over_the_rate_waits_for_its_layout() {
     assert_eq!(last, 1010);
     // The first change asked for a keyframe; the one that answered it waited, so when the
     // window opens the barrier asks again, after the latest layout.
-    let req = (local::KEYFRAME_REQUEST, 0u16.to_le_bytes().to_vec());
+    let req = (
+        local_channel::message_type::LOCAL_KEYFRAME_REQUEST,
+        0u16.to_le_bytes().to_vec(),
+    );
     assert_eq!(read_msg(&mut agent).await, req);
     let mut live = quiet();
     let opens = timeout(LAYOUT_WINDOW, ch.attach(&mut server, &mut live));
@@ -1503,7 +1544,7 @@ async fn relay_acks(
         let mut out = (Vec::new(), Vec::new());
         loop {
             let (t, b) = read_msg(agent).await;
-            if t == ACK {
+            if t == local_channel::message_type::RELAYED_FRAME_ACK {
                 let a = Ack::decode(&b).unwrap();
                 out.0.push((a.frame_seq, a.client_decoded_us));
                 out.1.push(a.jdvd_recv_us);
@@ -1594,7 +1635,10 @@ fn cursor(w: u64) -> Vec<u8> {
 async fn a_cursor_between_start_and_started_is_dropped_but_still_checked() {
     let (mut ch, mut agent) = started().await;
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(&mut agent).await.0, START);
+    assert_eq!(
+        read_msg(&mut agent).await.0,
+        local_channel::message_type::START
+    );
     let (stale, fresh) = (cursor(1), cursor(2));
     for m in [msg(0x000B, &stale), started_msg(1), msg(0x000B, &fresh)] {
         agent.write_all(&m).await.unwrap();
@@ -1722,7 +1766,7 @@ async fn accepted_acks_do_not_count() {
     // Each accepted one reached the agent as its `ack`.
     let mut got = Vec::new();
     while let Some((t, b)) = to_agent(&mut agent).await {
-        if t == ACK {
+        if t == local_channel::message_type::RELAYED_FRAME_ACK {
             got.push(Ack::decode(&b).unwrap().frame_seq);
         }
     }
@@ -1837,16 +1881,24 @@ async fn console_state_follows_the_layout_with_what_a_lock_wait_read() {
     let mut ch = ch.with_console(Some(crate::win_console::tests::flags(&[Some(1)])));
     put(
         &mut agent,
-        CAPTURE_STATE,
+        local_channel::message_type::CAPTURE_STATE,
         &CaptureState::Waiting(OtherDesktop).encode(),
     )
     .await;
-    assert_eq!(ch.next().await.unwrap().ty.id, CAPTURE_STATE); // as a lock's wait reads it
+    assert_eq!(
+        ch.next().await.unwrap().ty.id,
+        local_channel::message_type::CAPTURE_STATE
+    ); // as a lock's wait reads it
     epoch(&mut ch, &mut agent).await;
     let name = InputDesktop {
         name: "Winlogon".into(),
     };
-    put(&mut agent, INPUT_DESKTOP, &name.encode()).await;
+    put(
+        &mut agent,
+        local_channel::message_type::INPUT_DESKTOP,
+        &name.encode(),
+    )
+    .await;
     let (mut server, mut client) = authed_pair().await;
     let script = async {
         let first = client.recv().await.unwrap().unwrap();
@@ -1883,7 +1935,10 @@ async fn a_smaller_layout_bounds_input_and_a_removed_monitor_drops() {
     let mut right = two.monitors[0];
     (right.id, right.x) = (1, 1920);
     two.monitors.push(right);
-    let first = [ready(1), msg(LAYOUT_REPORT, &two.encode())];
+    let first = [
+        ready(1),
+        msg(local_channel::message_type::LAYOUT_REPORT, &two.encode()),
+    ];
     let (mut ch, mut agent) = scripted(&first).await;
     ch.startup().await.unwrap();
     epoch(&mut ch, &mut agent).await;
@@ -1895,7 +1950,7 @@ async fn a_smaller_layout_bounds_input_and_a_removed_monitor_drops() {
         client.send(input(POINTER_MOVE, &pmove(1, 5000))).unwrap();
         let m = input_to_agent(&mut agent).await;
         assert_eq!(m, Some((3, POINTER_MOVE, pmove(1, 1919))));
-        let r = msg(LAYOUT_REPORT, &small.encode());
+        let r = msg(local_channel::message_type::LAYOUT_REPORT, &small.encode());
         agent.write_all(&r).await.unwrap();
         assert_eq!(recv_layout(&mut client).await.monitors.len(), 1);
         client.send(input(POINTER_MOVE, &pmove(1, 10))).unwrap();
@@ -2142,7 +2197,10 @@ async fn an_ended_agent_ends_a_console_clients_transfers_io_and_its_offers_gone(
 async fn an_agent_file_offer_before_started_is_dropped() {
     let (mut ch, mut agent) = started().await;
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     put(&mut agent, FILE_OFFER, &fo(2, "old.txt", 1).encode()).await;
     agent.write_all(&started_msg(1)).await.unwrap();
     let o = fo(4, "new.txt", 1);
@@ -2345,7 +2403,10 @@ async fn mid_upload(client: &mut Ws, agent: &mut DuplexStream) {
 /// Paused once: one `detached` Record and its `jdv::file` line, and nothing else was sent.
 async fn paused_detached(ch: &mut AgentChannel, agent: &mut DuplexStream) {
     ch.pause().await;
-    assert_eq!(to_agent(agent).await.unwrap().0, PAUSE);
+    assert_eq!(
+        to_agent(agent).await.unwrap().0,
+        local_channel::message_type::PAUSE
+    );
     let recs: Vec<_> = (ch.file_log.iter())
         .filter_map(|a| match a {
             Action::Record(r) => Some((r.direction, r.outcome, r.bytes)),
@@ -2364,7 +2425,10 @@ async fn paused_detached(ch: &mut AgentChannel, agent: &mut DuplexStream) {
 /// A new epoch, and the next attach relays the agent's fresh offer 2 and a new upload 1.
 async fn next_attach_is_clean(ch: &mut AgentChannel, agent: &mut DuplexStream) {
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     agent.write_all(&started_msg(2)).await.unwrap();
     let (mut server, mut client) = authed_pair().await;
     during(ch, &mut server, async {
@@ -2649,7 +2713,7 @@ async fn audio_open(can: bool, on: bool) -> (AgentChannel, DuplexStream) {
     let audio = if can { vec![AudioCodec::Opus] } else { vec![] };
     let codecs = vec![Codec::Vp9];
     let r = msg(
-        READY,
+        local_channel::message_type::READY,
         &Ready {
             proto: 1,
             codecs,
@@ -2688,7 +2752,9 @@ async fn audio_ons(
             .unwrap();
         loop {
             match to_agent(agent).await.expect("the marker reached the agent") {
-                (AUDIO_ON, b) => got.push(AudioOn::decode(&b).unwrap()),
+                (local_channel::message_type::AUDIO_ON, b) => {
+                    got.push(AudioOn::decode(&b).unwrap())
+                }
                 (ty, _) => break assert_eq!(ty, CLIPBOARD_OFFER),
             }
         }
@@ -2725,9 +2791,15 @@ async fn a_reattach_starts_off_and_a_new_request_turns_it_on_again() {
     assert_eq!(audio_ons(&mut ch, &mut agent, true, &[true]).await, [true]);
     // lifecycle.rs pauses after each attach and starts the next.
     ch.pause().await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, PAUSE);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::PAUSE
+    );
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     agent.write_all(&started_msg(2)).await.unwrap();
     // Off already, so `on: false` changes nothing.
     let got = audio_ons(&mut ch, &mut agent, true, &[false, true]).await;
@@ -3071,7 +3143,10 @@ async fn heard(agent: &mut DuplexStream, client: &mut Ws, seqs: &[u64]) -> Vec<(
 /// The client asks for audio and the agent is told.
 async fn ask(client: &Ws, agent: &mut DuplexStream, on: bool) {
     areq(client, on);
-    let want = (AUDIO_ON, AudioOn::encode(on).to_vec());
+    let want = (
+        local_channel::message_type::AUDIO_ON,
+        AudioOn::encode(on).to_vec(),
+    );
     assert_eq!(to_agent(agent).await, Some(want));
 }
 
@@ -3106,9 +3181,15 @@ async fn no_packet_before_a_request_after_off_or_after_a_reattach_until_asked() 
     })
     .await;
     ch.pause().await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, PAUSE);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::PAUSE
+    );
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     agent.write_all(&started_msg(2)).await.unwrap();
     let (mut server, mut client) = authed_pair().await;
     during(&mut ch, &mut server, async {
@@ -3134,7 +3215,10 @@ async fn a_non_increasing_seq_or_an_empty_payload_ends_the_session_even_while_of
         }
         let r = timeout(WAIT, ch.attach(&mut server, &mut quiet())).await;
         assert_eq!(r, Ok(Err(ChannelError::Audio(why))), "{why}");
-        assert_eq!(to_agent(&mut agent).await.unwrap().0, SHUTDOWN);
+        assert_eq!(
+            to_agent(&mut agent).await.unwrap().0,
+            local_channel::message_type::SHUTDOWN
+        );
         let first = client.recv().await.unwrap().unwrap();
         assert_eq!(first.header.message_type, message_type::LAYOUT); // the attach's, before any media
         expect_fatal_messages(&mut client).await;
@@ -3202,7 +3286,7 @@ async fn feed<C: Session>(
 async fn audio_before_started_reaches_no_client_and_takes_no_place_in_the_rate() {
     let (ch, mut agent) = scripted(&[
         msg(
-            READY,
+            local_channel::message_type::READY,
             &Ready {
                 proto: 1,
                 codecs: vec![Codec::Vp9],
@@ -3216,7 +3300,10 @@ async fn audio_before_started_reaches_no_client_and_takes_no_place_in_the_rate()
     let mut ch = ch.with_audio(true);
     ch.startup().await.unwrap();
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(&mut agent).await.0, START);
+    assert_eq!(
+        read_msg(&mut agent).await.0,
+        local_channel::message_type::START
+    );
     assert_eq!(ch.audio.client_request(true), Some(true));
     let client = Refusing::new(0);
     feed(&mut ch, &mut agent, &client, 1..=150).await;
@@ -3224,7 +3311,7 @@ async fn audio_before_started_reaches_no_client_and_takes_no_place_in_the_rate()
     assert!(client.0.lock().unwrap().1.is_empty());
     agent.write_all(&started_msg(1)).await.unwrap();
     let m = timeout(WAIT, ch.checked()).await.unwrap().unwrap();
-    assert_eq!(m.ty.id, STARTED);
+    assert_eq!(m.ty.id, local_channel::message_type::STARTED);
     feed(&mut ch, &mut agent, &client, 151..=250).await;
     assert_eq!(ch.audio_drops + ch.audio.take_dropped(), 0);
     assert_eq!(client.0.lock().unwrap().1.len(), 100);
@@ -3239,7 +3326,7 @@ async fn a_second_over_the_rate_logs_one_line_and_the_next_within_a_minute_none(
     let (server, _client) = authed_pair().await;
     assert_eq!(
         timeout(WAIT, ch.checked()).await.unwrap().unwrap().ty.id,
-        STARTED
+        local_channel::message_type::STARTED
     );
     let mut seq = 0;
     for want in [vec!["[s1] audio: 3 packets over the rate dropped"], vec![]] {
@@ -3273,7 +3360,7 @@ async fn a_video_frame_and_a_control_message_queued_with_the_packets_keep_their_
     server.auth_done();
     assert_eq!(
         timeout(WAIT, ch.checked()).await.unwrap().unwrap().ty.id,
-        STARTED
+        local_channel::message_type::STARTED
     );
     ch.barrier(&server, true).await;
     let e = Error {
@@ -3345,7 +3432,7 @@ async fn next_stats(client: &mut Ws) -> Stats {
 /// `stats.audio` once the agent's `audio_state`s before it are handled.
 async fn audio_stat(agent: &mut DuplexStream, client: &mut Ws, states: &[u8]) -> AudioStat {
     for &s in states {
-        put(agent, AUDIO_STATE, &[s]).await;
+        put(agent, local_channel::message_type::AUDIO_STATE, &[s]).await;
     }
     assert_eq!(heard(agent, client, &[]).await, []);
     next_stats(client).await.audio.expect("stats.audio")
@@ -3409,7 +3496,7 @@ async fn audio_drops_counts_an_overflow_of_the_clients_queue() {
     let c = Counted::new(&mut server, ch.count.clone());
     assert_eq!(
         timeout(WAIT, ch.checked()).await.unwrap().unwrap().ty.id,
-        STARTED
+        local_channel::message_type::STARTED
     );
     ch.barrier(&c, true).await;
     for s in 1..=12 {
@@ -3443,7 +3530,7 @@ async fn each_audio_line_once_however_often_its_event_repeats() {
             ask(&client, &mut agent, on).await;
         }
         for s in [0, 1, 0] {
-            put(&mut agent, AUDIO_STATE, &[s]).await;
+            put(&mut agent, local_channel::message_type::AUDIO_STATE, &[s]).await;
         }
         assert_eq!(heard(&mut agent, &mut client, &[]).await, []);
     })
@@ -3452,14 +3539,20 @@ async fn each_audio_line_once_however_often_its_event_repeats() {
     assert_eq!(audio_lines(), [on, "[s1] audio: no source"]);
     // The next attach logs its own first `audio on`; `no source` is once a session.
     ch.pause().await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, PAUSE);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::PAUSE
+    );
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, START);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::START
+    );
     agent.write_all(&started_msg(2)).await.unwrap();
     let (mut server, mut client) = authed_pair().await;
     during(&mut ch, &mut server, async {
         ask(&client, &mut agent, true).await;
-        put(&mut agent, AUDIO_STATE, &[0]).await;
+        put(&mut agent, local_channel::message_type::AUDIO_STATE, &[0]).await;
         assert_eq!(heard(&mut agent, &mut client, &[]).await, []);
     })
     .await;
@@ -3470,8 +3563,11 @@ async fn each_audio_line_once_however_often_its_event_repeats() {
 async fn audio_state_3_ends_the_session() {
     let (mut ch, mut agent) = audio_open(true, true).await;
     let (mut server, _client) = authed_pair().await;
-    put(&mut agent, AUDIO_STATE, &[3]).await;
+    put(&mut agent, local_channel::message_type::AUDIO_STATE, &[3]).await;
     let r = timeout(WAIT, ch.attach(&mut server, &mut quiet())).await;
     assert_eq!(r, Ok(Err(ChannelError::Audio("audio_state"))));
-    assert_eq!(to_agent(&mut agent).await.unwrap().0, SHUTDOWN);
+    assert_eq!(
+        to_agent(&mut agent).await.unwrap().0,
+        local_channel::message_type::SHUTDOWN
+    );
 }
