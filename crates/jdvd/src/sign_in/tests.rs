@@ -526,10 +526,11 @@ async fn a_success_under_a_spelling_spends_nothing_of_the_account() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_spent_accounts_spelling_answers_on_the_same_step_as_an_unknown_name() {
-    // A router whose key puts `nouid` outside carol's bucket: the two share one about once in 4,096.
+    // A router whose key puts `nouid` and `carol@AD` outside carol's bucket: each shares it about once in 4,096.
     let r = loop {
         let (r, _) = router_on(false, SlowPam);
-        if r.budget.index("nouid") != r.budget.index("carol") {
+        let carol = r.budget.index("carol");
+        if r.budget.index("nouid") != carol && r.budget.index("carol@AD") != carol {
             break r;
         }
     };
