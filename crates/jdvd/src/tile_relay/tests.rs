@@ -4,6 +4,9 @@ use crate::agent_relay::tests::{msg, ready, report};
 use crate::liveness::Liveness;
 use jdv_proto::frame::{Dir, HEADER_LEN, Header};
 use jdv_proto::local::{LayoutReport, Started, encode_message};
+use jdv_proto::local_channel::message_type::{
+    LAYOUT_REPORT, PAUSE, SHUTDOWN, START, STARTED, TILE_DROPPED,
+};
 use jdv_proto::media::{Codec, VideoFrame};
 use jdv_proto::tiles::{MAX_TILE_BYTES, TILE_FIXED};
 use jdv_transport::Transport;
@@ -25,7 +28,7 @@ fn frame(frame_seq: u64, keyframe: bool) -> Vec<u8> {
         regions: vec![],
         payload: b"p",
     };
-    msg(0x0100, &f.encode().unwrap())
+    msg(message_type::VIDEO_FRAME, &f.encode().unwrap())
 }
 
 /// A 64x64 tile at the top left of monitor 0.
@@ -44,7 +47,7 @@ pub(crate) fn tile(tile_seq: u64, frame_seq: u64, payload: &[u8]) -> Tile<'_> {
 }
 
 pub(crate) fn tmsg(t: Tile) -> Vec<u8> {
-    msg(TILE, &t.encode().unwrap())
+    msg(message_type::TILE, &t.encode().unwrap())
 }
 
 fn ack(tile_seq: u64) -> Vec<u8> {
@@ -105,6 +108,28 @@ async fn each_check_in_order() {
     assert_eq!(offer(&mut t, at(12, 1856, 1016, 0), true, &ms), Ok(true));
     assert_eq!(t.sent.back(), Some(&(12, false)));
     assert_eq!(t.take_dropped(), None);
+}
+
+/// An empty tile fits at the monitor's bottom right corner, and not a pixel past either edge.
+#[tokio::test]
+async fn an_empty_tile_fits_at_the_edge_and_not_a_pixel_past_it() {
+    let (c, _b, ms) = client().await;
+    let mut t = Tiles::default();
+    t.on_frame(1, 0, true, false);
+    let mut offer = |tile_seq, x, y| {
+        let empty = Tile {
+            tile_seq,
+            x,
+            y,
+            w: 0,
+            h: 0,
+            ..tile(0, 1, b"")
+        };
+        t.on_tile(&empty.encode().unwrap(), true, Some(1), &ms, &ms, &c)
+    };
+    assert_eq!(offer(1, 1920, 1080), Ok(true));
+    assert_eq!(offer(2, 1921, 0), Err(ChannelError::Tile("rect")));
+    assert_eq!(offer(3, 0, 1081), Err(ChannelError::Tile("rect")));
 }
 
 #[test]
@@ -175,8 +200,8 @@ async fn open_on(link: usize, report: &[u8]) -> (AgentChannel, DuplexStream, Ws,
     let mut ch = AgentChannel::new(sock, 4);
     ch.startup().await.unwrap();
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(&mut agent).await.0, 0x7F01);
-    let started = msg(0x7F08, &Started { epoch: 1 }.encode());
+    assert_eq!(read_msg(&mut agent).await.0, START);
+    let started = msg(STARTED, &Started { epoch: 1 }.encode());
     agent.write_all(&started).await.unwrap();
     let (a, b) = duplex(link);
     let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
@@ -203,7 +228,7 @@ async fn seen(client: &mut Ws) -> Option<u64> {
             .await
             .ok()?;
         let m = m.unwrap().unwrap();
-        if m.header.channel == TILES {
+        if m.header.channel == channel::TILES {
             return Some(Tile::decode(&m.body).unwrap().tile_seq);
         }
     }
@@ -225,13 +250,13 @@ async fn valid_tiles_reach_the_client_and_tiles_of_dropped_frames_dont() {
     }
     // An ack reaches its hook and nothing else; the connection stays open.
     client
-        .send(encode_message(0x0201, 0, true, &ack(2)))
+        .send(encode_message(message_type::TILE_ACK, 0, true, &ack(2)))
         .unwrap();
     assert!(pump(&mut ch, &mut server).await);
     assert_eq!(server.close_reason(), None);
     // Outside an open epoch a tile is dropped, but its tile_seq still counts.
     ch.pause().await;
-    assert_eq!(read_msg(&mut agent).await.0, 0x7F02);
+    assert_eq!(read_msg(&mut agent).await.0, PAUSE);
     agent.write_all(&tmsg(tile(5, 4, b""))).await.unwrap();
     assert!(pump(&mut ch, &mut server).await);
     assert_eq!(seen(&mut client).await, None);
@@ -250,7 +275,7 @@ async fn each_fatal_check_ends_the_session() {
         ..tile(2, 1, b"")
     };
     let cases = [
-        (msg(TILE, &[1, 2]), ChannelError::Body),
+        (msg(message_type::TILE, &[1, 2]), ChannelError::Body),
         (tmsg(tile(1, 1, b"")), ChannelError::Tile("tile_seq")), // repeats the last one
         (tmsg(tile(2, 2, b"")), ChannelError::Tile("frame_seq")), // after the last frame
         (tmsg(at(2, 0, 0, 3)), ChannelError::Tile("monitor_id")),
@@ -268,7 +293,7 @@ async fn each_fatal_check_ends_the_session() {
         agent.write_all(&bad).await.unwrap();
         let got = ch.attach(&mut server, &mut Liveness::quiet()).await;
         assert_eq!(got, Err(want.clone()));
-        assert_eq!(read_msg(&mut agent).await.0, 0x7F03); // shutdown
+        assert_eq!(read_msg(&mut agent).await.0, SHUTDOWN);
     }
 }
 
@@ -339,7 +364,10 @@ async fn tiles_of_a_frame_the_barrier_discarded_are_dropped_silently() {
     agent.write_all(&frame(1, true)).await.unwrap();
     let mut l = LayoutReport::decode(&report()[HEADER_LEN..]).unwrap();
     l.monitors[0].w = 1280;
-    agent.write_all(&msg(0x7F10, &l.encode())).await.unwrap();
+    agent
+        .write_all(&msg(LAYOUT_REPORT, &l.encode()))
+        .await
+        .unwrap();
     agent.write_all(&frame(2, true)).await.unwrap();
     let last = probe(&mut agent, 2, &[1]).await;
     assert!(pump(&mut ch, &mut server).await);
@@ -354,7 +382,7 @@ async fn tiles_of_a_frame_the_barrier_discarded_are_dropped_silently() {
 fn report_w(w: u32) -> Vec<u8> {
     let mut l = LayoutReport::decode(&report()[HEADER_LEN..]).unwrap();
     l.monitors[0].w = w;
-    msg(0x7F10, &l.encode())
+    msg(LAYOUT_REPORT, &l.encode())
 }
 
 #[tokio::test(start_paused = true)]
@@ -377,7 +405,7 @@ async fn a_tile_sent_before_the_client_takes_its_layout_is_reported() {
 fn report_moved() -> Vec<u8> {
     let mut l = LayoutReport::decode(&report()[HEADER_LEN..]).unwrap();
     l.monitors[0].x = 100;
-    msg(0x7F10, &l.encode())
+    msg(LAYOUT_REPORT, &l.encode())
 }
 
 /// Asserts the agent gets no `tile_dropped` before nothing more is in flight to it.
@@ -410,7 +438,7 @@ async fn a_layout_that_moves_a_monitor_whose_tiles_are_acked_reports_none() {
     assert!(pump(&mut ch, &mut server).await);
     assert_eq!(seen(&mut client).await, Some(1));
     client
-        .send(encode_message(0x0201, 0, true, &ack(1)))
+        .send(encode_message(message_type::TILE_ACK, 0, true, &ack(1)))
         .unwrap();
     assert!(pump(&mut ch, &mut server).await);
     agent.write_all(&report_moved()).await.unwrap();
@@ -436,7 +464,7 @@ fn acks_count_once_over_the_last_256_tiles_sent() {
 fn client_errors(got: &[jdv_transport::Incoming]) -> usize {
     let errors = got
         .iter()
-        .filter(|m| m.header.message_type == crate::auth::TYPE_ERROR);
+        .filter(|m| m.header.message_type == message_type::ERROR);
     errors.count()
 }
 
@@ -457,7 +485,7 @@ async fn a_hidpi_keyframes_tiles_acked_in_order_keep_the_connection() {
     (l.monitors[0].w, l.monitors[0].h) = (w.into(), h.into());
     l.monitors[0].scale = 2.0;
     let (mut ch, mut agent, mut server, mut client) =
-        open_on(1 << 22, &msg(0x7F10, &l.encode())).await;
+        open_on(1 << 22, &msg(LAYOUT_REPORT, &l.encode())).await;
     agent.write_all(&frame(1, true)).await.unwrap();
     let cells = (0..h)
         .step_by(64)
@@ -482,7 +510,7 @@ async fn a_hidpi_keyframes_tiles_acked_in_order_keep_the_connection() {
     for batch in (1..=1296).collect::<Vec<u64>>().chunks(256) {
         for &s in batch {
             client
-                .send(encode_message(0x0201, 0, true, &ack(s)))
+                .send(encode_message(message_type::TILE_ACK, 0, true, &ack(s)))
                 .unwrap();
         }
         assert!(pump(&mut ch, &mut server).await);
@@ -492,7 +520,7 @@ async fn a_hidpi_keyframes_tiles_acked_in_order_keep_the_connection() {
     // 101 more of tile 1 are ignored: `bad_message`, a close and a log line.
     for _ in 0..101 {
         client
-            .send(encode_message(0x0201, 0, true, &ack(1)))
+            .send(encode_message(message_type::TILE_ACK, 0, true, &ack(1)))
             .unwrap();
     }
     let mut l = Liveness::quiet();

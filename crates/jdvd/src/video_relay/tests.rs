@@ -2,7 +2,12 @@ use super::*;
 use crate::agent_relay::AgentChannel;
 use crate::liveness::Liveness;
 use jdv_proto::frame::{Dir, HEADER_LEN, Header};
-use jdv_proto::local::{AGENT_TO_JDVD, LayoutReport, Ready, Started, encode_message};
+use jdv_proto::local::{LayoutReport, Ready, Started, encode_message};
+use jdv_proto::local_channel::LocalDirection::AgentToJdvd;
+use jdv_proto::local_channel::message_type::{
+    BACKPRESSURE, LAYOUT_REPORT, LOCAL_KEYFRAME_REQUEST, READY, SHUTDOWN, START, STARTED,
+};
+use jdv_proto::testing::local_message;
 use jdv_transport::Transport;
 use jdv_transport::ws::WsTransport;
 use std::time::Duration;
@@ -11,11 +16,6 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
 type Ws = WsTransport<DuplexStream>;
-
-fn msg(id: u16, body: &[u8]) -> Vec<u8> {
-    let t = AGENT_TO_JDVD.iter().find(|t| t.id == id).unwrap();
-    encode_message(id, t.channel, t.cbor, body)
-}
 
 fn vf(seq: u64, monitor_id: u16, keyframe: bool) -> VideoFrame<'static> {
     VideoFrame {
@@ -30,11 +30,11 @@ fn vf(seq: u64, monitor_id: u16, keyframe: bool) -> VideoFrame<'static> {
 }
 
 fn bytes(f: &VideoFrame) -> Vec<u8> {
-    msg(VIDEO_FRAME, &f.encode().unwrap())
+    local_message(AgentToJdvd, message_type::VIDEO_FRAME, &f.encode().unwrap())
 }
 
 fn started(epoch: u64) -> Vec<u8> {
-    msg(0x7F08, &Started { epoch }.encode())
+    local_message(AgentToJdvd, STARTED, &Started { epoch }.encode())
 }
 
 async fn read_msg(agent: &mut DuplexStream) -> (u16, Vec<u8>) {
@@ -76,17 +76,17 @@ async fn open() -> (AgentChannel, DuplexStream, Ws, Ws) {
         monitors: vec![mon(0), mon(1)],
     };
     agent
-        .write_all(&msg(0x7F07, &ready.encode()))
+        .write_all(&local_message(AgentToJdvd, READY, &ready.encode()))
         .await
         .unwrap();
     agent
-        .write_all(&msg(0x7F10, &layout.encode()))
+        .write_all(&local_message(AgentToJdvd, LAYOUT_REPORT, &layout.encode()))
         .await
         .unwrap();
     let mut ch = AgentChannel::new(sock, 4);
     ch.startup().await.unwrap();
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(&mut agent).await.0, 0x7F01);
+    assert_eq!(read_msg(&mut agent).await.0, START);
     agent.write_all(&started(1)).await.unwrap();
     let (a, b) = duplex(1 << 16);
     let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
@@ -110,10 +110,10 @@ async fn seen(client: &mut Ws) -> Option<u64> {
         .await
         .ok()?;
     let m = m.unwrap().unwrap();
-    if m.header.message_type == 0x0006 {
+    if m.header.message_type == message_type::LAYOUT {
         return Box::pin(seen(client)).await;
     }
-    assert_eq!(m.header.message_type, VIDEO_FRAME);
+    assert_eq!(m.header.message_type, message_type::VIDEO_FRAME);
     Some(VideoFrame::decode(&m.body).unwrap().frame_seq)
 }
 
@@ -160,7 +160,7 @@ async fn each_fatal_check_ends_the_session() {
             want,
             "{field}"
         );
-        assert_eq!(read_msg(&mut agent).await.0, 0x7F03); // shutdown
+        assert_eq!(read_msg(&mut agent).await.0, SHUTDOWN);
     }
 }
 
@@ -214,9 +214,16 @@ async fn a_client_request_is_converted_coalesced_and_ended() {
     let (mut ch, mut agent, mut server, client) = open().await;
     let req = |monitor: u64| {
         let body = ClientRequest { monitor }.encode();
-        client.send(encode_message(0x0101, 0, true, &body)).unwrap();
+        client
+            .send(encode_message(
+                message_type::KEYFRAME_REQUEST,
+                0,
+                true,
+                &body,
+            ))
+            .unwrap();
     };
-    let local_req = |id: u16| (0x7F04, id.to_le_bytes().to_vec());
+    let local_req = |id: u16| (LOCAL_KEYFRAME_REQUEST, id.to_le_bytes().to_vec());
     // Converted once; the repeat is coalesced and a monitor not in the layout dropped.
     req(0);
     req(0);
@@ -235,14 +242,11 @@ async fn a_client_request_is_converted_coalesced_and_ended() {
     assert!(agent_idle(&mut agent).await);
     // The next `start` ends every outstanding request.
     ch.start(Codec::Vp9, 1, 1).await;
-    assert_eq!(read_msg(&mut agent).await.0, 0x7F01);
+    assert_eq!(read_msg(&mut agent).await.0, START);
     req(1);
     assert!(pump(&mut ch, &mut server).await);
     assert_eq!(read_msg(&mut agent).await, local_req(1));
 }
-
-const BP: u16 = local::BACKPRESSURE;
-const REQ: u16 = local::KEYFRAME_REQUEST;
 
 /// An agent `video_frame` with `n` payload bytes.
 fn big(seq: u64, id: u16, key: bool, n: usize) -> Vec<u8> {
@@ -276,11 +280,11 @@ async fn client_reads(ch: &mut AgentChannel, server: &mut Ws, client: &mut Ws) {
 }
 
 fn req(id: u16) -> (u16, Vec<u8>) {
-    (REQ, id.to_le_bytes().to_vec())
+    (LOCAL_KEYFRAME_REQUEST, id.to_le_bytes().to_vec())
 }
 
 fn bp(full: bool) -> (u16, Vec<u8>) {
-    (BP, vec![u8::from(full)])
+    (BACKPRESSURE, vec![u8::from(full)])
 }
 
 /// Writes `frames` one at a time, each relayed before the next (so the transport's writer
@@ -446,4 +450,35 @@ async fn last_is_the_last_frames_seq_and_monitor() {
     let r = v.on_frame(&vf(3, 9, true).encode().unwrap(), true, &ms, &ms, &server);
     assert_eq!(r, Err(ChannelError::Video("monitor_id")));
     assert_eq!(v.last(), Some((2, 0)));
+}
+
+/// An empty region fits at the monitor's bottom right corner, and not a pixel past either edge.
+#[tokio::test]
+async fn an_empty_region_fits_at_the_edge_and_not_a_pixel_past_it() {
+    let (_ch, _agent, server, _client) = open().await;
+    let ms = [Monitor {
+        id: 0,
+        w: 1920,
+        h: 1080,
+        scale: 1.0,
+        x: 0,
+        y: 0,
+    }];
+    let mut v = Video::default();
+    v.start(Codec::Vp9);
+    let frame = |seq, x, y| {
+        let regions = vec![Region { x, y, w: 0, h: 0 }];
+        VideoFrame {
+            regions,
+            ..vf(seq, 0, true)
+        }
+        .encode()
+        .unwrap()
+    };
+    let r = v.on_frame(&frame(1, 1920, 1080), true, &ms, &ms, &server);
+    assert_eq!(r, Ok(Some(SendVideo::Sent)));
+    for (seq, x, y) in [(2, 1921, 0), (3, 0, 1081)] {
+        let r = v.on_frame(&frame(seq, x, y), true, &ms, &ms, &server);
+        assert_eq!(r, Err(ChannelError::Video("region")));
+    }
 }
