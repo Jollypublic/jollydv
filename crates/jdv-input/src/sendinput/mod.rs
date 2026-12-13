@@ -39,8 +39,6 @@ impl Sender for FakeSender {
     }
 }
 
-pub use FakeSender as Fake;
-
 #[cfg(test)]
 mod tests {
     use super::record::{MOUSEEVENTF_MOVE, Record, Sent};

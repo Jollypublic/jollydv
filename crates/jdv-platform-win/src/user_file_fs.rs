@@ -1,6 +1,6 @@
 //! File calls under the guard.
 //!
-//! [`Win32UserFs`] is [`UserFs`] with [`crate::userfile`]'s guard. The folders are opened without following a reparse
+//! [`Win32UserFs`] is [`UserFs`] with [`crate::user_file`]'s guard. The folders are opened without following a reparse
 //! point or sharing deletion, so neither can be renamed or deleted; an empty one can still become a mount point in
 //! place, so nothing after `jdv-files` is reached by path (issue #1559). `.partial` and the partial are opened by
 //! `NtCreateFile` relative to their held parent, the rename (`NtSetInformationFile`) names the held folder as its root,
@@ -46,16 +46,14 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
 use windows::core::PWSTR;
 
-use crate::userfile::{Guard, Token, TokenSource, code, impersonate, profile_code};
-use crate::userfile_plan::{Entry, RenameError, Renamed, Stat, UserFs, entries};
+use crate::user_file::{Guard, Token, TokenSource, code, impersonate, profile_code};
+use crate::user_file_plan::{Entry, RenameError, Renamed, Stat, UserFs, entries};
 
 /// The files of the user `source` gives: `jdv-files` under `base`, which is the token's profile when `None`.
 pub struct Win32UserFs<S> {
     pub source: S,
     pub base: Option<PathBuf>,
 }
-
-pub use Win32UserFs as Win32;
 
 /// The impersonation guard, with the directory `jdv-files` goes in, resolved with the same token.
 pub struct FsGuard {

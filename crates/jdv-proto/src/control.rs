@@ -4,6 +4,7 @@
 //! Unknown keys are ignored (open maps) and dropped on re-encode.
 
 use crate::cbor::{self, CborError};
+use crate::media::Codec;
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -56,9 +57,6 @@ pub enum Role {
     /// Not granted in v0.1.
     Viewer,
 }
-
-// The one codec type, under its old path for its users.
-pub use crate::media::Codec;
 
 impl TryFrom<String> for Role {
     type Error = &'static str;

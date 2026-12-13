@@ -33,8 +33,6 @@ impl Sender for Win32Sender {
     }
 }
 
-pub use Win32Sender as Win32;
-
 /// `SendInput`'s count for `records`, in one call: the events it inserted; 0 with no call
 /// for an empty batch.
 fn insert(records: &[Record]) -> u32 {

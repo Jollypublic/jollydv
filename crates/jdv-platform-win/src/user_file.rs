@@ -77,7 +77,7 @@ mod win32 {
     use windows::core::PWSTR;
 
     use super::TokenSource;
-    use crate::userfile_plan::StoreError;
+    use crate::user_file_plan::StoreError;
 
     /// A token handle, closed when dropped.
     #[derive(Debug)]

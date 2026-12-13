@@ -1,6 +1,6 @@
 //! The file store's decisions on a Windows host: one folder both ways, and no upload ever overwrites a file.
 //!
-//! No OS call. [`UserFs`] is the seam `userfile_fs` fills: every file method takes the [`UserFs::Guard`] that
+//! No OS call. [`UserFs`] is the seam `user_file_fs` fills: every file method takes the [`UserFs::Guard`] that
 //! [`UserFs::impersonate`] returns, so no file call compiles without impersonation in effect. [`store`]
 //! takes one upload through it: created in `.partial`, written, flushed, then renamed into the folder without
 //! replacing; a taken name is found by the rename failing, never by comparing names. Its steps are
@@ -411,8 +411,6 @@ pub struct FakeUserFs {
     pub calls: Vec<String>,
     live: Rc<Cell<bool>>,
 }
-
-pub use FakeUserFs as Fake;
 
 impl FakeUserFs {
     /// Whether a guard is alive now.

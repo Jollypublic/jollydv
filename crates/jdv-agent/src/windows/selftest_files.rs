@@ -1,6 +1,6 @@
 //! `--selftest files`' folders. The agent is SYSTEM and
 //! the folders are in the user's profile, where the user can plant links, so every file call made
-//! there runs impersonating the console's user (the `userfile` guard), with their rights: a link
+//! there runs impersonating the console's user (the `user_file` guard), with their rights: a link
 //! they plant redirects a call only to what they could change themselves. The store
 //! impersonates for its own calls. Judged on every target over a fake box.
 //!
@@ -194,7 +194,7 @@ struct OnBox;
 #[rustfmt::skip]
 impl UserArea for OnBox {
     /// The guard, then the token it was made from, closed after the revert.
-    type As = (jdv_platform_win::userfile::Guard, jdv_platform_win::userfile::Token);
+    type As = (jdv_platform_win::user_file::Guard, jdv_platform_win::user_file::Token);
     type S = crate::windows::file_store::Storage;
 
     fn signed_in(&mut self) -> Result<bool, String> {
@@ -210,7 +210,7 @@ impl UserArea for OnBox {
     /// The token, the profile and ProgramData are found as SYSTEM, which makes no file call.
     fn as_user(&mut self) -> Result<(Self::As, PathBuf, PathBuf), String> {
         use jdv_platform_win::data_dir::{DataDir, Win32DataDir};
-        use jdv_platform_win::userfile::{Console, TokenSource, impersonate, profile};
+        use jdv_platform_win::user_file::{Console, TokenSource, impersonate, profile};
         let token = Console.token().map_err(|code| format!("WTSQueryUserToken {code}"))?;
         let home = profile(&token).map_err(|e| format!("the profile: {e:?}"))?;
         let shared = Win32DataDir.program_data().map_err(|code| format!("ProgramData {code}"))?;
@@ -221,7 +221,7 @@ impl UserArea for OnBox {
     fn make_dir(&mut self, _: &Self::As, path: &Path) -> io::Result<()> { std::fs::create_dir(path) }
 
     fn junction(&mut self, _: &Self::As, dir: &Path, target: &Path) -> io::Result<()> {
-        let made = jdv_platform_win::userfile_fs::mount_point(dir, target);
+        let made = jdv_platform_win::user_file_fs::mount_point(dir, target);
         made.map_err(|code| io::Error::from_raw_os_error(code.cast_signed()))
     }
 

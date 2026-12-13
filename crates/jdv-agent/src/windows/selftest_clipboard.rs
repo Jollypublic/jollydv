@@ -185,7 +185,7 @@ mod tests {
     use std::cell::Cell;
 
     use jdv_platform_win::clipboard::FakeClipboard;
-    use jdv_platform_win::desktop::Fake;
+    use jdv_platform_win::desktop::FakeDesktop;
     use jdv_platform_win::lock_plan::Console;
     use jdv_platform_win::session_state::FakeSessionState;
 
@@ -199,7 +199,7 @@ mod tests {
 
     /// As `on`, the flag reading `flags` in turn (the line's own read first, then the gate's), over `board`.
     fn reads(input: &str, flags: &[u32], board: FakeClipboard, seq: &[u32]) -> String {
-        let desktop = Fake::new(r"WinSta0\Default", input);
+        let desktop = FakeDesktop::new(r"WinSta0\Default", input);
         let flags = flags.iter().map(|&f| Ok(Console::read("alice", f)));
         let state = FakeSessionState::new(flags, None);
         let i = Cell::new(0);

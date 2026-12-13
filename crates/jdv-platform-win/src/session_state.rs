@@ -87,7 +87,7 @@ impl SessionState for FakeSessionState {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32SessionState, Win32SessionState as Win32};
+pub use win32::Win32SessionState;
 
 #[cfg(windows)]
 mod win32 {
@@ -99,7 +99,7 @@ mod win32 {
     use windows::core::{PWSTR, w};
 
     use super::{NOT_LEVEL_1, SHORT, SessionState};
-    use crate::datadir;
+    use crate::data_dir;
     use crate::lock_plan::Console;
 
     /// The seam as Win32 calls: [`WTSQuerySessionInformationW`] and [`RegGetValueW`].
@@ -125,7 +125,7 @@ mod win32 {
             };
             // Freed when this returns, on every path.
             let buffer = Buffer(buffer);
-            asked.map_err(|e| datadir::code(&e))?;
+            asked.map_err(|e| data_dir::code(&e))?;
             if buffer.0.is_null() || (bytes as usize) < size_of::<WTSINFOEXW>() {
                 return Err(SHORT);
             }

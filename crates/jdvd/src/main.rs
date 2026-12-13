@@ -325,10 +325,10 @@ fn sid_text(sid: &jdv_platform_win::membership::Sid) -> String {
     format!("S-{}-{auth}{}", b[0], subs.collect::<String>())
 }
 
-/// Why [`judge`](jdv_platform_win::datadir::judge) refused a directory, for the start error.
+/// Why [`judge`](jdv_platform_win::data_dir::judge) refused a directory, for the start error.
 #[cfg(any(windows, test))]
-fn refused_text(why: &jdv_platform_win::datadir::DirRefused) -> String {
-    use jdv_platform_win::datadir::DirRefused::*;
+fn refused_text(why: &jdv_platform_win::data_dir::DirRefused) -> String {
+    use jdv_platform_win::data_dir::DirRefused::*;
     match why {
         ReparsePoint => "a reparse point (a junction or a link)".into(),
         NotDirectory => "not a directory".into(),
@@ -342,14 +342,14 @@ fn refused_text(why: &jdv_platform_win::datadir::DirRefused) -> String {
 /// Creates the directory at `path` if it is missing, then checks it: "already exists" is neither success nor an
 /// error, so a directory found or one that appeared during the create is checked like a new one.
 #[cfg(any(windows, test))]
-fn checked_dir(dd: &impl jdv_platform_win::datadir::DataDir, path: &str) -> Result<(), String> {
+fn checked_dir(dd: &impl jdv_platform_win::data_dir::DataDir, path: &str) -> Result<(), String> {
     let p = std::path::Path::new(path);
     dd.create(p)
         .map_err(|c| format!("{path}: cannot create it (error {c})"))?;
     let facts = dd
         .facts(p)
         .map_err(|c| format!("{path}: cannot read it (error {c})"))?;
-    jdv_platform_win::datadir::judge(&facts)
+    jdv_platform_win::data_dir::judge(&facts)
         .map_err(|why| format!("{path}: refused: {}", refused_text(&why)))
 }
 
@@ -358,7 +358,7 @@ fn checked_dir(dd: &impl jdv_platform_win::datadir::DataDir, path: &str) -> Resu
 /// directory: a path that fails `local_drive_path` is refused.
 #[cfg(any(windows, test))]
 fn data_dirs(
-    dd: &impl jdv_platform_win::datadir::DataDir,
+    dd: &impl jdv_platform_win::data_dir::DataDir,
     flag: Option<&str>,
 ) -> Result<PathBuf, String> {
     let data = data_path(dd, flag)?;
@@ -371,7 +371,7 @@ fn data_dirs(
 /// The data directory's path, `--data-dir`'s value or `jdv` under ProgramData, if it passes `local_drive_path`.
 #[cfg(any(windows, test))]
 fn data_path(
-    dd: &impl jdv_platform_win::datadir::DataDir,
+    dd: &impl jdv_platform_win::data_dir::DataDir,
     flag: Option<&str>,
 ) -> Result<String, String> {
     let data = match flag {
@@ -405,7 +405,7 @@ const EVENT_NO_LOG_FILE: u32 = 6;
 #[cfg(any(windows, test))]
 fn service_log(
     foreground: bool,
-    dd: &impl jdv_platform_win::datadir::DataDir,
+    dd: &impl jdv_platform_win::data_dir::DataDir,
     flag: Option<&str>,
     events: &dyn jdv_platform_win::eventlog::EventLog,
     open: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
@@ -511,9 +511,9 @@ fn how_to_start(
 /// [`stop_on_start_error`] under the real service control manager, the line to standard error.
 #[cfg(windows)]
 fn start_error(foreground: bool, why: StartError, e: &str) -> ! {
-    let service = std::sync::Arc::new(jdv_platform_win::service::Win32);
+    let service = std::sync::Arc::new(jdv_platform_win::service::Win32Service);
     let say = |line: &str| eprintln!("{line}");
-    let log = std::sync::Arc::new(jdv_platform_win::eventlog::Win32);
+    let log = std::sync::Arc::new(jdv_platform_win::eventlog::Win32EventLog);
     std::process::exit(stop_on_start_error(
         service,
         log,
@@ -962,16 +962,19 @@ async fn main() -> std::io::Result<()> {
     }
     // Before the TLS key or anything else there is read or written.
     #[cfg(windows)]
-    let cfg = match data_dirs(&jdv_platform_win::datadir::Win32, data_dir.as_deref()) {
+    let cfg = match data_dirs(
+        &jdv_platform_win::data_dir::Win32DataDir,
+        data_dir.as_deref(),
+    ) {
         Ok(tls_dir) => server::Config { tls_dir, ..cfg },
         Err(e) => start_error(foreground, StartError::DataDir, &e),
     };
     #[cfg(windows)]
     service_log(
         foreground,
-        &jdv_platform_win::datadir::Win32,
+        &jdv_platform_win::data_dir::Win32DataDir,
         data_dir.as_deref(),
-        &jdv_platform_win::eventlog::Win32,
+        &jdv_platform_win::eventlog::Win32EventLog,
         log::file::to,
     );
     #[cfg(all(feature = "no-sign-in", unix))]
@@ -1029,20 +1032,20 @@ async fn main() -> std::io::Result<()> {
 /// jdvd as the service `jdvd`: the dispatcher holds this thread until the service has stopped.
 #[cfg(windows)]
 fn serve_as_service(cfg: server::Config, platform: platform::WinPlatform) -> std::io::Result<()> {
-    use jdv_platform_win::{console_query::*, service::State, service::Win32};
+    use jdv_platform_win::{console_query::*, service::State, service::Win32Service};
     use std::sync::Arc;
     // The service control manager sends no stop while the start is pending: each try of the bind reports
     // start-pending again, so its checkpoint rises, and the retry's bound fails the start.
-    let retrying = || windows::service::report(&Win32, State::StartPending);
+    let retrying = || windows::service::report(&Win32Service, State::StartPending);
     // The policy marker is under the installed service's key; `serve` recovers it before the bind.
     let seams = windows::sas::win32(Some(jdv_platform_win_setup::names::SERVICE_NAME));
     let host = windows::service::Host {
-        service: Arc::new(Win32),
+        service: Arc::new(Win32Service),
         console: Arc::new(Win32Console),
         clock: Arc::new(Win32Clock::new()?),
         rt: tokio::runtime::Handle::current(),
         grace: windows::service::GRACE,
-        log: Arc::new(jdv_platform_win::eventlog::Win32),
+        log: Arc::new(jdv_platform_win::eventlog::Win32EventLog),
     };
     let dispatched = tokio::task::block_in_place(|| {
         windows::service::start(host, move |stop, bound| {

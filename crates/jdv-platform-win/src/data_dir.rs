@@ -139,7 +139,7 @@ impl DataDir for FakeDataDir {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32DataDir, Win32DataDir as Win32};
+pub use win32::Win32DataDir;
 #[cfg(windows)]
 pub(crate) use win32::{code, sid};
 
@@ -341,7 +341,7 @@ mod win32 {
         use std::ffi::OsStr;
 
         use super::*;
-        use crate::datadir::{SYSTEM, judge};
+        use crate::data_dir::{SYSTEM, judge};
 
         /// A path under the runner's temporary folder that does not exist yet.
         fn missing(name: &str) -> PathBuf {

@@ -22,7 +22,7 @@ use jdv_input::sendinput::pointer::VirtualScreen;
 use jdv_input::sendinput::record::{Event, Record, Sent, records};
 use jdv_input::sendinput::scancode::lookup;
 use jdv_platform_win::desktop::Desktop;
-use jdv_platform_win::desktops::FOLLOWED;
+use jdv_platform_win::followed_desktops::FOLLOWED;
 use jdv_platform_win::follower::{Action, Follower, Why};
 use jdv_platform_win::probe::Failure;
 use jdv_proto::input::WheelMode;

@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use zeroize::Zeroize;
 
-use crate::account::Account;
+use crate::account_name::Account;
 use crate::membership::{Group, Sid};
 
 /// `ERROR_LOGON_FAILURE`: a wrong password or an unknown user, and the fake's answer once its script is
@@ -76,8 +76,8 @@ pub struct Checked {
 
 /// The account check.
 pub trait Logon {
-    /// Checks `password` for `account`, as [`crate::account::parse`] made it. An `Err` holds the Windows code
-    /// unchanged; every one is the same `auth_failed` ([`crate::account::outcome`]). `password` is zeroed before
+    /// Checks `password` for `account`, as [`crate::account_name::parse`] made it. An `Err` holds the Windows code
+    /// unchanged; every one is the same `auth_failed` ([`crate::account_name::outcome`]). `password` is zeroed before
     /// this returns, whatever the outcome.
     fn check(&self, account: &Account, password: &mut Password) -> Result<Checked, u32>;
 }
@@ -119,7 +119,7 @@ impl Logon for FakeLogon {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32Logon, Win32Logon as Win32};
+pub use win32::Win32Logon;
 
 #[cfg(windows)]
 mod win32 {
@@ -135,7 +135,7 @@ mod win32 {
     use windows::core::PCWSTR;
 
     use super::{Checked, Logon, Password, Wiped};
-    use crate::account::Account;
+    use crate::account_name::Account;
     use crate::membership::{Group, Sid};
 
     /// The account check as Win32 calls: [`LogonUserW`], then [`GetTokenInformation`] for `TokenUser` and
@@ -255,7 +255,7 @@ mod win32 {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::account::parse;
+        use crate::account_name::parse;
         use crate::eventlog::handles;
 
         /// A local name no host has.
@@ -298,7 +298,7 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::account::{LISTED, parse};
+    use crate::account_name::{LISTED, parse};
     use crate::membership::ADMINISTRATORS;
 
     fn account() -> Account {

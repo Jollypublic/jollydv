@@ -1,5 +1,6 @@
 use super::*;
 use crate::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer};
+use crate::media::Codec;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use ciborium::Value;
 use proptest::prelude::*;

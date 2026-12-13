@@ -53,8 +53,6 @@ pub enum Call {
 #[derive(Debug)]
 pub struct FakeSasPolicy(Mutex<State>);
 
-pub use FakeSasPolicy as Fake;
-
 #[derive(Debug)]
 struct State {
     policy: Policy,
@@ -159,7 +157,7 @@ impl SasPolicy for FakeSasPolicy {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32SasPolicy, Win32SasPolicy as Win32};
+pub use win32::Win32SasPolicy;
 
 #[cfg(windows)]
 mod win32 {

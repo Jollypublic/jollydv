@@ -94,7 +94,7 @@ impl Clipboard for FakeClipboard {
 pub(crate) static TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(windows)]
-pub use win32::{Win32Clipboard, Win32Clipboard as Win32, sequence};
+pub use win32::{Win32Clipboard, sequence};
 #[cfg(windows)]
 mod win32 {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -106,7 +106,7 @@ mod win32 {
     use windows::{Win32::UI::WindowsAndMessaging::*, core::Error, core::PCWSTR, core::w};
 
     use super::{ClipError, Clipboard, open_with};
-    use crate::{clipboard_text::MAX_TEXT, userfile::code};
+    use crate::{clipboard_text::MAX_TEXT, user_file::code};
 
     /// `CF_UNICODETEXT`, 13 among Microsoft's standard clipboard formats.
     const TEXT: u32 = 13;

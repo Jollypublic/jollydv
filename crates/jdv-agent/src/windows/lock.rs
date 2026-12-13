@@ -17,7 +17,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use jdv_platform_win::desktop::Desktop;
-use jdv_platform_win::desktops::kind_of;
+use jdv_platform_win::followed_desktops::kind_of;
 use jdv_platform_win::lock::Locker;
 use jdv_platform_win::sas_plan::Kind;
 use jdv_proto::local_channel::LockResult;

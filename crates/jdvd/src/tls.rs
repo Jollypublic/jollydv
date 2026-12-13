@@ -195,7 +195,7 @@ fn config_for(
         // The bytes of the handles judged `Private`, the pair written first when it is not there.
         #[cfg(windows)]
         None => {
-            let files = jdv_platform_win::trusted::Win32;
+            let files = jdv_platform_win::trusted::Win32Trusted;
             let (cert, key, new) =
                 crate::windows::tls::own_pair(&files, dir, &own.0, &own.1, names)?;
             eprintln!("jdvd: TLS: using the self-signed pair in {}", dir.display());

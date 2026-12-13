@@ -1,11 +1,11 @@
 //! What `jdvd` trusts on Windows: the files it serves and its own certificate pair. The
-//! rule [`judge`] is pure and builds on every target, over datadir's [`DirFacts`] and [`Entry`]; the seam
+//! rule [`judge`] is pure and builds on every target, over `data_dir`'s [`DirFacts`] and [`Entry`]; the seam
 //! [`Trusted`] and its [`FakeTrusted`] build on every target too, and only `Win32Trusted` is `cfg(windows)`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::datadir::{self, DirFacts, Entry, NOT_FOUND};
+use crate::data_dir::{self, DirFacts, Entry, NOT_FOUND};
 use crate::membership::Sid;
 
 /// `FILE_GENERIC_READ | FILE_EXECUTE`, which icacls shows as (RX): the only bits [`Rule::Readable`] lets another SID
@@ -15,7 +15,7 @@ pub const READ_EXECUTE: u32 = 0x0012_00A9;
 /// Which SIDs other than SYSTEM and Administrators may hold an allow entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
-    /// None, for any right: the data directory's rule, the same as `datadir::judge` (the data tree, the key pair).
+    /// None, for any right: the data directory's rule, the same as `data_dir::judge` (the data tree, the key pair).
     Private,
     /// Any, for bits inside [`READ_EXECUTE`] alone (the web bundle the installer writes, readable by Users).
     Readable,
@@ -57,12 +57,12 @@ pub fn judge(facts: &DirFacts, kind: Kind, rule: Rule) -> Result<(), Refused> {
         (Kind::File, true) => return Err(Refused::NotFile),
         _ => {}
     }
-    if !datadir::trusted(&facts.owner) {
+    if !data_dir::trusted(&facts.owner) {
         return Err(Refused::Owner(facts.owner.clone()));
     }
     for entry in facts.dacl.as_ref().ok_or(Refused::NullDacl)? {
         match entry {
-            Entry::Allow(sid, mask) if !datadir::trusted(sid) => {
+            Entry::Allow(sid, mask) if !data_dir::trusted(sid) => {
                 if rule == Rule::Private || mask & !READ_EXECUTE != 0 {
                     return Err(Refused::Grants(sid.clone(), *mask));
                 }
@@ -90,8 +90,6 @@ pub struct FakeTrusted {
     pub read: HashMap<PathBuf, Result<(DirFacts, Vec<u8>), u32>>,
 }
 
-pub use FakeTrusted as Fake;
-
 impl Trusted for FakeTrusted {
     fn facts(&self, path: &Path) -> Result<DirFacts, u32> {
         self.facts.get(path).cloned().unwrap_or(Err(NOT_FOUND))
@@ -103,7 +101,7 @@ impl Trusted for FakeTrusted {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32Trusted, Win32Trusted as Win32};
+pub use win32::Win32Trusted;
 
 #[cfg(windows)]
 mod win32 {
@@ -114,23 +112,23 @@ mod win32 {
     use windows::Win32::Storage::FileSystem::{FILE_READ_DATA, FILE_SHARE_READ, ReadFile};
 
     use super::{DirFacts, Trusted};
-    use crate::datadir::{self, DataDir};
+    use crate::data_dir::{self, DataDir};
 
-    /// The seam as Win32 calls: datadir's one open, which follows no reparse point, and the attributes, the owner
+    /// The seam as Win32 calls: `data_dir`'s one open, which follows no reparse point, and the attributes, the owner
     /// and the list from that handle; `read` then takes the bytes from the same handle with [`ReadFile`].
     #[derive(Clone, Copy, Debug, Default)]
     pub struct Win32Trusted;
 
     impl Trusted for Win32Trusted {
         fn facts(&self, path: &Path) -> Result<DirFacts, u32> {
-            datadir::Win32DataDir.facts(path)
+            data_dir::Win32DataDir.facts(path)
         }
 
         fn read(&self, path: &Path, max: u64) -> Result<(DirFacts, Vec<u8>), u32> {
             // Reading is all that is shared: a file another handle holds open for writing or delete fails with 32,
             // and none can be opened for either while this handle is open.
             let (handle, facts) =
-                datadir::Win32DataDir::opened(path, FILE_READ_DATA.0, FILE_SHARE_READ)?;
+                data_dir::Win32DataDir::opened(path, FILE_READ_DATA.0, FILE_SHARE_READ)?;
             let (mut bytes, mut chunk) = (Vec::new(), vec![0; 65_536]);
             // Nothing is read from a reparse point or a directory: `judge` refuses these facts for a file.
             if facts.reparse_point || facts.directory {
@@ -142,7 +140,7 @@ mod win32 {
                 // the call is done when it returns; it writes at most `chunk.len()` bytes to the live `chunk`, and
                 // their count to the live `got`.
                 unsafe { ReadFile(raw, Some(&mut chunk), Some(&mut got), None) }
-                    .map_err(|e| datadir::code(&e))?;
+                    .map_err(|e| data_dir::code(&e))?;
                 if got == 0 {
                     return Ok((facts, bytes)); // the end of the file
                 }
@@ -191,7 +189,7 @@ mod win32 {
             );
         }
 
-        /// A tree made as the installer makes one: a directory created with its protected list (datadir's: SYSTEM
+        /// A tree made as the installer makes one: a directory created with its protected list (`data_dir`'s: SYSTEM
         /// and Administrators full, inherited by what is inside), to which icacls adds Users `users` (if any); then
         /// the file `a` written into it; both owned by Administrators. The list is not made with icacls from a
         /// directory std created: on the hosted runner that left the runner's own account full control.
@@ -199,8 +197,8 @@ mod win32 {
             let name = format!("jdv-trusted-{name}-{}", std::process::id());
             let tree = Tree(std::env::temp_dir().join(name));
             assert_eq!(
-                datadir::Win32DataDir.create(&tree.0),
-                Ok(datadir::Created::New)
+                data_dir::Win32DataDir.create(&tree.0),
+                Ok(data_dir::Created::New)
             );
             if let Some(rights) = users {
                 let users = format!("*S-1-5-32-545:(OI)(CI){rights}");
@@ -374,7 +372,7 @@ mod tests {
     };
     use super::Rule::{Private, Readable};
     use super::*;
-    use crate::datadir::{DirRefused, SYSTEM};
+    use crate::data_dir::{DirRefused, SYSTEM};
     use crate::membership::ADMINISTRATORS;
 
     /// S-1-5-32-545, BUILTIN\Users.
@@ -519,7 +517,7 @@ mod tests {
                             dacl: dacl.clone(),
                         };
                         let ours = judge(&facts, Directory, Private).map_err(as_dir);
-                        assert_eq!(ours, datadir::judge(&facts), "{facts:?}");
+                        assert_eq!(ours, data_dir::judge(&facts), "{facts:?}");
                         cases += 1;
                     }
                 }

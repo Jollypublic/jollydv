@@ -95,8 +95,6 @@ pub struct FakeAudioProbe {
     pub read: Result<Read, Failure>,
 }
 
-pub use FakeAudioProbe as Fake;
-
 impl FakeAudioProbe {
     /// Every call `Unsupported`, each failure naming the call the Win32 implementation would fail at first.
     #[rustfmt::skip]
@@ -122,7 +120,7 @@ impl AudioProbe for FakeAudioProbe {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32AudioProbe, Win32AudioProbe as Win32};
+pub use win32::Win32AudioProbe;
 
 #[cfg(windows)]
 #[rustfmt::skip] // laid out by hand, as probe.rs's tables are, to keep the diff within CONTRIBUTING's 400 lines

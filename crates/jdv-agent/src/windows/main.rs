@@ -329,8 +329,9 @@ fn echo(mut read: impl Read, mut write: impl Write) -> stdio::Result<()> {
 /// (pipes, not every handle: #1727). jdvd judges the values; a failed read is an error.
 #[cfg(windows)]
 fn selftest_line(name: &str, inherited: usize) -> Result<String, String> {
+    use jdv_platform_win::line_grammar::Verdict;
     use jdv_platform_win::probe::{Probe, Win32Probe};
-    use jdv_platform_win::selftest::{Line, Verdict};
+    use jdv_platform_win::selftest::Line;
     if name != "handles" {
         return Err(format!("unknown selftest {name:?}"));
     }

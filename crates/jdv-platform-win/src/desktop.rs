@@ -144,8 +144,6 @@ pub struct FakeDesktop {
     pub closed: Mutex<Vec<usize>>,
 }
 
-pub use FakeDesktop as Fake;
-
 impl FakeDesktop {
     /// A thread on `thread` (`station\desktop`) while `input` receives input; no call fails.
     pub fn new(thread: &str, input: &str) -> Self {
@@ -195,8 +193,6 @@ impl Desktop for FakeDesktop {
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Win32Desktop;
-#[cfg(windows)]
-pub use Win32Desktop as Win32;
 
 #[cfg(windows)]
 thread_local! {

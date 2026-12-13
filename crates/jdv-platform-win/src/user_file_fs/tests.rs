@@ -3,10 +3,10 @@ use std::process::Command;
 use std::sync::PoisonError;
 
 use super::*;
-use crate::userfile::{OwnProcess, TOKENS};
-use crate::userfile_plan::{DIRECTORY, MAX_ENTRIES, RECORD, REPARSE_POINT, list};
-use crate::userfile_plan::{ReadError, open_read};
-use crate::userfile_plan::{StoreError, Stored, store};
+use crate::user_file::{OwnProcess, TOKENS};
+use crate::user_file_plan::{DIRECTORY, MAX_ENTRIES, RECORD, REPARSE_POINT, list};
+use crate::user_file_plan::{ReadError, open_read};
+use crate::user_file_plan::{StoreError, Stored, store};
 
 struct Temp(PathBuf);
 

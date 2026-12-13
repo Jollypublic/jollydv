@@ -32,6 +32,7 @@ use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
+use jdv_platform_win::line_grammar::Verdict;
 use jdv_platform_win::lock_confirm::{Confirm, READ, State};
 use jdv_platform_win::lock_plan::{self, Console, In, LockState, Owed, cad_required};
 use jdv_platform_win::probe::{Code, Failure};
@@ -39,7 +40,7 @@ use jdv_platform_win::sas_plan::{Availability, Plan, Policy, decide};
 use jdv_platform_win::scm::{
     DOES_NOT_EXIST, Entry, NEVER_STARTED, Op, RUNNING, SPECIFIC_ERROR, STOPPED, TEMP,
 };
-use jdv_platform_win::selftest::{Line, Report, Verdict};
+use jdv_platform_win::selftest::{Line, Report};
 use jdv_proto::control::SasOutcome;
 use jdv_proto::header::{HEADER_LEN, Header};
 use jdv_proto::local_channel::{

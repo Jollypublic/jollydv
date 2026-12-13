@@ -40,8 +40,6 @@ pub struct FakeEventLog {
     calls: Mutex<Vec<(u32, String)>>,
 }
 
-pub use FakeEventLog as Fake;
-
 impl FakeEventLog {
     /// Each call so far, in order: its ID and its line as given.
     pub fn calls(&self) -> Vec<(u32, String)> {
@@ -61,7 +59,7 @@ impl EventLog for FakeEventLog {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32EventLog, Win32EventLog as Win32};
+pub use win32::Win32EventLog;
 
 /// This process's open handles, for the tests that check a call leaves none behind.
 #[cfg(all(test, windows))]

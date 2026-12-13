@@ -1856,8 +1856,8 @@ async fn input_reaches_the_agent_on_channel_3_clamped() {
 #[tokio::test(start_paused = true)]
 async fn ctrl_alt_delete_goes_to_the_sequence_not_the_agent() {
     use crate::windows::sas::tests::{PRESENT, seams, settle};
-    use jdv_platform_win::{sas_plan::Policy, sas_policy::Fake};
-    let (seams, sender) = seams(Fake::new(Policy::Value(1)), Some("svc"), PRESENT);
+    use jdv_platform_win::{sas_plan::Policy, sas_policy::FakeSasPolicy};
+    let (seams, sender) = seams(FakeSasPolicy::new(Policy::Value(1)), Some("svc"), PRESENT);
     let (ch, mut agent) = clip_open().await;
     let mut ch = ch.with_sas(Some(seams.clone()));
     let (mut server, client) = authed_pair().await;

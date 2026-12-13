@@ -4,7 +4,7 @@
 //! call; only `Win32Policy` is `cfg(windows)`.
 //! [`Policy::lockout`] is what `budget_table`'s `set_policy` is fed; [`Policy::account`] and [`Policy::members`] are
 //! the lookups every attach's [`recheck`](crate::membership::recheck) judges. A group is named only by its SID.
-//! Every failure is returned as its code, and the callers treat any one as `budget::Policy::Unreadable` or refuse
+//! Every failure is returned as its code, and the callers treat any one as `lockout_policy::Policy::Unreadable` or refuse
 //! alike: no failure of these calls is singled out.
 
 use std::collections::VecDeque;
@@ -83,8 +83,6 @@ pub struct FakePolicy {
     members: Script<Vec<Sid>>,
 }
 
-pub use FakePolicy as Fake;
-
 /// How many calls of each kind a [`FakePolicy`] answered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Calls {
@@ -157,7 +155,7 @@ impl<T: Clone> Script<T> {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32Policy, Win32Policy as Win32};
+pub use win32::Win32Policy;
 
 #[cfg(windows)]
 mod win32 {
@@ -177,7 +175,7 @@ mod win32 {
     use windows::core::{PCWSTR, PWSTR};
 
     use super::{DISABLED, NONE_MAPPED, Policy, found, modals, well_formed};
-    use crate::datadir::{code, sid};
+    use crate::data_dir::{code, sid};
     use crate::membership::{Lookup, Sid};
 
     // The decisions' constants are Windows' own.

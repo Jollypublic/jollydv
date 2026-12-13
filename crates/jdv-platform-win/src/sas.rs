@@ -53,8 +53,6 @@ pub struct FakeSas {
     pub sends: AtomicUsize,
 }
 
-pub use FakeSas as Fake;
-
 impl Sas for FakeSas {
     fn send(&self) -> io::Result<()> {
         self.sends.fetch_add(1, Ordering::Relaxed);
@@ -74,8 +72,6 @@ impl Sas for FakeSas {
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Win32Sas;
-#[cfg(windows)]
-pub use Win32Sas as Win32;
 
 /// `SendSAS`'s documented signature: `VOID SendSAS(BOOL AsUser)`.
 #[cfg(windows)]

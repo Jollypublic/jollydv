@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::budget::{Count, Counter, FIXED, Policy};
+use crate::lockout_policy::{Count, Counter, FIXED, Policy};
 
 /// The most keys the table holds.
 pub const MAX_KEYS: usize = 1024;
@@ -148,7 +148,7 @@ mod tests {
     use std::thread;
 
     use super::*;
-    use crate::budget::RESERVED_WAIT;
+    use crate::lockout_policy::RESERVED_WAIT;
 
     const MIN: Duration = Duration::from_secs(60);
 
