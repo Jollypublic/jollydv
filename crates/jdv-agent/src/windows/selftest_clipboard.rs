@@ -22,13 +22,14 @@ use jdv_platform_win::selftest::Line;
 use jdv_platform_win::session_state::SessionState;
 use jdv_proto::control::{Bstr, ClipData, ClipOffer, Control};
 use jdv_proto::local_channel::LocalDirection;
+use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER};
 use jdv_proto::testing::local_type;
 
 use super::{judged, line};
-use crate::clip_bridge::{CLIP_DATA, CLIP_OFFER, TEXT};
+use crate::clipboard_bridge::TEXT;
 use crate::io::Message;
-use crate::win_clipboard::{Ask, WinClip, spawn_with};
-use crate::win_source::Desktops;
+use crate::windows::clipboard::{Ask, WinClip, spawn_with};
+use crate::windows::source::Desktops;
 
 const NAME: &str = "clipboard-secure";
 /// The paste's report is due inside ADR-004 Amendment 1's 2 s.
@@ -125,15 +126,15 @@ where
         paste: Some(true),
     };
     let sent = [
-        msg(CLIP_OFFER, ClipOffer { id, mime, size }.encode()),
-        msg(CLIP_DATA, data.encode()),
+        msg(CLIPBOARD_OFFER, ClipOffer { id, mime, size }.encode()),
+        msg(CLIPBOARD_DATA, data.encode()),
     ];
     let sent = sent.into_iter().try_for_each(|m| to_bridge.send(m)).is_ok();
     let report = pasted.recv_timeout(ANSWER);
     let (end, mut offered) = (Instant::now() + WATCH, 0);
     while let Some(left) = end.checked_duration_since(Instant::now()) {
         match from_bridge.recv_timeout(left) {
-            Ok((ty, _)) => offered += usize::from(ty == CLIP_OFFER),
+            Ok((ty, _)) => offered += usize::from(ty == CLIPBOARD_OFFER),
             Err(_) => break,
         }
     }

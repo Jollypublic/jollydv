@@ -2,10 +2,11 @@ use jdv_platform_win::user_file_plan::{Entry, FakeGuard, FakeUserFs, Renamed, St
 use jdv_proto::control::Control;
 use jdv_proto::file::{self, FileCancel, FileOffer};
 use jdv_proto::local_channel::LocalDirection;
+use jdv_proto::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
 use jdv_proto::testing::local_type;
 
 use super::*;
-use crate::files::{FILE_ACCEPT, FILE_CANCEL, FILE_OFFER, Inbox};
+use crate::file_upload::UploadReceiver;
 use crate::io::Message;
 
 type H = <FakeUserFs as UserFs>::Handle;
@@ -127,9 +128,9 @@ fn live(s: &WinStore<Pinned>) -> bool {
     s.0.fs.borrow().0.impersonating()
 }
 
-/// An `Inbox` over `s` that has just been offered upload 1, `a.txt` of 5 bytes.
-fn offered(s: &WinStore<Pinned>) -> Inbox<WinStore<Pinned>> {
-    let mut inbox = Inbox::new(Some(s.try_clone().expect("a second handle")));
+/// An `UploadReceiver` over `s` that has just been offered upload 1, `a.txt` of 5 bytes.
+fn offered(s: &WinStore<Pinned>) -> UploadReceiver<WinStore<Pinned>> {
+    let mut inbox = UploadReceiver::new(Some(s.try_clone().expect("a second handle")));
     let (id, name, size) = (1, "a.txt".into(), 5);
     deliver(
         &mut inbox,
@@ -139,13 +140,13 @@ fn offered(s: &WinStore<Pinned>) -> Inbox<WinStore<Pinned>> {
     inbox
 }
 
-fn deliver(inbox: &mut Inbox<WinStore<Pinned>>, id: u16, body: Vec<u8>) {
+fn deliver(inbox: &mut UploadReceiver<WinStore<Pinned>>, id: u16, body: Vec<u8>) {
     let ty = local_type(LocalDirection::JdvdToAgent, id);
     inbox.on_jdvd(&Message { ty, body });
 }
 
 /// The reason of the cancel `inbox` sends next.
-fn cancelled(inbox: &mut Inbox<WinStore<Pinned>>) -> String {
+fn cancelled(inbox: &mut UploadReceiver<WinStore<Pinned>>) -> String {
     let (ty, body) = inbox.next_out().expect("an answer");
     assert_eq!(ty, FILE_CANCEL);
     FileCancel::decode(&body).expect("a cancel").reason
@@ -189,7 +190,7 @@ fn a_disk_full_write_is_no_space() {
         assert_eq!(inbox.next_out().map(|m| m.0), Some(FILE_ACCEPT));
         let (id, offset, data) = (1, 0, jdv_proto::control::Bstr(b"hello".to_vec()));
         let chunk = file::FileChunk { id, offset, data };
-        deliver(&mut inbox, crate::files::FILE_CHUNK, chunk.encode());
+        deliver(&mut inbox, FILE_CHUNK, chunk.encode());
         assert_eq!(cancelled(&mut inbox), file::NO_SPACE, "code {code}");
         assert_eq!((count(&s, ["remove"]), live(&s)), ([1], false));
     }

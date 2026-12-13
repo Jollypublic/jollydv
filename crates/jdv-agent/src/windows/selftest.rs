@@ -1,7 +1,7 @@
 //! The agent's selftest lines for capture and the codec: `--selftest
 //! capture` prints `capture-default`, `capture-idle`, `capture-damage` and `recovery-mode` from
 //! one capture, and `--selftest codec` prints `codec-h264`, with no VP9 line (H.264 only). The
-//! checks step win_source's `Capture` over a `Tap` that records what the duplication gave, and are
+//! checks step `windows::source`'s `Capture` over a `Tap` that records what the duplication gave, and are
 //! tested on every target with fakes; only `run` and what it calls are `cfg(windows)`.
 //! `--selftest clipboard` prints `clipboard` over the platform's clipboard seam, judged
 //! on every target with a fake, and `--selftest files` prints `files`.
@@ -26,7 +26,7 @@ use jdv_platform_win::selftest::{Line, Verdict};
 use jdv_proto::local::{CaptureReason, CaptureState::Waiting};
 
 use crate::Encode;
-use crate::win_source::{Capture, Dup};
+use crate::windows::source::{Capture, Dup};
 
 #[path = "selftest_files.rs"]
 mod files_line;
@@ -90,13 +90,16 @@ impl<G: Dup> Dup for Tap<G> {
     }
 }
 
-/// win_source's `Capture` over a `Tap`, its pointer fed as the agent's is, and what the tap saw.
+/// `windows::source`'s `Capture` over a `Tap`, its pointer fed as the agent's is, and what the tap saw.
 struct Check<D, G>(Capture<D, Tap<G>>, Rc<RefCell<Seen>>);
 
 impl<D: Desktop, G: Dup> Check<D, G> {
     fn new(desktop: D, dup: G) -> Self {
         let seen = Rc::<RefCell<Seen>>::default();
-        let (tap, feed) = (Tap(dup, Rc::clone(&seen)), crate::win_cursor::channel().0);
+        let (tap, feed) = (
+            Tap(dup, Rc::clone(&seen)),
+            crate::windows::cursor::channel().0,
+        );
         Self(Capture::new(desktop, tap).feeding(feed), seen)
     }
 
@@ -372,7 +375,7 @@ pub fn run(selftest: &[String], lib: &Path) -> Option<Vec<Line>> {
     };
     let codec = |lib: &Path| {
         jdv_platform_win::dll::restrict_to_system()?; // as `start` does, before the library loads
-        let (fps, bps) = (crate::FPS as f32, crate::rate::START_BPS);
+        let (fps, bps) = (crate::FPS as f32, crate::bitrate_control::START_BPS);
         let enc = jdv_codec::h264::H264Encoder::new(lib, 1920, 1080, fps, bps);
         Ok(Box::new(enc.map_err(|e| e.to_string())?) as Box<dyn Encode>)
     };

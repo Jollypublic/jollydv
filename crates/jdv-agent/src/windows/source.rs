@@ -1,7 +1,7 @@
-//! The agent's `Source` over Desktop Duplication, of the console's primary output. `Capture`
+//! The agent's `CaptureSource` over Desktop Duplication, of the console's primary output. `Capture`
 //! is the capture thread's work in steps: the follower over the desktop seam, the one
 //! duplication behind `Dup`, and the recovery on the retry schedule. It makes no OS call, so it
-//! is tested on every target with a scripted duplication. `WinSource` is the loop's `Source`: it
+//! is tested on every target with a scripted duplication. `WinSource` is the loop's `CaptureSource`: it
 //! runs a `Capture` on a thread that owns no window and no hook (PA-12), and no capture waits
 //! for an image without a bound. With `--display-mode`, the thread first makes the virtual
 //! display the console's one display, behind `Display`, and puts back what that replaced if
@@ -39,10 +39,10 @@ use jdv_platform_win::probe::{Code, Failure as Fail};
 use jdv_platform_win::sas_plan::Kind as DesktopKind;
 use jdv_proto::local::{CaptureReason as Reason, CaptureState, INPUT_DESKTOP_NAME_MAX};
 
-use crate::control::InputDesktops;
-use crate::win_cursor::Feed;
+use crate::agent_loop::InputDesktops;
+use crate::windows::cursor::Feed;
 #[cfg(windows)]
-use crate::win_cursor::{WinCursor, channel};
+use crate::windows::cursor::{WinCursor, channel};
 
 /// The one duplication, the most the agent holds. `open` makes it on a new device, `close`
 /// drops both, and `next` is `None` after `AcquireNextFrame`'s 100 ms time-out.
@@ -572,7 +572,7 @@ fn lock(pair: &Pair) -> Guard<'_> {
     pair.0.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The loop's `Source` over the capture thread, and the bound of a capture's wait for an image.
+/// The loop's `CaptureSource` over the capture thread, and the bound of a capture's wait for an image.
 pub struct WinSource(Arc<Pair>, Duration);
 
 impl WinSource {
@@ -655,7 +655,7 @@ fn serve<D: Desktop, G: Dup>(mut cap: Capture<D, G>, pair: &Pair) {
     }
 }
 
-impl crate::control::Source for WinSource {
+impl crate::agent_loop::CaptureSource for WinSource {
     /// The newest image with the damage since the last capture. With no image, the first
     /// capture and the first after a `resume` wait for one, for the source's bound at most
     /// and not at all while the capturer waits or is paused; then it is the output's size in

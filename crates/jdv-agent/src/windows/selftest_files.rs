@@ -14,14 +14,14 @@ use std::path::{Path, PathBuf};
 use jdv_platform_win::selftest::Line;
 
 use super::line;
-use crate::files::Store;
+use crate::file_upload::FileStore;
 
 /// What `files` needs of the box. Every call in the user's area takes `As`, the console user's
 /// impersonation on this thread, so it is made with their rights; none is alive while a store
 /// works, since the store impersonates on its own and a thread holds one guard at a time.
 trait UserArea {
     type As;
-    type S: Store;
+    type S: FileStore;
     /// Whether a user is signed in on the agent's session.
     fn signed_in(&mut self) -> Result<bool, String>;
     /// The console's store, with `jdv-files` under `base` in place of the profile when `Some`.
@@ -122,7 +122,7 @@ const NEW: &[u8] = b"jdv selftest: the upload\n";
 const OLD: &[u8] = b"jdv selftest: already there\n";
 
 /// `bytes` uploaded through `store` as `name`, in the file bridge's steps: the stored name.
-fn upload<S: Store>(store: &S, name: &str, bytes: &[u8]) -> io::Result<String> {
+fn upload<S: FileStore>(store: &S, name: &str, bytes: &[u8]) -> io::Result<String> {
     let part = store.create_partial(1)?;
     if let Err(e) = store.write(&part, bytes) {
         let _ = store.discard(part);
@@ -186,7 +186,7 @@ pub(super) fn run() -> Line {
     files_line(&mut Profile::new(OnBox))
 }
 
-/// The box: the agent's session, win_store's `Storage`, and the impersonation of the console's user.
+/// The box: the agent's session, `windows::file_store`'s `Storage`, and the impersonation of the console's user.
 #[cfg(windows)]
 struct OnBox;
 
@@ -195,7 +195,7 @@ struct OnBox;
 impl UserArea for OnBox {
     /// The guard, then the token it was made from, closed after the revert.
     type As = (jdv_platform_win::userfile::Guard, jdv_platform_win::userfile::Token);
-    type S = crate::win_store::Storage;
+    type S = crate::windows::file_store::Storage;
 
     fn signed_in(&mut self) -> Result<bool, String> {
         use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
@@ -205,7 +205,7 @@ impl UserArea for OnBox {
         Ok(Win32SessionState.query(session).map_err(|code| format!("the session's state: {code}"))?.signed_in)
     }
 
-    fn store(&mut self, base: Option<PathBuf>) -> Self::S { crate::win_store::Storage::console_in(base) }
+    fn store(&mut self, base: Option<PathBuf>) -> Self::S { crate::windows::file_store::Storage::console_in(base) }
 
     /// The token, the profile and ProgramData are found as SYSTEM, which makes no file call.
     fn as_user(&mut self) -> Result<(Self::As, PathBuf, PathBuf), String> {
@@ -236,7 +236,7 @@ impl UserArea for OnBox {
         std::fs::remove_dir(path).or_else(|_| std::fs::remove_dir_all(path))
     }
 
-    fn refused(&self, e: &io::Error) -> bool { crate::win_store::refused(e) }
+    fn refused(&self, e: &io::Error) -> bool { crate::windows::file_store::refused(e) }
 }
 
 #[cfg(test)]
@@ -246,7 +246,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::storage::CommitError;
+    use crate::linux::file_store::CommitError;
 
     const HOME: &str = "/home";
     const SHARED: &str = "/shared";
@@ -340,7 +340,7 @@ mod tests {
     struct Up(Rc<RefCell<Tree>>, PathBuf, How);
 
     #[rustfmt::skip]
-    impl Store for Up {
+    impl FileStore for Up {
         type Part = RefCell<Vec<u8>>;
         fn create_partial(&self, _: u64) -> io::Result<Self::Part> {
             let (tree, How { nobody, odd, follows, .. }) = (self.0.borrow(), self.2);

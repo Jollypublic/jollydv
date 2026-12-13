@@ -12,11 +12,11 @@ use jdv_proto::local_channel::{self, LocalDirection::JdvdToAgent, message_type a
 use jdv_proto::message_type;
 use jdv_proto::testing::local_message;
 
-use crate::input::{Injector, Res};
+use crate::linux::input::{Injector, Res};
 
 /// A 64×32 screen that never changes; recreating it is an error, which ends `serve`.
 pub(crate) struct Still;
-impl Source for Still {
+impl CaptureSource for Still {
     fn capture(&mut self) -> Result<CapturedFrame, String> {
         Ok(CapturedFrame {
             width: 64,

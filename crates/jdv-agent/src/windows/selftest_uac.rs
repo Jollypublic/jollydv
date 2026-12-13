@@ -14,8 +14,8 @@ use jdv_platform_win::selftest::Line;
 
 use super::secure_lines::{WINLOGON, on, shows};
 use super::{BOUND, Check, line};
-use crate::input::Injector;
-use crate::win_source::Dup;
+use crate::linux::input::Injector;
+use crate::windows::source::Dup;
 
 /// PA-39's keys (`uac PASS ... keys=alt+y`): the prompt's "Yes" accelerator, downs then ups.
 #[rustfmt::skip]
@@ -154,7 +154,7 @@ pub(super) fn run(marker: Option<&std::path::Path>) -> Line {
     let present = marker.map(|path| move || path.exists());
     let present = present.as_ref().map(|f| f as &dyn Fn() -> bool);
     let mut c = Check::new(jdv_platform_win::desktop::Win32Desktop, None);
-    let inj = &mut crate::win_input::win32();
+    let inj = &mut crate::windows::input::win32();
     uac(&mut c, signed_in, inj, present, &std::thread::sleep)
 }
 
@@ -170,7 +170,7 @@ mod tests {
     use jdv_platform_win::desktop::Rights;
     use jdv_proto::input::WheelMode;
 
-    use crate::input::Res;
+    use crate::linux::input::Res;
 
     /// The prompt is up once `late` reads have passed and while the cell holds true: the input desktop is then
     /// `Winlogon`, else `Default`. An attach puts the thread on the input desktop.

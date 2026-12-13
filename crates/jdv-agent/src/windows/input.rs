@@ -27,9 +27,9 @@ use jdv_platform_win::follower::{Action, Follower, Why};
 use jdv_platform_win::probe::Failure;
 use jdv_proto::input::WheelMode;
 
-use crate::input::{Injector, Res};
+use crate::linux::input::{Injector, Res};
 use crate::repeat::{self, Fire, Repeat};
-use crate::win_source::Desktops;
+use crate::windows::source::Desktops;
 
 /// When releases go out around a desktop switch (the held set's default, `// gate: PA-92`).
 const ORDER: Order = Order::Both;

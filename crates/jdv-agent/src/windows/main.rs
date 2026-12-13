@@ -22,7 +22,7 @@ use jdv_codec::h264::{check_picture, library_path};
 use jdv_platform_win::display_plan::Mode;
 use jdv_proto::local::{CaptureState, Codec};
 
-use crate::control::{Agent, Source};
+use crate::agent_loop::{Agent, CaptureSource};
 use crate::{Encode, MakeEncoder, io};
 
 /// Messages the writer thread holds unsent at most, each up to a video frame's 8 MiB.
@@ -120,7 +120,7 @@ pub fn spawn_writer<W: Write + Send + 'static>(mut w: W) -> (Outbox, Receiver<()
 /// refused as unsupported and changes nothing. Before it returns, however it ends,
 /// every key and button the injector holds is released, and then what the
 /// writer thread holds is written, for at most `WRITER_DRAIN`.
-pub fn serve<S: Source, E: Encode + ?Sized>(
+pub fn serve<S: CaptureSource, E: Encode + ?Sized>(
     read: impl Read + Send + 'static,
     write: impl Write + Send + 'static,
     src: S,
@@ -132,7 +132,7 @@ pub fn serve<S: Source, E: Encode + ?Sized>(
 }
 
 /// `serve`, with the writer's drain bound a parameter.
-fn serve_draining<S: Source, E: Encode + ?Sized>(
+fn serve_draining<S: CaptureSource, E: Encode + ?Sized>(
     drain: Duration,
     read: impl Read + Send + 'static,
     write: impl Write + Send + 'static,
@@ -202,7 +202,7 @@ fn make_h264<E: ?Sized>(
 /// refuses odd dimensions, and that size kept for the encoder `start` makes.
 struct Even<S>(S, Rc<Cell<(usize, usize)>>);
 
-impl<S: Source> Source for Even<S> {
+impl<S: CaptureSource> CaptureSource for Even<S> {
     fn capture(&mut self) -> Result<CapturedFrame, String> {
         let f = crate::crop_even(self.0.capture()?);
         self.1.set((f.width.into(), f.height.into()));
@@ -254,7 +254,7 @@ fn start((read, write, lib, mode, selftest): Args) -> Result<(), String> {
             return echo(read, write).map_err(|e| format!("the channel selftest: {e}"));
         }
         // `capture`, `codec`, `clipboard` and `files`: their lines, in the order they ran.
-        if let Some(lines) = crate::win_selftest::run(&selftest, &lib) {
+        if let Some(lines) = crate::windows::selftest::run(&selftest, &lib) {
             let mut each = lines.iter().map(|line| writeln!(write, "{line}"));
             return each.try_for_each(|r| r).map_err(|e| e.to_string());
         }
@@ -268,7 +268,7 @@ fn start((read, write, lib, mode, selftest): Args) -> Result<(), String> {
     let encoder = |lib: &Path, w, h, bps| H264Encoder::new(lib, w, h, crate::FPS as f32, bps);
     let load = |lib: &Path| {
         jdv_platform_win::dll::restrict_to_system()?;
-        encoder(lib, 16, 16, crate::rate::START_BPS)
+        encoder(lib, 16, 16, crate::bitrate_control::START_BPS)
             .map(drop)
             .map_err(|e| e.to_string())
     };
@@ -285,19 +285,19 @@ fn start((read, write, lib, mode, selftest): Args) -> Result<(), String> {
     };
     // The store is made by the file bridge at the first `start` with file transfer on, on the
     // bridge's own thread: the only thread of the agent that ever impersonates.
-    let files = || Ok(crate::storage::Storage::console());
+    let files = || Ok(crate::windows::file_store::Storage::console());
     // Both followers read the input desktop's name, which the loop sends.
-    let desktops = crate::win_source::Desktops::default();
-    let (source, cursor) = crate::win_source::spawn_win32(mode, desktops.clone())?;
+    let desktops = crate::windows::source::Desktops::default();
+    let (source, cursor) = crate::windows::source::spawn_win32(mode, desktops.clone())?;
     let source = Even(source, size);
     serve::<_, dyn Encode>(read, write, source, Box::new(make), codecs, |agent| {
         agent.set_cursor(Box::new(cursor));
-        let input = crate::win_input::win32().reporting(desktops.clone());
+        let input = crate::windows::input::win32().reporting(desktops.clone());
         agent.set_input(Box::new(input));
         agent.set_desktops(Box::new(desktops.clone()));
         agent.set_files(crate::file_bridge::spawn(Box::new(files)));
         // Gated on the kind the followers report.
-        match crate::win_clipboard::spawn(desktops) {
+        match crate::windows::clipboard::spawn(desktops) {
             Ok((link, press)) => {
                 agent.set_clip(link);
                 agent.set_press_gate(press);
@@ -306,8 +306,8 @@ fn start((read, write, lib, mode, selftest): Args) -> Result<(), String> {
         }
         // Started before the loop reads a message, from this thread while it is on `Default`.
         use jdv_platform_win::{desktop, lock};
-        let clock = crate::win_lock::Win32LockClock;
-        match crate::win_lock::spawn(lock::Win32Locker, desktop::Win32Desktop, clock) {
+        let clock = crate::windows::lock::Win32LockClock;
+        match crate::windows::lock::spawn(lock::Win32Locker, desktop::Win32Desktop, clock) {
             Ok(link) => agent.set_lock(link),
             Err(e) => eprintln!("jdv-agent: lock disabled: {e}"),
         }

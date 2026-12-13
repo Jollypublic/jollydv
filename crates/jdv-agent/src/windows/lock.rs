@@ -22,7 +22,7 @@ use jdv_platform_win::lock::Locker;
 use jdv_platform_win::sas_plan::Kind;
 use jdv_proto::local::LockResult;
 
-use crate::control::LockLink;
+use crate::agent_loop::LockLink;
 
 /// How often the input desktop is read again while it is not `Default` (jdvd's lock-flag period).
 // draft: PA-37
@@ -120,9 +120,9 @@ mod tests {
     use jdv_proto::testing::local_type;
 
     use super::*;
-    use crate::control::Agent;
+    use crate::agent_loop::Agent;
     use crate::io::Message;
-    use crate::win_main::tests::Still;
+    use crate::windows::main::tests::Still;
     use crate::{Encode, MakeEncoder};
 
     /// `ERROR_ACCESS_DENIED`.

@@ -16,8 +16,8 @@ use jdv_platform_win::probe::Image;
 use jdv_platform_win::selftest::Line;
 
 use super::{BOUND, Check, judged, line};
-use crate::input::Injector;
-use crate::win_source::Dup;
+use crate::linux::input::Injector;
+use crate::windows::source::Dup;
 
 /// `desktop-switch`'s bound for each switch, a draft.
 // draft: PA-06 supplies the measured figure
@@ -229,7 +229,7 @@ pub(super) fn run() -> Vec<Line> {
     );
     let cursor = || jdv_platform_win::probe::cursor().map_err(|e| e.to_string());
     let mut c = Check::new(jdv_platform_win::desktop::Win32Desktop, None);
-    let inj = &mut crate::win_input::win32();
+    let inj = &mut crate::windows::input::win32();
     let mut lines = winlogon_lines(&mut c, inj, centre, &cursor, &std::thread::sleep).to_vec();
     lines.push(switch_line(&mut c, console));
     lines
@@ -248,7 +248,7 @@ mod tests {
     use jdv_platform_win::desktop::{FakeDesktop, Rights};
     use jdv_proto::input::WheelMode;
 
-    use crate::input::Res;
+    use crate::linux::input::Res;
 
     type Next = Result<Option<Raw>, Failure>;
 

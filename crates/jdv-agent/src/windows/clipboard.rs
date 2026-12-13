@@ -1,4 +1,4 @@
-//! The clipboard bridge on Windows (ADR-004 Amendments 1 and 2): clip_bridge's
+//! The clipboard bridge on Windows (ADR-004 Amendments 1 and 2): clipboard_bridge's
 //! `Clip` over the platform's [`Clipboard`] seam, on a thread of its own that talks to control.rs through the bounded
 //! channels Linux uses. A paste takes ownership through `write`; control.rs then presses Ctrl+V through the injector
 //! on the "owned" report, inside Amendment 1's 2 s. Every write carries the history exclusion: there is no switch.
@@ -20,10 +20,11 @@ use jdv_platform_win::lock_plan::LockState;
 use jdv_platform_win::sas_plan::Kind;
 use jdv_platform_win::session_state::SessionState;
 use jdv_proto::control::{ClipData, Control};
+use jdv_proto::message_type::CLIPBOARD_DATA;
 
-use crate::clip_bridge::{CLIP_DATA, Clip, DEPTH, Link, Out, POLL, Pasted, REPORTS};
+use crate::clipboard_bridge::{Clip, DEPTH, Link, Out, POLL, Pasted, REPORTS};
 use crate::io::Message;
-use crate::win_source::Desktops;
+use crate::windows::source::Desktops;
 
 /// Where the gate is asked: the input desktop's kind and the lock flag the session-state query reads at that
 /// moment for the agent's own session, a failed read being `Unknown`. The kind is `Default` only when a fresh read
@@ -127,7 +128,7 @@ where
     /// transfer's complete text is placed with `write`, which takes ownership, once asked again just before it.
     fn on_jdvd(&mut self, m: &Message) -> Option<Pasted> {
         let at = self.ask.at();
-        let open = if m.ty.id == CLIP_DATA {
+        let open = if m.ty.id == CLIPBOARD_DATA {
             let d = ClipData::decode(&m.body).ok();
             let paste = d.filter(|d| d.paste == Some(true)).map(|d| d.id);
             let open = self.ask.gate().on_data(at, paste.is_some()).is_ok();

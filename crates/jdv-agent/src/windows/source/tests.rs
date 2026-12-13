@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::control::Source;
+use crate::agent_loop::CaptureSource;
 use jdv_capture::dxgi::damage::{Info, Win32Rect};
 use jdv_capture::dxgi::recovery::*;
 use jdv_capture::dxgi::schedule::{FIRST_WAIT as FIRST, SECOND_WAIT as SECOND};
@@ -95,9 +95,9 @@ fn shot(s: &mut WinSource) -> (Vec<u8>, Vec<DamageRect>) {
 
 #[test]
 fn a_pointer_only_frame_feeds_the_cursor() {
-    use crate::cursor::CursorSource;
+    use crate::linux::cursor::CursorSource;
     use jdv_capture::dxgi::{pointer, shape};
-    let (feed, mut cursor) = crate::win_cursor::channel();
+    let (feed, mut cursor) = crate::windows::cursor::channel();
     let (hot, rgba) = ((0, 0), vec![255; 4]);
     let shape = Some(Ok(pointer::Cursor {
         width: 1,
@@ -242,7 +242,7 @@ fn served(make: fn() -> Capture<FakeDesktop, Script>) -> Vec<(u16, Vec<u8>)> {
     drop(theirs);
     let encoder: crate::MakeEncoder<dyn crate::Encode> = Box::new(|_, _| Err("none".into()));
     let source = WinSource::spawn((4, 2), LONG, make);
-    crate::win_main::serve(read, write, source, encoder, vec![], |_| {}).unwrap();
+    crate::windows::main::serve(read, write, source, encoder, vec![], |_| {}).unwrap();
     let (mut all, mut got) = (Vec::new(), Vec::new());
     std::io::Read::read_to_end(&mut back, &mut all).unwrap();
     let mut rest = &all[..];

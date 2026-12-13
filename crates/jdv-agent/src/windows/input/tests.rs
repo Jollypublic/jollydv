@@ -5,7 +5,7 @@ use jdv_input::sendinput::record::{
 };
 use jdv_platform_win::desktop::{FOLLOW_RIGHTS, FakeDesktop, Rights};
 
-use crate::control::InputDesktops;
+use crate::agent_loop::InputDesktops;
 use std::cell::Cell;
 
 // The fake clock, in µs: each test runs on a thread of its own.

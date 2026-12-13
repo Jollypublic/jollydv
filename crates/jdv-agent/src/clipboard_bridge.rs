@@ -17,9 +17,6 @@ use crate::linux::clipboard_owner::Owner;
 /// Largest clipboard text, in bytes (spec/protocol.md §4.1).
 pub const MAX_TEXT: usize = 16 * 1024 * 1024;
 pub const TEXT: &str = "text/plain;charset=utf-8";
-// The type numbers' old names, for the files under `windows/` that still use them.
-#[cfg(any(windows, test))]
-pub use jdv_proto::message_type::{CLIPBOARD_DATA as CLIP_DATA, CLIPBOARD_OFFER as CLIP_OFFER};
 /// Bytes of `data` in one `clip_data` (protocol §4's CDDL).
 const CHUNK: usize = 32768;
 /// Depth of each channel to and from agent_loop.rs.
