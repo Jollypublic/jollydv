@@ -9,12 +9,10 @@ use std::time::{Duration, Instant};
 
 use jdv_proto::input::{Key, PointerButton, PointerMove, Touch, Wheel, evdev_for};
 use jdv_proto::local::Monitor;
+use jdv_proto::message_type;
 
-pub const KEY: u16 = 0x0300;
-pub const POINTER_MOVE: u16 = 0x0301;
-pub const POINTER_BUTTON: u16 = 0x0302;
-pub const WHEEL: u16 = 0x0303;
-pub const TOUCH: u16 = 0x0304;
+// The old paths, kept for agent_relay.rs.
+pub use jdv_proto::message_type::{KEY, TOUCH};
 
 /// Input events a second, per connection (protocol §1.1).
 pub const MAX_PER_SECOND: u32 = 2000;
@@ -77,19 +75,21 @@ impl InputGate {
             return Verdict::BadMessage;
         }
         let out = match ty {
-            KEY => Key::decode(body).map(|k| {
+            message_type::KEY => Key::decode(body).map(|k| {
                 (evdev_for(k.code).is_some() && self.has(k.monitor_id)).then(|| body.to_vec())
             }),
-            POINTER_MOVE => PointerMove::decode(body).map(|m| {
+            message_type::POINTER_MOVE => PointerMove::decode(body).map(|m| {
                 let (x, y) = self.clamp(m.monitor_id, m.x, m.y)?;
                 PointerMove { x, y, ..m }.encode().ok()
             }),
-            POINTER_BUTTON => PointerButton::decode(body).map(|p| {
+            message_type::POINTER_BUTTON => PointerButton::decode(body).map(|p| {
                 let (x, y) = self.clamp(p.monitor_id, p.x, p.y)?;
                 PointerButton { x, y, ..p }.encode().ok()
             }),
-            WHEEL => Wheel::decode(body).map(|w| self.has(w.monitor_id).then(|| body.to_vec())),
-            TOUCH => Touch::decode(body).map(|t| {
+            message_type::WHEEL => {
+                Wheel::decode(body).map(|w| self.has(w.monitor_id).then(|| body.to_vec()))
+            }
+            message_type::TOUCH => Touch::decode(body).map(|t| {
                 let (x, y) = self.clamp(t.monitor_id, t.x, t.y)?;
                 Touch { x, y, ..t }.encode().ok()
             }),
@@ -111,6 +111,7 @@ impl InputGate {
 mod tests {
     use super::*;
     use jdv_proto::input::{MOD_SHIFT, TouchPhase, WheelMode};
+    use jdv_proto::message_type::{KEY, POINTER_BUTTON, POINTER_MOVE, TOUCH, WHEEL};
 
     fn gate() -> InputGate {
         InputGate::new(&[Monitor {

@@ -6,11 +6,8 @@
 use std::time::Duration;
 
 use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control, ErrorCode};
+use jdv_proto::message_type;
 use tokio::time::Instant;
-
-pub const OFFER: u16 = 0x0400;
-pub const REQUEST: u16 = 0x0401;
-pub const DATA: u16 = 0x0402;
 
 /// The one MIME type v0.1 relays, and the form it is re-encoded to (protocol §4.3).
 const MIME: &str = "text/plain;charset=utf-8";
@@ -82,9 +79,9 @@ enum Msg {
 
 fn parse(ty: u16, body: &[u8]) -> Option<Msg> {
     match ty {
-        OFFER => ClipOffer::decode(body).ok().map(Msg::Offer),
-        REQUEST => ClipRequest::decode(body).ok().map(Msg::Request),
-        DATA => ClipData::decode(body).ok().map(Msg::Data),
+        message_type::CLIPBOARD_OFFER => ClipOffer::decode(body).ok().map(Msg::Offer),
+        message_type::CLIPBOARD_REQUEST => ClipRequest::decode(body).ok().map(Msg::Request),
+        message_type::CLIPBOARD_DATA => ClipData::decode(body).ok().map(Msg::Data),
         _ => None,
     }
 }
