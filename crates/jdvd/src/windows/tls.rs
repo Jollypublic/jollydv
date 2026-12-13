@@ -2,7 +2,7 @@
 //! there, the pair is written into the TLS directory `data_dirs` made and checked, never creating it. Written or
 //! found, each file is then read once through the trusted-files seam and judged `Private` on that handle's facts,
 //! and the TLS configuration is built from those bytes. Generic over `Trusted`, so the fake tests it on every
-//! target; tls.rs's `cfg(windows)` `own_pair` calls it with `Win32`.
+//! target; tls.rs's `cfg(windows)` `own_pair` calls it with `Win32Trusted`.
 
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -73,9 +73,9 @@ mod tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    use jdv_platform_win::datadir::{DirFacts, Entry};
+    use jdv_platform_win::data_dir::{DirFacts, Entry};
     use jdv_platform_win::membership::{ADMINISTRATORS, Sid};
-    use jdv_platform_win::trusted::{Fake, READ_EXECUTE};
+    use jdv_platform_win::trusted::{FakeTrusted, READ_EXECUTE};
 
     use super::*;
 
@@ -123,7 +123,7 @@ mod tests {
     /// The fake, keeping each `read` it is asked for; `facts` is never the way to the pair.
     #[derive(Default)]
     struct Seen {
-        fake: Fake,
+        fake: FakeTrusted,
         reads: RefCell<Vec<(PathBuf, u64)>>,
     }
 

@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
-use jdv_platform_win::desktops::kind_of;
+use jdv_platform_win::followed_desktops::kind_of;
 use jdv_platform_win::sas::Sas;
 use jdv_platform_win::sas_guard::{Written, recover};
 use jdv_platform_win::sas_plan::{Attempt, CONFIRM, Kind, Outcome, Plan, Refusal, decide};
@@ -85,7 +85,13 @@ impl Seams {
 pub(crate) fn win32(service: Option<&'static str>) -> Arc<Seams> {
     use jdv_platform_win::{sas, sas_policy};
     static SEAMS: std::sync::OnceLock<Arc<Seams>> = std::sync::OnceLock::new();
-    let make = || Seams::new(Arc::new(sas::Win32), Arc::new(sas_policy::Win32), service);
+    let make = || {
+        Seams::new(
+            Arc::new(sas::Win32Sas),
+            Arc::new(sas_policy::Win32SasPolicy),
+            service,
+        )
+    };
     SEAMS.get_or_init(make).clone()
 }
 

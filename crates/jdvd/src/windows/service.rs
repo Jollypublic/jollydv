@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use jdv_platform_win::console::Tracker;
-use jdv_platform_win::console_query::{Clock, ConsoleQuery};
+use jdv_clock::MonotonicClock;
+use jdv_platform_win::console_query::ConsoleQuery;
+use jdv_platform_win::console_tracker::Tracker;
 use jdv_platform_win::eventlog::EventLog;
 use jdv_platform_win::service::{Event, Popped, Service, State};
 use tokio::sync::watch;
@@ -48,7 +49,7 @@ pub type Bound = Box<dyn FnOnce() + Send>;
 pub struct Host<S> {
     pub service: Arc<S>,
     pub console: Arc<dyn ConsoleQuery + Send + Sync>,
-    pub clock: Arc<dyn Clock + Send + Sync>,
+    pub clock: Arc<dyn MonotonicClock + Send + Sync>,
     /// The runtime `serve` runs on, from the dispatcher's service thread.
     pub rt: tokio::runtime::Handle,
     pub grace: Duration,
@@ -167,7 +168,11 @@ fn forward<C>(mut next: impl FnMut() -> io::Result<C>, to: &Sender<C>) {
 
 /// Until a stop: queries the console whenever the tracker says one is due, and makes every other control a
 /// wake-up. Controls that can no longer arrive count as a stop: a service that cannot hear its stop must not run.
-fn watch<C: Control>(controls: &Receiver<C>, console: &dyn ConsoleQuery, clock: &dyn Clock) {
+fn watch<C: Control>(
+    controls: &Receiver<C>,
+    console: &dyn ConsoleQuery,
+    clock: &dyn MonotonicClock,
+) {
     let mut tracker = Tracker::new(clock.now_us());
     loop {
         let now = clock.now_us();

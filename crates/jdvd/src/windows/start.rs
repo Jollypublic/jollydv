@@ -11,7 +11,7 @@ mod tests {
     use std::process::Command;
     use std::time::Duration;
 
-    use jdv_platform_win::datadir::{self, Created, DataDir};
+    use jdv_platform_win::data_dir::{Created, DataDir, Win32DataDir};
     use jdv_platform_win::membership::ADMINISTRATORS;
     use jdv_platform_win::trusted::{self, Trusted};
     use tokio::sync::oneshot;
@@ -54,8 +54,8 @@ mod tests {
         assert!(out.status.success(), "icacls {path:?} {args:?}: {out:?}");
     }
 
-    /// A tree like the installer's. Each directory is made by datadir's `Win32.create`, its protected list (SYSTEM
-    /// and Administrators full, inherited) given in the creating call: icacls on a directory std made left the
+    /// A tree like the installer's. Each directory is made by data_dir's `Win32DataDir.create`, its protected list
+    /// (SYSTEM and Administrators full, inherited) given in the creating call: icacls on a directory std made left the
     /// hosted runner's account full control. icacls only grants Users read and execute on `web`, before
     /// `index.html` is written there, and makes Administrators the owner of all.
     fn tree(name: &str) -> Tree {
@@ -64,7 +64,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tree.0);
         std::fs::create_dir(&tree.0).expect("the scratch root");
         for dir in [tree.web(), tree.data(), tree.tls()] {
-            assert_eq!(datadir::Win32.create(&dir), Ok(Created::New), "{dir:?}");
+            assert_eq!(Win32DataDir.create(&dir), Ok(Created::New), "{dir:?}");
         }
         icacls(&tree.web(), &["/grant", "*S-1-5-32-545:(OI)(CI)RX", "/Q"]);
         std::fs::write(tree.web().join("index.html"), b"<html>jdv</html>").expect("index.html");
@@ -84,7 +84,7 @@ mod tests {
     fn pair(tree: &Tree) -> Option<(PathBuf, PathBuf)> {
         let probe = tree.tls().join("probe");
         std::fs::write(&probe, b"probe").expect("a file in tls");
-        let facts = trusted::Win32.facts(&probe);
+        let facts = trusted::Win32Trusted.facts(&probe);
         std::fs::remove_file(&probe).expect("remove the probe");
         let owner = facts.expect("the probe's facts").owner;
         if owner.as_bytes() == SYSTEM || owner == ADMINISTRATORS {
@@ -106,7 +106,7 @@ mod tests {
     /// tree's web and TLS directories, and the pair [`pair`] gives.
     fn config(tree: &Tree) -> server::Config {
         let data = tree.data();
-        let tls = crate::data_dirs(&datadir::Win32, Some(data.to_str().expect("UTF-8")));
+        let tls = crate::data_dirs(&Win32DataDir, Some(data.to_str().expect("UTF-8")));
         assert_eq!(tls, Ok(tree.tls()));
         server::Config {
             listen: vec![SocketAddr::from(([127, 0, 0, 1], 0))],

@@ -316,11 +316,13 @@ async fn dropping_the_relays_stream_is_end_of_file_for_the_agent() {
 // The console session's selection and the liveness signal.
 use crate::agent_relay::tests as relay;
 use crate::auth::Revoker;
-use crate::liveness::{AlivePacer, Liveness, TYPE_CLOCK};
+use crate::liveness::{AlivePacer, Liveness};
 use crate::sessions::{Attached, CONSOLE, Created, Gone, Platform, Registry, SelectError};
 use crate::tokens::WinAccount;
 use jdv_platform_win::membership::Recheck;
-use jdv_proto::control::{Clock, Control, Role, SessionKind, SessionSelect};
+use jdv_proto::control::{ClockSync, Control, Role, SessionKind, SessionSelect};
+use jdv_proto::local_channel;
+use jdv_proto::message_type;
 use jdv_transport::Transport;
 use std::net::IpAddr;
 use tokio::time::{Instant, timeout};
@@ -425,7 +427,7 @@ async fn select(
 async fn select_without_a_key_attaches_the_console_session() {
     let (r, host) = host();
     let a = select(&r, "alice", None, None).await.unwrap();
-    let row = jdv_proto::ctl::SessionInfo {
+    let row = jdv_proto::control_socket::SessionInfo {
         id: CONSOLE.into(),
         user: CONSOLE.into(),
         kind: "console".into(),
@@ -534,7 +536,7 @@ async fn an_unknown_session_key_is_refused() {
 async fn client_alives(agent: &mut tokio::io::DuplexStream) -> usize {
     let mut n = 0;
     while let Ok((ty, body)) = timeout(ms(10), relay::read_msg(agent)).await {
-        if ty == crate::agent_relay::CLIENT_ALIVE {
+        if ty == local_channel::message_type::CLIENT_ALIVE {
             assert!(body.is_empty());
             n += 1;
         }
@@ -557,13 +559,13 @@ async fn one_client_alive_per_clock_echo() {
         // Five `clock`s, a second apart, each echoed twice at once: the second echo is within the second.
         while clocks < 6 {
             let m = client.recv().await.unwrap().unwrap();
-            if m.header.message_type != TYPE_CLOCK {
+            if m.header.message_type != message_type::CLOCK_SYNC {
                 continue;
             }
             clocks += 1;
             // The sixth only shows that the relay has read every echo before it.
             if clocks < 6 {
-                let c = Clock::decode(&m.body).unwrap();
+                let c = ClockSync::decode(&m.body).unwrap();
                 relay::answer(&client, &c, 0);
                 relay::answer(&client, &c, 0);
             }

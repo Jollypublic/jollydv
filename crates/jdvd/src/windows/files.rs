@@ -1,11 +1,11 @@
 //! What `jdvd` serves, checked on Windows through jdv-platform-win's seam: every
 //! directory and file of the bundle, the operator's logo and the licences file pass `trusted::judge`'s `Readable`
 //! rule, and a file's bytes come from the handle whose facts were judged. Generic over `Trusted`, so the fake
-//! tests it on every target; bundle.rs's `cfg(windows)` `check_owner` and `read_same` call it with `Win32`.
+//! tests it on every target; bundle.rs's `cfg(windows)` `check_owner` and `read_same` call it with `Win32Trusted`.
 
 use std::path::Path;
 
-use jdv_platform_win::datadir::DirRefused;
+use jdv_platform_win::data_dir::DirRefused;
 use jdv_platform_win::trusted::{self, Kind, Refused, Rule, Trusted};
 
 use crate::bundle::LoadError;
@@ -66,9 +66,9 @@ pub(crate) fn read(files: &impl Trusted, path: &Path, len: u64) -> Result<Vec<u8
 mod tests {
     use std::path::PathBuf;
 
-    use jdv_platform_win::datadir::{DirFacts, Entry};
+    use jdv_platform_win::data_dir::{DirFacts, Entry};
     use jdv_platform_win::membership::{ADMINISTRATORS, Sid};
-    use jdv_platform_win::trusted::{Fake, READ_EXECUTE};
+    use jdv_platform_win::trusted::{FakeTrusted, READ_EXECUTE};
 
     use super::*;
 
@@ -113,11 +113,11 @@ mod tests {
     }
 
     /// A fake holding the installer's directory and one file, each changed by `change`.
-    fn tree(change: impl Fn(&mut DirFacts)) -> Fake {
+    fn tree(change: impl Fn(&mut DirFacts)) -> FakeTrusted {
         let (mut dir, mut file) = (installed(true), installed(false));
         change(&mut dir);
         change(&mut file);
-        let mut fake = Fake::default();
+        let mut fake = FakeTrusted::default();
         fake.facts.insert(web(), Ok(dir));
         fake.facts.insert(index(), Ok(file.clone()));
         fake.read.insert(index(), Ok((file, BODY.to_vec())));
@@ -125,7 +125,7 @@ mod tests {
     }
 
     /// Each of the three ways to the tree's objects, refused or not.
-    fn all(fake: &Fake) -> [Result<(), String>; 3] {
+    fn all(fake: &FakeTrusted) -> [Result<(), String>; 3] {
         let reason = |r: Result<(), LoadError>| r.map_err(|e| e.reason);
         [
             reason(check(fake, &web(), true)),
@@ -205,7 +205,7 @@ mod tests {
         );
         let e = read(&fake, &index(), 6).expect_err("223");
         assert_eq!(e.reason, "cannot read it (error 223)");
-        let e = check(&Fake::default(), &index(), false).expect_err("2");
+        let e = check(&FakeTrusted::default(), &index(), false).expect_err("2");
         assert_eq!(e.reason, "cannot read it (error 2)");
     }
 
@@ -213,7 +213,7 @@ mod tests {
     fn an_empty_path_is_no_file() {
         // Even a seam that answers for the empty path is never asked.
         let empty = PathBuf::new();
-        let mut fake = Fake::default();
+        let mut fake = FakeTrusted::default();
         fake.facts.insert(empty.clone(), Ok(installed(false)));
         fake.read
             .insert(empty.clone(), Ok((installed(false), Vec::new())));

@@ -1,6 +1,6 @@
 use super::*;
 use jdv_platform_win::sas::Sas;
-use jdv_platform_win::sas_policy::{Call as Op2, Fake as PolicyFake};
+use jdv_platform_win::sas_policy::{Call as Op2, FakeSasPolicy};
 use jdv_platform_win::scm::allowed;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -31,7 +31,7 @@ const STOP_PENDING: u32 = 3;
 /// A good host but for its fault: `jdvd` is installed and obeys a stop and a start at once, a started
 /// [`TEMP`] entry stops with the bad flag's exit codes, and the console session is 1. Its log has each agent's
 /// launch and kill, in their order, with the time of each; then the hung agent's write end, until its kill.
-struct Fake(
+struct FakeHost(
     Mutex<HashMap<String, State>>,
     Fault,
     Arc<Mutex<Log>>,
@@ -70,7 +70,7 @@ struct Script {
     desktop: Mutex<Option<&'static str>>,
     screen: Screen,
     /// The policy value the sequence reads and writes, absent if unset; whether a call leaves no Winlogon.
-    policy: std::sync::OnceLock<Arc<PolicyFake>>,
+    policy: std::sync::OnceLock<Arc<FakeSasPolicy>>,
     no_effect: Mutex<bool>,
     /// A real agent whose `ready` lists no H.264 (no OpenH264).
     no_h264: Mutex<bool>,
@@ -99,7 +99,7 @@ fn staged_as(name: &str, password: &[u8]) -> Option<Staged> {
 type State = (u32, (u32, u32));
 type Log = Vec<(String, Instant)>;
 
-impl Fake {
+impl FakeHost {
     fn log(&self, what: String) {
         self.2.lock().unwrap().push((what, Instant::now()));
     }
@@ -110,11 +110,11 @@ type Screen = Arc<Mutex<Option<io::PipeWriter>>>;
 
 /// The agent writes the message `name` of its table with `body`.
 fn says(screen: &Screen, name: &str, body: &[u8]) {
-    let t = local::AGENT_TO_JDVD
+    let t = local_channel::AGENT_TO_JDVD
         .iter()
         .find(|t| t.name == name)
         .unwrap();
-    let msg = local::encode_message(t.id, t.channel, t.cbor, body);
+    let msg = local_channel::encode_message(t.id, t.channel, t.cbor, body);
     if let Some(w) = screen.lock().unwrap().as_mut() {
         w.write_all(&msg).unwrap();
     }
@@ -154,7 +154,7 @@ impl Write for Agent {
         let (screen, desktop) = (&self.0.screen, |name: &str| {
             InputDesktop { name: name.into() }.encode()
         });
-        if h.message_type == 0x7F01 {
+        if h.message_type == local_channel::message_type::START {
             let epoch = Start::decode(body).unwrap().epoch;
             says(screen, "input_desktop", &desktop("Before"));
             says(screen, "started", &Started { epoch }.encode());
@@ -162,7 +162,7 @@ impl Write for Agent {
             says(screen, "input_desktop", &desktop(first));
         }
         let state = |flags| *self.0.state.lock().unwrap() = Some(Ok(Console::read(USER, flags)));
-        if h.message_type == 0x7F0C {
+        if h.message_type == local_channel::message_type::LOCK {
             let (waited_ms, code) = (0, 5);
             let reply = match *self.0.refused.lock().unwrap() {
                 true => LockResult::Refused { waited_ms, code },
@@ -173,7 +173,7 @@ impl Write for Agent {
                 state(0);
             }
         }
-        if h.message_type == crate::input::KEY {
+        if h.message_type == message_type::KEY {
             let key = jdv_proto::input::Key::decode(body).unwrap();
             if (key.code, key.pressed) == ("Enter", true) && !*self.0.stays_locked.lock().unwrap() {
                 state(1);
@@ -201,7 +201,7 @@ impl Drop for Agent {
     }
 }
 
-impl Host for Fake {
+impl Host for FakeHost {
     fn service(&self, name: &str) -> io::Result<Entry> {
         let entries = self.0.lock().unwrap();
         let kept =
@@ -332,7 +332,7 @@ impl Host for Fake {
         says(
             &screen,
             "ready",
-            &local::Ready {
+            &local_channel::Ready {
                 proto,
                 codecs,
                 audio,
@@ -343,7 +343,7 @@ impl Host for Fake {
         says(
             &screen,
             "layout_report",
-            &local::LayoutReport { monitors }.encode(),
+            &local_channel::LayoutReport { monitors }.encode(),
         );
         let (log, theirs) = (self.2.clone(), screen.clone());
         let kill: Kill = Box::new(move || {
@@ -365,7 +365,7 @@ impl Host for Fake {
         let policy = self
             .4
             .policy
-            .get_or_init(|| Arc::new(PolicyFake::new(Policy::Absent)));
+            .get_or_init(|| Arc::new(FakeSasPolicy::new(Policy::Absent)));
         let service = Some(jdv_platform_win_setup::names::SERVICE_NAME);
         Seams::new(Arc::new(call), policy.clone(), service)
     }
@@ -377,7 +377,7 @@ impl Host for Fake {
         let policy = self
             .4
             .policy
-            .get_or_init(|| Arc::new(PolicyFake::new(Policy::Absent)));
+            .get_or_init(|| Arc::new(FakeSasPolicy::new(Policy::Absent)));
         let _ = jdv_platform_win::sas_guard::recover(
             policy.as_ref(),
             jdv_platform_win_setup::names::SERVICE_NAME,
@@ -463,10 +463,10 @@ impl Host for Fake {
 }
 
 /// A host with `fault`, and the account [`USER`] staged with [`PASSWORD`].
-fn host(fault: Fault) -> Arc<Fake> {
+fn host(fault: Fault) -> Arc<FakeHost> {
     let installed = HashMap::from([(NAME.to_owned(), (RUNNING, (0, 0)))]);
     let staged = Mutex::new(staged_as(USER, PASSWORD));
-    Arc::new(Fake(
+    Arc::new(FakeHost(
         Mutex::new(installed),
         fault,
         Arc::default(),
@@ -494,17 +494,21 @@ fn ran(fault: Fault) -> (Vec<String>, (String, u32)) {
     ran_on(&host(fault))
 }
 
-fn ran_on(host: &Arc<Fake>) -> (Vec<String>, (String, u32)) {
+fn ran_on(host: &Arc<FakeHost>) -> (Vec<String>, (String, u32)) {
     ran_run(host, Run::Default)
 }
 
 /// [`ran_on`] for the run `which`.
-fn ran_run(host: &Arc<Fake>, which: Run) -> (Vec<String>, (String, u32)) {
+fn ran_run(host: &Arc<FakeHost>, which: Run) -> (Vec<String>, (String, u32)) {
     ran_only(host, which, None)
 }
 
 /// [`ran_run`] with `--only`'s lines.
-fn ran_only(host: &Arc<Fake>, which: Run, chosen: Option<&[&str]>) -> (Vec<String>, (String, u32)) {
+fn ran_only(
+    host: &Arc<FakeHost>,
+    which: Run,
+    chosen: Option<&[&str]>,
+) -> (Vec<String>, (String, u32)) {
     let report = run(host, which, chosen, Duration::from_millis(40), &mut |_| {});
     // Whatever went wrong, the temporary entry is gone and `jdvd` runs.
     let left: Vec<(String, State)> = host.0.lock().unwrap().clone().into_iter().collect();
@@ -599,7 +603,7 @@ fn a_check_that_hangs_is_cut_at_its_bound_and_fails() {
 }
 
 /// What the host's log says happened, without the times.
-fn said(host: &Fake) -> Vec<String> {
+fn said(host: &FakeHost) -> Vec<String> {
     host.2
         .lock()
         .unwrap()
@@ -828,7 +832,10 @@ fn every_agent_is_killed_once() {
 }
 
 /// A run on a good host whose staged account is `staged` and whose right password gets `right`.
-fn signed(staged: Option<Staged>, right: Option<Why>) -> (Vec<String>, (String, u32), Arc<Fake>) {
+fn signed(
+    staged: Option<Staged>,
+    right: Option<Why>,
+) -> (Vec<String>, (String, u32), Arc<FakeHost>) {
     let host = host(Fault::None);
     *host.4.staged.lock().unwrap() = staged;
     *host.4.right.lock().unwrap() = right;
@@ -992,7 +999,7 @@ fn signout_above_30_s_fails() {
 
 #[test]
 fn no_client_no_user_or_no_flag_makes_session_signout_not_run() {
-    let not_run = |set: &dyn Fn(&Fake), why: &str| {
+    let not_run = |set: &dyn Fn(&FakeHost), why: &str| {
         let host = host(Fault::None);
         set(&host);
         let (lines, verdicts) = ran_on(&host);
@@ -1001,15 +1008,15 @@ fn no_client_no_user_or_no_flag_makes_session_signout_not_run() {
         assert_eq!(lines[at("session-signout")], want);
         assert!(host.4.clock.2.lock().unwrap().is_none(), "no sign-out");
     };
-    let no_client = |h: &Fake| *h.4.client.lock().unwrap() = None;
+    let no_client = |h: &FakeHost| *h.4.client.lock().unwrap() = None;
     not_run(
         &no_client,
         "no agent in console session 1: no client attached",
     );
-    let no_user = |h: &Fake| *h.4.refuse.1.lock().unwrap() = true;
+    let no_user = |h: &FakeHost| *h.4.refuse.1.lock().unwrap() = true;
     not_run(&no_user, "no user signed in at the console");
     // An admin's run on a host with a real user at the console loses nobody's work.
-    let no_flag = |h: &Fake| *h.4.refuse.0.lock().unwrap() = true;
+    let no_flag = |h: &FakeHost| *h.4.refuse.0.lock().unwrap() = true;
     not_run(&no_flag, "sign-out not allowed (--selftest-signout)");
 }
 
@@ -1363,12 +1370,12 @@ fn an_unknown_desktop_name_fails_console_state() {
 }
 
 /// The `sas` line on `host`, at 200 ms to the second, so that `sas_plan`'s 2 s `CONFIRM` fits inside its bound.
-fn sas_line(host: &Arc<Fake>) -> String {
+fn sas_line(host: &Arc<FakeHost>) -> String {
     line_at(host, "sas", 200)
 }
 
 /// The secure run's line `name` alone on `host`, at `ms` to the second.
-fn line_at(host: &Arc<Fake>, name: &str, ms: u64) -> String {
+fn line_at(host: &Arc<FakeHost>, name: &str, ms: u64) -> String {
     let unit = Duration::from_millis(ms);
     let report = run(host, Run::Secure, Some(&[name]), unit, &mut |_| {});
     report.lines()[0].to_string()
@@ -1399,7 +1406,7 @@ fn a_value_left_behind_fails_sas() {
     assert!(after(&good, "send", "key Escape down") >= Duration::from_millis(200) * SETTLE);
     // A delete that fails leaves the 3 written.
     let left = host(Fault::None);
-    let policy = PolicyFake::new(Policy::Absent).failing(Op2::Delete, 5);
+    let policy = FakeSasPolicy::new(Policy::Absent).failing(Op2::Delete, 5);
     assert!(left.4.policy.set(Arc::new(policy)).is_ok());
     let line = sas_line(&left);
     let left = (
@@ -1465,9 +1472,9 @@ fn an_input_desktop_before_started_is_dropped() {
 /// a `not-run`.
 #[test]
 fn a_failed_sas_recovers_the_marker_before_the_exit() {
-    let recovered = |host: &Arc<Fake>| said(host).contains(&"recover".to_owned());
+    let recovered = |host: &Arc<FakeHost>| said(host).contains(&"recover".to_owned());
     let left = host(Fault::None);
-    let policy = PolicyFake::new(Policy::Absent).failing(Op2::Delete, 5);
+    let policy = FakeSasPolicy::new(Policy::Absent).failing(Op2::Delete, 5);
     assert!(left.4.policy.set(Arc::new(policy)).is_ok());
     assert!(sas_line(&left).starts_with("SELFTEST sas FAIL confirmed"));
     assert!(recovered(&left));
@@ -1490,7 +1497,7 @@ mod lock_and_unlock {
     use super::*;
 
     /// A console signed in and locked, a typeable password staged, and `DisableCAD` as `cad`.
-    fn locked_host(cad: Option<u32>) -> Arc<Fake> {
+    fn locked_host(cad: Option<u32>) -> Arc<FakeHost> {
         let host = host(Fault::None);
         *host.4.state.lock().unwrap() = Some(Ok(Console::read(USER, 0)));
         *host.4.staged.lock().unwrap() = staged_as(USER, b"pw6789");
@@ -1580,7 +1587,7 @@ mod lock_and_unlock {
 
     #[test]
     fn the_sequence_is_sent_only_when_required() {
-        let sends = |host: &Arc<Fake>| said(host).iter().filter(|w| *w == "send").count();
+        let sends = |host: &Arc<FakeHost>| said(host).iter().filter(|w| *w == "send").count();
         let off = locked_host(Some(1));
         assert!(line_at(&off, "unlock", 40).starts_with("SELFTEST unlock PASS unlocked "));
         let required = locked_host(None);
@@ -1668,7 +1675,7 @@ mod lock_and_unlock {
 }
 
 /// The time from the host's first record `from` to its first record `to`.
-fn after(host: &Fake, from: &str, to: &str) -> Duration {
+fn after(host: &FakeHost, from: &str, to: &str) -> Duration {
     let log = host.2.lock().unwrap();
     let at = |w: &str| log.iter().find(|(x, _)| x == w).map(|r| r.1).expect(w);
     at(to) - at(from)

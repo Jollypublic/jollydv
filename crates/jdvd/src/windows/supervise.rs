@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use jdv_platform_win::console::{Seen, Tracker};
+use jdv_platform_win::console_tracker::{Seen, Tracker};
 use jdv_platform_win::leave::{Event, Leave};
 use jdv_platform_win::supervisor::{Input, Output, Supervisor};
 use tokio::sync::{Mutex, mpsc, watch};

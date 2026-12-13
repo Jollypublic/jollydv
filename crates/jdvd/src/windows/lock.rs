@@ -8,13 +8,12 @@ use std::sync::Arc;
 use jdv_platform_win::lock_confirm::{Confirm, State};
 use jdv_platform_win::lock_plan::{Console, In, LockState, Owed, cad_required, owed};
 use jdv_platform_win::sas_plan::{Plan, Refusal};
-use jdv_proto::local::{self, LockResult};
+use jdv_proto::channel;
+use jdv_proto::local_channel::message_type::{LOCK, LOCK_RESULT};
+use jdv_proto::local_channel::{self, LockResult};
 use tokio::time::{Instant, sleep_until};
 
 use crate::agent_relay::AgentChannel;
-
-const LOCK: u16 = 0x7F0C;
-const LOCK_RESULT: u16 = 0x7F14;
 
 /// What the decision and the confirmation read, each time anew on the blocking pool.
 pub(crate) trait Reads: Send + Sync + 'static {
@@ -64,7 +63,14 @@ pub(crate) async fn on_leave(
         return Outcome::Go(None);
     };
     log::info!(target: "jdv::sessions", "lock on leave: lock ({})", decided.reason());
-    let _ = ch.send(local::encode_message(LOCK, 0, false, &[])).await;
+    let _ = ch
+        .send(local_channel::encode_message(
+            LOCK,
+            channel::CONTROL,
+            false,
+            &[],
+        ))
+        .await;
     let mut confirm = Confirm::requested(Instant::now().into_std());
     let (mut state, mut waited_ms, mut open) = (State::Pending, None, true);
     tokio::pin!(attach);
@@ -113,9 +119,11 @@ pub(crate) async fn on_leave(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_relay::tests::{msg, read_msg, started};
-    use crate::lifecycle::tests::SHUTDOWN;
+    use crate::agent_relay::tests::{read_msg, started};
     use jdv_platform_win::lock_confirm::{BOUND, Why};
+    use jdv_proto::local_channel::LocalDirection;
+    use jdv_proto::local_channel::message_type::SHUTDOWN;
+    use jdv_proto::testing::local_message;
     use std::sync::Mutex;
     use std::time::Duration;
     use tokio::io::AsyncWriteExt;
@@ -155,7 +163,7 @@ mod tests {
                 LockResult::Refused { waited_ms, code }
             }
         };
-        msg(LOCK_RESULT, &r.encode())
+        local_message(LocalDirection::AgentToJdvd, LOCK_RESULT, &r.encode())
     }
 
     /// One leave with the agent's reply, if any, ready at once: the outcome, the time it took, and the types the

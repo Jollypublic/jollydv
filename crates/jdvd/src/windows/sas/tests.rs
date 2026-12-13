@@ -3,7 +3,7 @@ use std::sync::mpsc;
 
 use jdv_platform_win::probe::{Code, Failure};
 use jdv_platform_win::sas_plan::{Availability, Policy};
-use jdv_platform_win::sas_policy::{Call, Fake};
+use jdv_platform_win::sas_policy::{Call, FakeSasPolicy};
 
 use super::*;
 
@@ -15,7 +15,7 @@ const CAD: [(&str, bool); 3] = [("ControlLeft", true), ("AltLeft", true), ("Dele
 /// A sender with a scripted availability that records the policy value at each send, held at `gate` if set.
 pub(crate) struct Sender {
     library: Availability,
-    policy: Arc<Fake>,
+    policy: Arc<FakeSasPolicy>,
     at_send: Mutex<Vec<Policy>>,
     gate: Mutex<Option<mpsc::Receiver<()>>>,
 }
@@ -48,7 +48,7 @@ impl Sender {
 }
 
 pub(crate) fn seams(
-    p: Fake,
+    p: FakeSasPolicy,
     svc: Option<&'static str>,
     library: Availability,
 ) -> (Arc<Seams>, Arc<Sender>) {
@@ -106,7 +106,7 @@ async fn fire(seq: &mut Sequence) -> Answer {
 
 #[tokio::test(start_paused = true)]
 async fn ctrl_alt_delete_calls_once() {
-    let (seams, sender) = seams(Fake::new(Policy::Value(1)), SVC, PRESENT);
+    let (seams, sender) = seams(FakeSasPolicy::new(Policy::Value(1)), SVC, PRESENT);
     let mut seq = Sequence::new(seams);
     assert_eq!(fire(&mut seq).await, Ok(()));
     let rest = [("Delete", true), ("Delete", false), ("AltLeft", false)];
@@ -118,7 +118,7 @@ async fn ctrl_alt_delete_calls_once() {
 
 #[tokio::test(start_paused = true)]
 async fn an_absent_value_is_written_then_deleted() {
-    let (seams, sender) = seams(Fake::new(Policy::Absent), SVC, PRESENT);
+    let (seams, sender) = seams(FakeSasPolicy::new(Policy::Absent), SVC, PRESENT);
     assert_eq!(fire(&mut Sequence::new(seams)).await, Ok(()));
     assert_eq!(*sender.at_send.lock().unwrap(), [Policy::Value(3)]);
     let (svc, p) = (|| "svc".to_owned(), &sender.policy);
@@ -130,7 +130,7 @@ async fn an_absent_value_is_written_then_deleted() {
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_write_reports_policy() {
-    let fake = Fake::new(Policy::Absent).failing(Call::Write(3), 5);
+    let fake = FakeSasPolicy::new(Policy::Absent).failing(Call::Write(3), 5);
     let (seams, sender) = seams(fake, SVC, PRESENT);
     let mut seq = Sequence::new(seams);
     keys(&mut seq, &CAD);
@@ -146,7 +146,7 @@ async fn no_library_and_foreground_are_unavailable() {
         code,
     });
     for (svc, library) in [(SVC, missing), (None, PRESENT)] {
-        let (seams, sender) = seams(Fake::new(Policy::Absent), svc, library);
+        let (seams, sender) = seams(FakeSasPolicy::new(Policy::Absent), svc, library);
         let answer = fire(&mut Sequence::new(seams)).await;
         assert_eq!(answer, Err(SasOutcome::Unavailable));
         assert_eq!(
@@ -158,7 +158,7 @@ async fn no_library_and_foreground_are_unavailable() {
 
 #[tokio::test(start_paused = true)]
 async fn a_second_trigger_is_dropped() {
-    let (seams, sender) = seams(Fake::new(Policy::Value(1)), SVC, PRESENT);
+    let (seams, sender) = seams(FakeSasPolicy::new(Policy::Value(1)), SVC, PRESENT);
     let (mut seq, go) = (Sequence::new(seams.clone()), sender.gated());
     let again = [("Delete", false), ("Delete", true)];
     assert_eq!(keys(&mut seq, &CAD), [true, true, false]);
@@ -186,7 +186,7 @@ async fn a_second_trigger_is_dropped() {
 
 #[tokio::test(start_paused = true)]
 async fn a_winlogon_report_confirms() {
-    let (seams, _) = seams(Fake::new(Policy::Value(3)), SVC, PRESENT);
+    let (seams, _) = seams(FakeSasPolicy::new(Policy::Value(3)), SVC, PRESENT);
     let (mut seq, t0) = (Sequence::new(seams), Instant::now());
     // No desktop reported yet: no switch can be observed.
     keys_at(&mut seq, &CAD, t0);
@@ -209,7 +209,7 @@ async fn a_winlogon_report_confirms() {
 
 #[tokio::test(start_paused = true)]
 async fn a_stop_waits_for_the_sequence() {
-    let (seams, sender) = seams(Fake::new(Policy::Value(1)), SVC, PRESENT);
+    let (seams, sender) = seams(FakeSasPolicy::new(Policy::Value(1)), SVC, PRESENT);
     let go = sender.gated();
     keys(&mut Sequence::new(seams.clone()), &CAD);
     std::thread::spawn(move || {
@@ -222,7 +222,7 @@ async fn a_stop_waits_for_the_sequence() {
 
 #[tokio::test(start_paused = true)]
 async fn a_marker_is_recovered_before_the_bind() {
-    let fake = Fake::new(Policy::Value(3)).with_marker("svc");
+    let fake = FakeSasPolicy::new(Policy::Value(3)).with_marker("svc");
     let (seams, sender) = seams(fake, SVC, PRESENT);
     let p = sender.policy.clone();
     let bind = async move { (p.policy(), p.marked("svc")) };
@@ -231,7 +231,7 @@ async fn a_marker_is_recovered_before_the_bind() {
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_delete_is_tried_again() {
-    let fake = Fake::new(Policy::Absent).failing(Call::Delete, 5);
+    let fake = FakeSasPolicy::new(Policy::Absent).failing(Call::Delete, 5);
     let (seams, sender) = seams(fake, SVC, PRESENT);
     let (mut seq, p) = (Sequence::new(seams.clone()), sender.policy.clone());
     assert_eq!(fire(&mut seq).await, Ok(()));
@@ -244,7 +244,7 @@ async fn a_failed_delete_is_tried_again() {
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_delete_is_tried_again_at_the_stop() {
-    let fake = Fake::new(Policy::Absent).failing(Call::Delete, 5);
+    let fake = FakeSasPolicy::new(Policy::Absent).failing(Call::Delete, 5);
     let (seams, sender) = seams(fake, SVC, PRESENT);
     let mut seq = Sequence::new(seams.clone());
     serve(seams.clone(), async {
@@ -259,7 +259,7 @@ async fn a_failed_delete_is_tried_again_at_the_stop() {
 
 #[tokio::test(start_paused = true)]
 async fn a_winlogon_report_during_the_call_confirms() {
-    let (seams, sender) = seams(Fake::new(Policy::Value(1)), SVC, PRESENT);
+    let (seams, sender) = seams(FakeSasPolicy::new(Policy::Value(1)), SVC, PRESENT);
     let (mut seq, t0, go) = (Sequence::new(seams), Instant::now(), sender.gated());
     assert_eq!(seq.on_desktop("Default", t0), None);
     keys_at(&mut seq, &CAD, t0);
@@ -274,7 +274,7 @@ async fn a_winlogon_report_during_the_call_confirms() {
 
 #[tokio::test(start_paused = true)]
 async fn a_new_epoch_forgets_the_last_agents_desktop() {
-    let (seams, _) = seams(Fake::new(Policy::Value(1)), SVC, PRESENT);
+    let (seams, _) = seams(FakeSasPolicy::new(Policy::Value(1)), SVC, PRESENT);
     let (mut seq, t0) = (Sequence::new(seams), Instant::now());
     assert_eq!(seq.on_desktop("Default", t0), None);
     seq.on_epoch();
@@ -286,7 +286,7 @@ async fn a_new_epoch_forgets_the_last_agents_desktop() {
 /// neither polls for it nor takes it as the answer to a fire it never made.
 #[tokio::test]
 async fn a_task_another_sequence_left_is_not_taken() {
-    let (seams, sender) = seams(Fake::new(Policy::Value(1)), SVC, PRESENT);
+    let (seams, sender) = seams(FakeSasPolicy::new(Policy::Value(1)), SVC, PRESENT);
     let mut left = Sequence::new(seams.clone());
     keys(&mut left, &CAD);
     let ended = |s: &Seams| {
