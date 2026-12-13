@@ -6,10 +6,6 @@
 //! is counted. A reservation counts against the limit until [`Reservation::failed`] makes it a failure or
 //! [`Reservation::succeeded`] releases it; one dropped unsettled (a cancelled request, a panic) is a failure dated at
 //! its own check. Each reservation holds the budget, so its `Drop` reaches it.
-#![cfg_attr(
-    not(any(test, unix)),
-    expect(dead_code, reason = "used by `sign_in::Router` on Linux only")
-)]
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,6 +13,8 @@ use std::time::{Duration, Instant};
 use crate::sign_in::lock;
 
 pub(crate) mod hashed_buckets;
+#[cfg(any(windows, test))]
+pub(crate) mod named_keys;
 
 /// The wait while reservations alone fill a budget, with no failure recorded: one of them settles soon.
 pub(crate) const RESERVED_WAIT: Duration = Duration::from_secs(1);
@@ -77,9 +75,19 @@ impl Count {
     pub(crate) fn release(&mut self) {
         self.reservations = self.reservations.saturating_sub(1);
     }
+
+    /// No reservation, and no failure in the whole `window` before `now`: the policy may drop the key.
+    #[cfg(any(windows, test))]
+    pub(crate) fn idle(&self, now: Instant, window: Duration) -> bool {
+        self.reservations == 0
+            && self
+                .last
+                .is_none_or(|last| now.saturating_duration_since(last) >= window)
+    }
 }
 
-/// Where a budget keeps its counts, and the limit a check meets: [`hashed_buckets::HashedBuckets`].
+/// Where a budget keeps its counts, and the limit a check meets: [`hashed_buckets::HashedBuckets`], or the Windows
+/// sign-in's `named_keys::NamedKeys`.
 pub(crate) trait BudgetPolicy {
     /// What a check is asked with.
     type Ask<'a>;

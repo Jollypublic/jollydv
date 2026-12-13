@@ -1,4 +1,5 @@
 use super::hashed_buckets::{HashedBuckets, LIMIT};
+use super::named_keys::NamedKeys;
 use super::*;
 use jdv_platform_win::budget_table::{Budget, Reservation as Old, Verdict};
 use jdv_platform_win::lockout_policy::Policy;
@@ -27,7 +28,7 @@ fn script(seed: u64, len: usize, in_flight: usize) -> Vec<(usize, Duration, u64)
         } else {
             held.saturating_sub(1)
         };
-        steps.push((next(64) as usize, after, kind));
+        steps.push((next(1 << 16) as usize, after, kind));
     }
     steps
 }
@@ -94,5 +95,64 @@ fn hashed_buckets_answer_as_the_windows_table_did_under_their_limit() {
         );
         assert!(before.iter().flatten().count() > 50, "{seed}");
         assert_eq!(answers, before, "{seed}");
+    }
+}
+
+/// The Windows table's answer to a check, a reservation or the wait.
+fn table(was: &Budget, name: &str, local: bool, now: Instant) -> Result<Old, Duration> {
+    match was.check(name, local, now) {
+        Verdict::Allow(r) => Ok(r),
+        Verdict::Refuse { retry_after } => Err(retry_after),
+    }
+}
+
+/// `NamedKeys` answers every check of a scripted run as the Windows table did: under each kind of policy, for local
+/// names and others, past its 1,024 names, and across a change of policy.
+#[test]
+fn named_keys_answer_as_the_windows_table_did() {
+    let host = |threshold, mins: u64| Policy::Host {
+        threshold,
+        window: Duration::from_secs(mins * 60),
+    };
+    let fixed = (2, Duration::from_secs(15 * 60));
+    for policy in [host(4, 10), Policy::None, Policy::Unreadable] {
+        // Six names, then 1,500 names checked a thousand times as often, which fill the table.
+        for (seed, names, faster) in [(1, 6, 1), (2, 1500, 1000)] {
+            let mut steps = script(seed, 8000, 12);
+            steps.iter_mut().for_each(|step| step.1 /= faster);
+            let at = (&steps[..], Instant::now(), names);
+            let (new, was) = (
+                FailureBudget::from(NamedKeys::with_fixed(policy, fixed)),
+                Budget::with_fixed(policy, fixed),
+            );
+            let (name, local) = (|n| format!("u{n}"), |n| n % 3 != 0);
+            let (mut a, mut b) = (0, 0);
+            let answers = run(
+                at,
+                |n, now| {
+                    a += 1;
+                    if a == 2000 {
+                        new.set_policy(host(3, 5));
+                    }
+                    new.check((&name(n), local(n)), now)
+                },
+                Reservation::failed,
+                Reservation::succeeded,
+            );
+            let before = run(
+                at,
+                |n, now| {
+                    b += 1;
+                    if b == 2000 {
+                        was.set_policy(host(3, 5));
+                    }
+                    table(&was, &name(n), local(n), now)
+                },
+                Old::failed,
+                Old::succeeded,
+            );
+            assert!(before.iter().flatten().count() > 50, "{policy:?} {seed}");
+            assert_eq!(answers, before, "{policy:?} {seed}");
+        }
     }
 }

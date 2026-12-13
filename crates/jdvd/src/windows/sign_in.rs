@@ -12,7 +12,7 @@
 //! [`Signin::recheck`] is that re-check: by the record's SID, through the `Policy` seam, with `membership`'s
 //! `recheck`; the console host's attach runs it on the blocking pool in the name lookup's place.
 //!
-//! The failure budget runs first, before the per-user limiter and any Windows call: `Budget::check` with the parsed
+//! The failure budget runs first, before the per-user limiter and any Windows call: `NamedKeys`' check with the parsed
 //! name's key, the typed name's form saying whether it is local. The host's lockout policy is read
 //! through the `Policy` seam at the first sign-in and again at the first one 15 minutes after the last read, any
 //! failure being `Unreadable`. A spent budget is the limiter's 429 with `Retry-After` in whole seconds rounded up.
@@ -27,9 +27,8 @@ use std::time::{Duration, Instant};
 use http::StatusCode as S;
 use http::header::RETRY_AFTER;
 use jdv_platform_win::account::{self, Account, NameError};
-use jdv_platform_win::budget;
-use jdv_platform_win::budget_table::{Budget, Reservation, Verdict};
 use jdv_platform_win::domain::{Domain, is_local};
+use jdv_platform_win::lockout_policy;
 use jdv_platform_win::logon::{Logon, Password};
 use jdv_platform_win::membership::{
     ADMINISTRATORS, Decision, Lookup, Recheck, Sid, decide, member, recheck,
@@ -37,7 +36,9 @@ use jdv_platform_win::membership::{
 use jdv_platform_win::policy::Policy;
 use zeroize::Zeroizing;
 
-use crate::login::{
+use crate::failure_budget::named_keys::NamedKeys;
+use crate::failure_budget::{FailureBudget, Reservation};
+use crate::sign_in::{
     AUDIT, Resp, Router, error, lock, log_refused, now, pad, token_reply, user_field,
 };
 use crate::tokens::WinAccount;
@@ -59,7 +60,7 @@ pub(crate) struct Signin {
 }
 
 impl Signin {
-    /// `fixed` is the configured budget (failures, window) that replaces [`budget::FIXED`].
+    /// `fixed` is the configured budget (failures, window) that replaces [`lockout_policy::FIXED`].
     pub(crate) fn new(
         logon: Arc<dyn Logon + Send + Sync>,
         domain: Arc<dyn Domain + Send + Sync>,
@@ -68,8 +69,8 @@ impl Signin {
         fixed: (u32, Duration),
     ) -> Self {
         let domain = Arc::new(HostDomain(domain, Mutex::default()));
-        let table = Budget::with_fixed(budget::Policy::Unreadable, fixed);
-        let budget = Arc::new(Lockout(table, Mutex::default()));
+        let keys = NamedKeys::with_fixed(lockout_policy::Policy::Unreadable, fixed);
+        let budget = Arc::new(Lockout(keys.into(), Mutex::default()));
         Self {
             logon,
             domain,
@@ -80,16 +81,13 @@ impl Signin {
     }
 
     /// The budget's check for `key`, after the policy's read if one is due: a reservation, or the wait.
-    async fn reserve(&self, key: &str, local: bool) -> Result<Reservation, Duration> {
+    async fn reserve(&self, key: &str, local: bool) -> Result<Reservation<NamedKeys>, Duration> {
         if self.budget.due(now()) {
             let (budget, policy, at) = (Arc::clone(&self.budget), Arc::clone(&self.policy), now());
             // A read that panicked leaves the last policy in place, and is due again.
             let _ = tokio::task::spawn_blocking(move || budget.read(&*policy, at)).await;
         }
-        match self.budget.0.check(key, local, now()) {
-            Verdict::Allow(reservation) => Ok(reservation),
-            Verdict::Refuse { retry_after } => Err(retry_after),
-        }
+        self.budget.0.check((key, local), now())
     }
 
     /// The real check, one for the process, which `/login` and the attaches share.
@@ -106,14 +104,14 @@ impl Signin {
         if computer.is_empty() {
             log::warn!("COMPUTERNAME is unset: a name typed as HOST\\user is not taken as local");
         }
-        let domain = Arc::new(jdv_platform_win::domain::Win32);
-        let policy = Arc::new(jdv_platform_win::policy::Win32);
+        let domain = Arc::new(jdv_platform_win::domain::Win32Domain);
+        let policy = Arc::new(jdv_platform_win::policy::Win32Policy);
         Self::new(
-            Arc::new(jdv_platform_win::logon::Win32),
+            Arc::new(jdv_platform_win::logon::Win32Logon),
             domain,
             policy,
             computer,
-            budget::FIXED,
+            lockout_policy::FIXED,
         )
     }
 
@@ -167,7 +165,7 @@ impl HostDomain {
 }
 
 /// The failure budget, and when the host's lockout policy was last read into it.
-struct Lockout(Budget, Mutex<Option<Instant>>);
+struct Lockout(FailureBudget<NamedKeys>, Mutex<Option<Instant>>);
 
 impl Lockout {
     fn due(&self, now: Instant) -> bool {
@@ -182,13 +180,13 @@ impl Lockout {
             return;
         }
         let read = match policy.lockout() {
-            Ok(Some((threshold, window))) => budget::Policy::Host { threshold, window },
-            Ok(None) => budget::Policy::None,
+            Ok(Some((threshold, window))) => lockout_policy::Policy::Host { threshold, window },
+            Ok(None) => lockout_policy::Policy::None,
             Err(code) => {
                 log::warn!(
                     "the lockout policy's read failed: code={code}; the fixed budget applies"
                 );
-                budget::Policy::Unreadable
+                lockout_policy::Policy::Unreadable
             }
         };
         self.0.set_policy(read);
