@@ -159,9 +159,8 @@ mod win32 {
         use std::path::PathBuf;
         use std::process::Command;
 
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
-
         use super::*;
+        use crate::eventlog::handles;
         use crate::membership::Sid;
         use crate::trusted::Kind::{Directory, File};
         use crate::trusted::Refused::{Grants, NotFile, ReparsePoint};
@@ -337,14 +336,6 @@ mod win32 {
                 assert_eq!(Win32Trusted.facts(&path), Err(code), "{path:?}");
                 assert_eq!(Win32Trusted.read(&path, 64), Err(code), "{path:?}");
             }
-        }
-
-        fn handles() -> u32 {
-            let mut count = 0;
-            // SAFETY: the pseudo-handle needs no closing; `count` is a live u32 the call writes.
-            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }
-                .expect("handle count");
-            count
         }
 
         #[test]

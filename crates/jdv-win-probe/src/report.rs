@@ -1,70 +1,15 @@
-//! The probe's line grammar and its summary and exit codes.
+//! The probe's lines, and its summary and exit codes.
+//!
+//! A line is `jdv_platform_win::line_grammar`'s with the word `PROBE`.
 
 use Verdict::{Fail, Pass};
-use std::fmt;
-
-/// A check's verdict.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    Pass,
-    Fail,
-}
+use jdv_platform_win::line_grammar::ProbeWord;
+pub use jdv_platform_win::line_grammar::Verdict;
+#[cfg(test)]
+pub use jdv_platform_win::line_grammar::sanitise;
 
 /// One `PROBE <name> PASS|FAIL <detail>` line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Line {
-    pub name: String,
-    pub verdict: Verdict,
-    pub detail: String,
-}
-
-impl Line {
-    /// A line, or `None` if `name` is outside `[a-z0-9.-]{1,40}`; the detail is `sanitise`d.
-    pub fn new(name: &str, verdict: Verdict, detail: &str) -> Option<Line> {
-        let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-';
-        let valid = (1..=40).contains(&name.len()) && name.bytes().all(ok);
-        valid.then(|| Line {
-            name: name.to_owned(),
-            verdict,
-            detail: sanitise(detail),
-        })
-    }
-
-    /// The inverse of `Display`: `None` for anything that isn't a line `new` could have made.
-    pub fn parse(text: &str) -> Option<Line> {
-        let (name, rest) = text.strip_prefix("PROBE ")?.split_once(' ')?;
-        let (verdict, detail) = match rest.split_once(' ')? {
-            ("PASS", detail) => (Verdict::Pass, detail),
-            ("FAIL", detail) => (Verdict::Fail, detail),
-            _ => return None,
-        };
-        Line::new(name, verdict, detail).filter(|line| line.detail == detail)
-    }
-}
-
-impl fmt::Display for Line {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let verdict = if self.verdict == Pass { "PASS" } else { "FAIL" };
-        write!(f, "PROBE {} {verdict} {}", self.name, self.detail)
-    }
-}
-
-/// `detail` as printable ASCII: each control character a space, each other non-ASCII character
-/// `?`, and over 160 characters cut to 160 ending `...`.
-pub fn sanitise(detail: &str) -> String {
-    let printable = |c: char| match c {
-        c if c.is_control() => ' ',
-        c if !c.is_ascii() => '?',
-        c => c,
-    };
-    let mut out: String = detail.chars().map(printable).collect();
-    // Every character is ASCII now, so bytes and characters agree.
-    if out.len() > 160 {
-        out.truncate(157);
-        out.push_str("...");
-    }
-    out
-}
+pub type Line = jdv_platform_win::line_grammar::Line<ProbeWord>;
 
 /// The count of the lines before the summary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

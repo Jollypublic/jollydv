@@ -63,6 +63,16 @@ impl EventLog for FakeEventLog {
 #[cfg(windows)]
 pub use win32::{Win32EventLog, Win32EventLog as Win32};
 
+/// This process's open handles, for the tests that check a call leaves none behind.
+#[cfg(all(test, windows))]
+pub(crate) fn handles() -> u32 {
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+    let mut count = 0;
+    // SAFETY: the pseudo-handle needs no closing; `count` is a live u32 the call writes.
+    unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }.expect("handle count");
+    count
+}
+
 #[cfg(windows)]
 mod win32 {
     use std::iter::once;
@@ -118,20 +128,11 @@ mod win32 {
         use std::process::Command;
         use std::sync::{Mutex, PoisonError};
 
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
-
         use super::*;
+        use crate::eventlog::handles;
 
         /// The two tests write under the same source, so the read-back's newest event is its own.
         static WRITES: Mutex<()> = Mutex::new(());
-
-        fn handles() -> u32 {
-            let mut count = 0;
-            // SAFETY: the pseudo-handle needs no closing; `count` is a live u32 the call writes.
-            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }
-                .expect("handle count");
-            count
-        }
 
         /// The newest event of source `jdvd` in the Application log: its ID and its first property, read by
         /// System32's PowerShell. `-FilterXPath`, since `-ProviderName` can fail for an unregistered source.

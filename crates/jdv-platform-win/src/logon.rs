@@ -254,21 +254,12 @@ mod win32 {
 
     #[cfg(test)]
     mod tests {
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
-
         use super::*;
         use crate::account::parse;
+        use crate::eventlog::handles;
 
         /// A local name no host has.
         const NOBODY: &str = "jdv-no-such-user-020";
-
-        fn handles() -> u32 {
-            let mut count = 0;
-            // SAFETY: the pseudo-handle needs no closing; `count` is a live u32 the call writes.
-            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }
-                .expect("handle count");
-            count
-        }
 
         #[test]
         fn an_unknown_user_returns_1326_and_zeroes_the_password() {
