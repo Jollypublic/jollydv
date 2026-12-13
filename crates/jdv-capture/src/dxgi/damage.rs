@@ -1,27 +1,28 @@
 //! Damage from a frame's metadata. No OS call:
 //! the Win32 frame reader (`frame`) copies Desktop Duplication's frame info, move rectangles and dirty
-//! rectangles into the plain types here, and `damage` turns them into the crate's `Rect`s.
+//! rectangles into the plain types here, and `damage` turns them into the crate's `DamageRect`s.
 
-use crate::Rect;
+use crate::DamageRect;
 
 /// Protocol §5's region count: more rectangles than this become one full-frame rectangle.
 pub const MAX_RECTS: usize = 256;
 
 /// A Win32 `RECT`: right and bottom are exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RectI32 {
+pub struct Win32Rect {
     pub left: i32,
     pub top: i32,
     pub right: i32,
     pub bottom: i32,
 }
+pub use Win32Rect as RectI32;
 
 /// A `DXGI_OUTDUPL_MOVE_RECT`: the pixels at `source` (top-left) moved to `destination`, which
 /// gives the size of both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Move {
     pub source: (i32, i32),
-    pub destination: RectI32,
+    pub destination: Win32Rect,
 }
 
 /// The fields of `DXGI_OUTDUPL_FRAME_INFO` that damage reads.
@@ -46,11 +47,11 @@ pub fn pending(first: bool, info: &Info) -> bool {
 pub fn damage(
     info: &Info,
     moves: &[Move],
-    dirty: &[RectI32],
+    dirty: &[Win32Rect],
     w: u16,
     h: u16,
     first: bool,
-) -> Vec<Rect> {
+) -> Vec<DamageRect> {
     let full = || {
         clip(i64::MIN, i64::MIN, i64::MAX, i64::MAX, w, h)
             .into_iter()
@@ -62,7 +63,7 @@ pub fn damage(
     if first {
         return full();
     }
-    let edges = |r: &RectI32| {
+    let edges = |r: &Win32Rect| {
         (
             i64::from(r.left),
             i64::from(r.top),
@@ -88,7 +89,7 @@ pub fn damage(
 }
 
 /// The part of `[l, r) x [t, b)` inside a `w` x `h` output, or `None` when it is empty.
-fn clip(l: i64, t: i64, r: i64, b: i64, w: u16, h: u16) -> Option<Rect> {
+fn clip(l: i64, t: i64, r: i64, b: i64, w: u16, h: u16) -> Option<DamageRect> {
     let (x0, y0) = (l.max(0), t.max(0));
     let (x1, y1) = (r.min(i64::from(w)), b.min(i64::from(h)));
     if x1 <= x0 || y1 <= y0 {
@@ -96,7 +97,7 @@ fn clip(l: i64, t: i64, r: i64, b: i64, w: u16, h: u16) -> Option<Rect> {
     }
     // Every value is within 0..=w or 0..=h here, so it fits a u16.
     let n = |v: i64| u16::try_from(v).unwrap_or(u16::MAX);
-    Some(Rect {
+    Some(DamageRect {
         x: n(x0),
         y: n(y0),
         w: n(x1 - x0),
@@ -111,7 +112,7 @@ mod tests {
 
     const W: u16 = 1920;
     const H: u16 = 1080;
-    const FULL: Rect = Rect {
+    const FULL: DamageRect = DamageRect {
         x: 0,
         y: 0,
         w: W,
@@ -121,8 +122,8 @@ mod tests {
         last_present_time: 1,
     };
 
-    fn r(left: i32, top: i32, right: i32, bottom: i32) -> RectI32 {
-        RectI32 {
+    fn r(left: i32, top: i32, right: i32, bottom: i32) -> Win32Rect {
+        Win32Rect {
             left,
             top,
             right,
@@ -130,8 +131,8 @@ mod tests {
         }
     }
 
-    fn rect(x: u16, y: u16, w: u16, h: u16) -> Rect {
-        Rect { x, y, w, h }
+    fn rect(x: u16, y: u16, w: u16, h: u16) -> DamageRect {
+        DamageRect { x, y, w, h }
     }
 
     #[test]
@@ -195,13 +196,13 @@ mod tests {
     #[test]
     fn rectangle_257_gives_one_full_rectangle() {
         let row = |n: i32| r(0, n, 10, n + 1);
-        let at_limit: Vec<RectI32> = (0..256).map(row).collect();
+        let at_limit: Vec<Win32Rect> = (0..256).map(row).collect();
         assert_eq!(damage(&PRESENTED, &[], &at_limit, W, H, false).len(), 256);
-        let over: Vec<RectI32> = (0..257).map(row).collect();
+        let over: Vec<Win32Rect> = (0..257).map(row).collect();
         assert_eq!(damage(&PRESENTED, &[], &over, W, H, false), [FULL]);
     }
 
-    fn any_rect() -> impl Strategy<Value = RectI32> {
+    fn any_rect() -> impl Strategy<Value = Win32Rect> {
         (any::<i32>(), any::<i32>(), any::<i32>(), any::<i32>())
             .prop_map(|(a, b, c, d)| r(a, b, c, d))
     }

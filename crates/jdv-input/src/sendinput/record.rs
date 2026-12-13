@@ -1,12 +1,12 @@
 //! Input records. No OS call.
 //!
-//! A [`Record`] is one `INPUT` structure's content, plain: the Win32 sender (`sender::Win32`) copies
+//! A [`Record`] is one `INPUT` structure's content, plain: the Win32 sender (`sender::Win32Sender`) copies
 //! it field for field into `KEYBDINPUT` or `MOUSEINPUT`. The flag values below are this
 //! crate's own, taken from Microsoft's `KEYBDINPUT` and `MOUSEINPUT` pages; the sender's
 //! Windows test pins them to the `windows` crate's.
 
 use super::pointer::{self, VirtualScreen};
-use super::scancode::Key;
+use super::scancode::InjectedKey;
 use jdv_proto::input::WheelMode;
 
 /// `KEYBDINPUT.dwFlags`: the scan code carries the 0xE0 prefix.
@@ -59,7 +59,7 @@ pub enum Record {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Key {
-        key: Key,
+        key: InjectedKey,
         pressed: bool,
     },
     /// A pointer move to `(x, y)` in physical pixels over `screen`.
@@ -88,14 +88,14 @@ pub fn records(event: Event) -> Vec<Record> {
         Event::Key { key, pressed } => {
             let up = if pressed { 0 } else { KEYEVENTF_KEYUP };
             let record = match key {
-                Key::Scan { byte, extended } => Record::Keyboard {
+                InjectedKey::Scan { byte, extended } => Record::Keyboard {
                     vk: 0,
                     scan: u16::from(byte),
                     flags: KEYEVENTF_SCANCODE
                         | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 }
                         | up,
                 },
-                Key::Virtual(vk) => Record::Keyboard {
+                InjectedKey::Virtual(vk) => Record::Keyboard {
                     vk,
                     scan: 0,
                     flags: up,
