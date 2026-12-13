@@ -2,13 +2,15 @@
 //! window, so that a flood of one refusal writes a bounded number of lines.
 //! No I/O: the caller passes `now`, a reading of the monotonic clock in microseconds or an `Instant`.
 
-use crate::rate_window::MonotonicTime;
+use crate::rate_window::MonotonicReading;
 use std::time::Duration;
 
-/// Lines about one kind of event, at most one per `period`. A throttle is used in one of two modes:
-/// [`LineThrottle::first_then_count`], where an event's own line is due or the event is held and counted, or
-/// [`LineThrottle::add`] with [`LineThrottle::summary`], where events are only counted and a line reports the count.
-#[derive(Debug, Clone)]
+/// Lines about one kind of event, at most one per `period`. A throttle is used in one of three modes:
+/// [`LineThrottle::first_then_count`], where an event's own line is due or the event is held and counted;
+/// [`LineThrottle::add`] with [`LineThrottle::summary`], where events are only counted and a line reports the count;
+/// or [`LineThrottle::add_at`] with [`LineThrottle::due_at`] and [`LineThrottle::take`], where the line for the
+/// events held is due a `period` after the first of them.
+#[derive(Debug, Clone, Copy)]
 pub struct LineThrottle<T> {
     period: Duration,
     /// When the last line was due.
@@ -17,7 +19,7 @@ pub struct LineThrottle<T> {
     held: u64,
 }
 
-impl<T: MonotonicTime> LineThrottle<T> {
+impl<T: MonotonicReading> LineThrottle<T> {
     /// A throttle that lets one line through each `period`.
     pub fn new(period: Duration) -> Self {
         Self {
@@ -25,6 +27,13 @@ impl<T: MonotonicTime> LineThrottle<T> {
             last: None,
             held: 0,
         }
+    }
+
+    /// A throttle whose last line was at `now`: the next is due a `period` later.
+    pub fn starting_at(period: Duration, now: T) -> Self {
+        let mut t = Self::new(period);
+        t.last = Some(now);
+        t
     }
 
     /// Whether a line is due at `now`: there was none yet, or the last was at least `period` ago.
@@ -55,6 +64,25 @@ impl<T: MonotonicTime> LineThrottle<T> {
         }
         self.last = Some(now);
         Some(std::mem::take(&mut self.held))
+    }
+
+    /// Counts one event at `now`; the first one held starts the `period` its line waits for.
+    pub fn add_at(&mut self, now: T) {
+        if self.held == 0 {
+            self.last = Some(now);
+        }
+        self.add();
+    }
+
+    /// When the line for the events held is due: a `period` after the first of them; `None` when none is held.
+    pub fn due_at(&self) -> Option<T> {
+        let first = self.last.filter(|_| self.held > 0)?;
+        first.checked_add(self.period)
+    }
+
+    /// The events held, taken, for their line.
+    pub fn take(&mut self) -> u64 {
+        std::mem::take(&mut self.held)
     }
 }
 
@@ -141,5 +169,102 @@ mod tests {
             let anyway = i % 5 == 4;
             assert_eq!(new.summary(now, anyway), old.take(now, anyway), "at {s} s");
         }
+    }
+
+    /// A copy of jdvd's agent-log `Drain::report`, its last report starting at the drain's creation.
+    fn report(drain: &mut (u64, Instant), now: Instant, force: bool) -> Option<u64> {
+        let (suppressed, last_report) = drain;
+        if *suppressed == 0 || !(force || now.saturating_duration_since(*last_report) >= MINUTE) {
+            return None;
+        }
+        *last_report = now;
+        Some(std::mem::take(suppressed))
+    }
+
+    #[test]
+    fn a_summary_started_at_creation_is_the_agent_logs_drain() {
+        let t0 = Instant::now();
+        let (mut old, mut new) = ((0, t0), LineThrottle::starting_at(MINUTE, t0));
+        for (i, s) in SCRIPT.iter().enumerate() {
+            let now = t0 + Duration::from_secs(*s);
+            if i % 4 != 3 {
+                old.0 += 1;
+                new.add();
+            }
+            assert_eq!(
+                new.summary(now, i == 7),
+                report(&mut old, now, i == 7),
+                "at {s} s"
+            );
+        }
+    }
+
+    #[test]
+    fn the_first_events_period_is_the_servers_refusals() {
+        // A copy of jdvd's `server::Refusals`, its counts as one: due a minute after the first refusal, then
+        // written and started over.
+        let t0 = Instant::now();
+        let (mut old, mut new) = ((0, None::<Instant>), LineThrottle::new(MINUTE));
+        for (i, s) in SCRIPT.iter().enumerate() {
+            let now = t0 + Duration::from_secs(*s);
+            if old.1.is_some_and(|t| now >= t + MINUTE) {
+                assert_eq!(
+                    new.take(),
+                    std::mem::take(&mut old).0,
+                    "the deadline's write at {s} s"
+                );
+            }
+            if i % 3 != 1 {
+                old.0 += 1;
+                old.1.get_or_insert(now);
+                new.add_at(now);
+            }
+            assert_eq!(new.due_at(), old.1.map(|t| t + MINUTE), "at {s} s");
+        }
+    }
+
+    /// A copy of jdvd's `Bucket::refuse` logging: the refusals since the bucket's line, this one included.
+    fn bucket_log(logged: &mut Option<Instant>, refused: &mut u32, now: Instant) -> Option<u32> {
+        *refused = refused.saturating_add(1);
+        let due = logged.is_none_or(|at| now.saturating_duration_since(at) >= MINUTE);
+        due.then(|| {
+            *logged = Some(now);
+            std::mem::take(refused)
+        })
+    }
+
+    /// A copy of the audio relay's `drop_line`, on the monotonic clock's microseconds.
+    fn drop_line(last_line: &mut Option<u64>, unlogged: &mut u64, now_us: u64) -> Option<u64> {
+        if *unlogged == 0 || last_line.is_some_and(|t| now_us.saturating_sub(t) < 60_000_000) {
+            return None;
+        }
+        *last_line = Some(now_us);
+        Some(std::mem::take(unlogged))
+    }
+
+    #[test]
+    fn the_buckets_count_and_the_audio_drop_line_in_microseconds() {
+        let t0 = Instant::now();
+        let (mut logged, mut refused, mut bucket) = (None, 0, LineThrottle::new(MINUTE));
+        let (mut last_line, mut unlogged, mut drops) = (None, 0, LineThrottle::new(MINUTE));
+        for (i, s) in SCRIPT.iter().enumerate() {
+            let (now, now_us) = (t0 + Duration::from_secs(*s), s * 1_000_000);
+            let line = bucket.first_then_count(now).map(|n| n + 1);
+            assert_eq!(
+                line,
+                bucket_log(&mut logged, &mut refused, now).map(u64::from),
+                "at {s} s"
+            );
+            if i % 3 != 2 {
+                unlogged += 1;
+                drops.add();
+            }
+            assert_eq!(
+                drops.summary(now_us, false),
+                drop_line(&mut last_line, &mut unlogged, now_us),
+                "at {s} s"
+            );
+        }
+        assert_eq!(LineThrottle::<u64>::new(MINUTE).due_at(), None);
     }
 }

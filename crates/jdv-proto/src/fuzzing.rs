@@ -14,8 +14,8 @@ use crate::file::CHUNK;
 use crate::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer};
 use crate::file_relay::{Action, FileRelay};
 use crate::frame::{
-    Dir as FrameDir, FrameError, HEADER_LEN, Header, LOCAL_TYPES, MAX_EXTENSION_BODY, TypeDir,
-    max_body,
+    Direction as FrameDir, HEADER_LEN, Header, HeaderError, LOCAL_TYPES, MAX_EXTENSION_BODY,
+    TypeDir, max_body,
 };
 use crate::local_channel::{LocalDirection, table, validate_message};
 use crate::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_OFFER};
@@ -748,7 +748,7 @@ pub fn audio_relay(data: &[u8]) {
 }
 
 /// Whole messages (header and body, known flag) and the error, if one came.
-type Framed = (Vec<(Vec<u8>, bool)>, Option<FrameError>);
+type Framed = (Vec<(Vec<u8>, bool)>, Option<HeaderError>);
 
 /// Feeds `rest` to `f` in chunks of `chunk` bytes, checking after every push that the framer
 /// holds exactly the bytes taken and not yet given out, at most one header and the channel's

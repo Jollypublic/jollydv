@@ -2,7 +2,7 @@
 //! WebTransport"). Pure: the caller feeds what it read and
 //! takes whole messages. The browser's framer passes the same `tests/vectors/stream_framing.json`.
 
-use crate::frame::{Dir, FrameError, HEADER_LEN, Header};
+use crate::frame::{Direction, HEADER_LEN, Header, HeaderError};
 
 /// Most bytes a framer takes in all before `auth_done` (protocol §1).
 pub const PRE_AUTH_BYTES: usize = 64;
@@ -23,7 +23,7 @@ pub enum StreamMode {
 /// channel's limit (64 bytes in all before `auth_done`). A refusal is final.
 #[derive(Debug)]
 pub struct StreamFramer {
-    recv: Dir,
+    recv: Direction,
     mode: StreamMode,
     pre_auth: bool,
     /// Bytes taken in all.
@@ -33,12 +33,12 @@ pub struct StreamFramer {
     hdr_len: usize,
     /// The accepted header, whether its type is known, and the body so far.
     msg: Option<(Header, bool, Vec<u8>)>,
-    failed: Option<FrameError>,
+    failed: Option<HeaderError>,
 }
 
 impl StreamFramer {
-    /// A framer for messages sent in direction `recv` (on jdvd, `Dir::ClientToServer`).
-    pub fn new(recv: Dir, mode: StreamMode, pre_auth: bool) -> Self {
+    /// A framer for messages sent in direction `recv` (on jdvd, `Direction::ClientToServer`).
+    pub fn new(recv: Direction, mode: StreamMode, pre_auth: bool) -> Self {
         StreamFramer {
             recv,
             mode,
@@ -55,7 +55,7 @@ impl StreamFramer {
     /// Takes bytes from `data` and returns how many. It stops after one whole message, takes
     /// nothing while that message waits for `take`, and before `auth_done` never takes past
     /// 64 bytes in all. A header is checked before any byte of its body is buffered.
-    pub fn push(&mut self, data: &[u8]) -> Result<usize, FrameError> {
+    pub fn push(&mut self, data: &[u8]) -> Result<usize, HeaderError> {
         if let Some(e) = self.failed {
             return Err(e);
         }
@@ -94,7 +94,7 @@ impl StreamFramer {
 
     /// Checks a whole header against the stream's channels and protocol §1.1, then makes room
     /// for its body.
-    fn accept(&mut self) -> Result<(), FrameError> {
+    fn accept(&mut self) -> Result<(), HeaderError> {
         let h = Header::decode(&self.hdr)?;
         let on_stream = match (self.mode, self.bound) {
             // Channel 7 from a client meets its body limit of 0 in `validate`.
@@ -103,11 +103,11 @@ impl StreamFramer {
             (StreamMode::Bulk, Some(c)) => h.channel == c,
         };
         if !on_stream {
-            return Err(FrameError::BadChannel);
+            return Err(HeaderError::BadChannel);
         }
         // The stream's first header is the one that ends at its byte 8.
         if self.pre_auth && self.taken == HEADER_LEN && h.length > PRE_AUTH_FIRST_LEN {
-            return Err(FrameError::TooLarge);
+            return Err(HeaderError::TooLarge);
         }
         // No extension is negotiated on WebTransport, so channels 16 to 255 are refused.
         let known = h.validate(self.recv, None)?.is_some();

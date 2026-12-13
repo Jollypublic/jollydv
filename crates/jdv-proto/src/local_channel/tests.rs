@@ -116,19 +116,19 @@ fn every_type_accepts_its_limit_and_refuses_one_more() {
                 length: t.limit + 1,
                 ..h
             };
-            assert_eq!(validate_header(dir, &over), Err(FrameError::TooLarge));
+            assert_eq!(validate_header(dir, &over), Err(HeaderError::TooLarge));
             let flags = Header {
                 flags: h.flags ^ FLAG_CBOR,
                 ..h
             };
-            assert_eq!(validate_header(dir, &flags), Err(FrameError::FlagMismatch));
+            assert_eq!(validate_header(dir, &flags), Err(HeaderError::FlagMismatch));
             let chan = Header {
                 channel: t.channel + 1,
                 ..h
             };
             assert_eq!(
                 validate_header(dir, &chan),
-                Err(FrameError::WrongChannelOrDir)
+                Err(HeaderError::WrongChannelOrDir)
             );
         }
     }
@@ -145,7 +145,10 @@ fn wrong_direction_is_refused() {
             .filter(|t| !table(to).iter().any(|u| u.id == t.id))
         {
             let m = encode_message(t.id, t.channel, t.cbor, &[]);
-            assert_eq!(validate_message(to, &m), Err(FrameError::WrongChannelOrDir));
+            assert_eq!(
+                validate_message(to, &m),
+                Err(HeaderError::WrongChannelOrDir)
+            );
         }
     }
     // Server-to-client types an agent must not send, and unknown local types.
@@ -153,7 +156,7 @@ fn wrong_direction_is_refused() {
         let m = encode_message(id, 0, true, &[]);
         assert_eq!(
             validate_message(Dir::AgentToJdvd, &m),
-            Err(FrameError::WrongChannelOrDir)
+            Err(HeaderError::WrongChannelOrDir)
         );
     }
 }
@@ -164,11 +167,11 @@ fn length_must_match_payload() {
     m.push(0);
     assert_eq!(
         validate_message(Dir::JdvdToAgent, &m),
-        Err(FrameError::LengthMismatch)
+        Err(HeaderError::LengthMismatch)
     );
     assert_eq!(
         validate_message(Dir::JdvdToAgent, &m[..5]),
-        Err(FrameError::Short)
+        Err(HeaderError::Short)
     );
 }
 
@@ -435,7 +438,7 @@ fn a_start_of_116_bytes_passes_and_one_of_129_is_over_limit() {
     assert!(validate_message(Dir::JdvdToAgent, &ok).is_ok());
     let over = encode_message(0x7F01, 0, true, &[0; 129]);
     let got = validate_message(Dir::JdvdToAgent, &over);
-    assert_eq!(got, Err(FrameError::TooLarge));
+    assert_eq!(got, Err(HeaderError::TooLarge));
 }
 
 #[test]
@@ -523,14 +526,14 @@ fn audio_rows_have_their_limits_and_directions() {
     let m = encode_message(0x0600, 0, false, &[0; 20]);
     assert_eq!(
         validate_message(Dir::AgentToJdvd, &m),
-        Err(FrameError::WrongChannelOrDir)
+        Err(HeaderError::WrongChannelOrDir)
     );
     let m = encode_message(0x0600, 7, false, &[0; 1293]);
     assert!(validate_message(Dir::AgentToJdvd, &m).is_ok());
     let m = encode_message(0x0600, 7, false, &[0; 1294]);
     assert_eq!(
         validate_message(Dir::AgentToJdvd, &m),
-        Err(FrameError::TooLarge)
+        Err(HeaderError::TooLarge)
     );
 }
 
@@ -698,7 +701,7 @@ fn each_is_refused_in_the_other_direction() {
         assert!(row(other, id).is_none(), "{name}");
         let m = encode_message(id, 0, cbor, &[]);
         let got = validate_message(other, &m);
-        assert_eq!(got, Err(FrameError::WrongChannelOrDir), "{name}");
+        assert_eq!(got, Err(HeaderError::WrongChannelOrDir), "{name}");
     }
     for dir in [Dir::JdvdToAgent, Dir::AgentToJdvd] {
         assert!(row(dir, 0x7F09).is_none());

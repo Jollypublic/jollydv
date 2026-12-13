@@ -1,5 +1,5 @@
 use super::*;
-use Dir::{ClientToServer as C2S, ServerToClient as S2C};
+use Direction::{ClientToServer as C2S, ServerToClient as S2C};
 use StreamMode::{Bulk, Live};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 
@@ -21,7 +21,7 @@ fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-type Fed = (Vec<(Vec<u8>, bool)>, Option<FrameError>, usize);
+type Fed = (Vec<(Vec<u8>, bool)>, Option<HeaderError>, usize);
 
 /// Feeds `chunks` in order; returns the whole messages (with their known flag), the
 /// error if one came, and the bytes taken in all.
@@ -90,8 +90,8 @@ fn live_refuses_4_5_and_16() {
         for d in [C2S, S2C] {
             let mut f = StreamFramer::new(d, Live, false);
             let m = msg(ch, u16::from(ch) << 8, 1, &[0xA0]);
-            assert_eq!(f.push(&m), Err(FrameError::BadChannel), "channel {ch}");
-            assert_eq!(f.push(&key()), Err(FrameError::BadChannel), "final");
+            assert_eq!(f.push(&m), Err(HeaderError::BadChannel), "channel {ch}");
+            assert_eq!(f.push(&key()), Err(HeaderError::BadChannel), "final");
         }
     }
 }
@@ -108,7 +108,7 @@ fn bulk_binds_to_4_or_5() {
     }
     for first in [hello(), key(), msg(16, 0x8000, 0, &[])] {
         let mut f = StreamFramer::new(C2S, Bulk, false);
-        assert_eq!(f.push(&first), Err(FrameError::BadChannel));
+        assert_eq!(f.push(&first), Err(HeaderError::BadChannel));
         assert_eq!(f.channel(), None);
     }
 }
@@ -120,7 +120,7 @@ fn bulk_refuses_a_second_channel() {
         let mut f = StreamFramer::new(C2S, Bulk, false);
         let (out, err, _) = feed(&mut f, &[&clip, &second]);
         assert_eq!(out, vec![(clip.clone(), true)]);
-        assert_eq!(err, Some(FrameError::BadChannel));
+        assert_eq!(err, Some(HeaderError::BadChannel));
         assert_eq!(f.channel(), Some(4));
     }
 }
@@ -135,7 +135,7 @@ fn oversize_refused_at_header() {
     ] {
         let mut f = StreamFramer::new(d, Live, false);
         assert_eq!(f.push(&h[..7]), Ok(7));
-        assert_eq!(f.push(&[h[7], 0, 0]), Err(FrameError::TooLarge));
+        assert_eq!(f.push(&[h[7], 0, 0]), Err(HeaderError::TooLarge));
         assert_eq!(f.held(), 0, "no body byte is buffered");
     }
     let mut f = StreamFramer::new(C2S, Live, false);
@@ -168,13 +168,13 @@ fn live_carries_channel_7_from_the_server() {
     // On a bulk stream it is refused, first or after a bound channel.
     assert_eq!(
         StreamFramer::new(S2C, Bulk, false).push(&audio()),
-        Err(FrameError::BadChannel)
+        Err(HeaderError::BadChannel)
     );
     let clip = msg(4, 0x0400, 1, &[0xA0]);
     let (out, err, _) = feed(&mut StreamFramer::new(S2C, Bulk, false), &[&clip, &audio()]);
     assert_eq!(
         (out, err),
-        (vec![(clip, true)], Some(FrameError::BadChannel))
+        (vec![(clip, true)], Some(HeaderError::BadChannel))
     );
 }
 
@@ -186,10 +186,10 @@ fn layout() -> Vec<u8> {
 fn client_channel_7_judged_as_the_registry_says() {
     // Channel 7 takes no client body; 0x0600 is the server's.
     for (h, e) in [
-        (hdr(7, 0x0600, 0, 0), FrameError::WrongChannelOrDir),
-        (hdr(7, 0x0600, 0, 21), FrameError::WrongChannelOrDir),
-        (hdr(7, 0x06F0, 0, 1), FrameError::TooLarge),
-        (hdr(7, 0x0601, 1, 0), FrameError::WrongChannelOrDir),
+        (hdr(7, 0x0600, 0, 0), HeaderError::WrongChannelOrDir),
+        (hdr(7, 0x0600, 0, 21), HeaderError::WrongChannelOrDir),
+        (hdr(7, 0x06F0, 0, 1), HeaderError::TooLarge),
+        (hdr(7, 0x0601, 1, 0), HeaderError::WrongChannelOrDir),
     ] {
         let mut f = StreamFramer::new(C2S, Live, false);
         assert_eq!(f.push(&h[..7]), Ok(7));
@@ -285,7 +285,7 @@ fn pre_auth_64() {
     let mut f = StreamFramer::new(C2S, Live, true);
     assert_eq!(f.push(&hdr(0, 0x0003, 1, 56)), Ok(8));
     let mut f = StreamFramer::new(C2S, Live, true);
-    assert_eq!(f.push(&hdr(0, 0x0003, 1, 57)), Err(FrameError::TooLarge));
+    assert_eq!(f.push(&hdr(0, 0x0003, 1, 57)), Err(HeaderError::TooLarge));
 }
 
 #[test]
@@ -296,9 +296,9 @@ fn unknown_type() {
     assert_eq!((out, err), (vec![(skip, false), (key(), true)], None));
     // Registry failures are refused at the header, as on WebSocket.
     for (m, e) in [
-        (msg(0, 0x7F00, 0, &[]), FrameError::LocalType),
-        (msg(0, 0x0002, 1, &[]), FrameError::WrongChannelOrDir),
-        (msg(0, 0x0003, 0, &[]), FrameError::FlagMismatch),
+        (msg(0, 0x7F00, 0, &[]), HeaderError::LocalType),
+        (msg(0, 0x0002, 1, &[]), HeaderError::WrongChannelOrDir),
+        (msg(0, 0x0003, 0, &[]), HeaderError::FlagMismatch),
     ] {
         assert_eq!(StreamFramer::new(C2S, Live, false).push(&m), Err(e));
     }

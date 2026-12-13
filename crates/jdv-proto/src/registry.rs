@@ -5,10 +5,13 @@ pub const MAX_EXTENSION_BODY: u32 = 1 << 20;
 
 /// Who sends a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dir {
+pub enum Direction {
     ClientToServer,
     ServerToClient,
 }
+
+// The old name, kept for its users.
+pub use self::Direction as Dir;
 
 /// Which directions a type may travel in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,12 +22,12 @@ pub enum TypeDir {
 }
 
 impl TypeDir {
-    pub(crate) fn allows(self, d: Dir) -> bool {
+    pub(crate) fn allows(self, d: Direction) -> bool {
         matches!(
             (self, d),
             (TypeDir::Both, _)
-                | (TypeDir::ClientToServer, Dir::ClientToServer)
-                | (TypeDir::ServerToClient, Dir::ServerToClient)
+                | (TypeDir::ClientToServer, Direction::ClientToServer)
+                | (TypeDir::ServerToClient, Direction::ServerToClient)
         )
     }
 }
@@ -109,7 +112,7 @@ pub fn is_core_channel(channel: u8) -> bool {
 /// Maximum body for a channel and direction (§1.1). `None` for reserved channels (6–15) and
 /// for extension channels (16–255), whose limits are declared in `welcome`
 /// (use [`MAX_EXTENSION_BODY`] as the ceiling).
-pub fn max_body(channel: u8, dir: Dir) -> Option<u32> {
+pub fn max_body(channel: u8, dir: Direction) -> Option<u32> {
     const BULK: u32 = 32768 + 256;
     let (c2s, s2c) = match channel {
         0 => (4096, 32768),
@@ -121,8 +124,8 @@ pub fn max_body(channel: u8, dir: Dir) -> Option<u32> {
         _ => return None,
     };
     Some(match dir {
-        Dir::ClientToServer => c2s,
-        Dir::ServerToClient => s2c,
+        Direction::ClientToServer => c2s,
+        Direction::ServerToClient => s2c,
     })
 }
 
@@ -132,7 +135,7 @@ mod tests {
 
     #[test]
     fn limits_table() {
-        use Dir::*;
+        use Direction::*;
         assert_eq!(max_body(0, ClientToServer), Some(4096));
         assert_eq!(max_body(0, ServerToClient), Some(32768));
         assert_eq!(max_body(1, ClientToServer), Some(0));
