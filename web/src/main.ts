@@ -9,7 +9,7 @@ import type { KeyboardLock } from "./keyboard.ts";
 import { mountFiles } from "./files_ui.ts";
 import { inputMounted } from "./page_input.ts";
 import {
-  TYPE_FRAME_ACK, decodeAudio, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeAudio,
+  decodeAudio, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeAudio,
   probeCodecs, type Codec, type ConsoleState,
 } from "./proto.ts";
 import { KeyframeGate, Reconnector, reconnectOverlay, type ReconnectOptions } from "./reconnect.ts";
@@ -21,6 +21,7 @@ import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
 import { WT_BUDGET_MS, choose, fetchTransports, type Transports } from "./transport_choice.ts";
 import type { TransportKind, Transport } from "./transport.ts";
 import { createWtTransport, type WtTransport } from "./wt_transport.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 type Hooks = Parameters<ReconnectOptions["create"]>[0];
 
@@ -227,7 +228,7 @@ export async function mount(env: MountEnv): Promise<void> {
         const seq = tiles!.decoded(f.timestamp, w, h);
         tiles!.composite(); // the overlay stays above the video
         f.close();
-        if (seq !== undefined) sendRaw(encodeMessage(0, TYPE_FRAME_ACK, encodeFrameAck({ frameSeq: seq, decodedUs: nowUs() })));
+        if (seq !== undefined) sendRaw(encodeMessage(CHANNEL.control, MESSAGE_TYPE.frame_ack, encodeFrameAck({ frameSeq: seq, decodedUs: nowUs() })));
       },
       error: () => {
         if (decoder !== d) return;

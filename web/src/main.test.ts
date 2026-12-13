@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decode, encode, type Value } from "./cbor.ts";
 import {
-  FLAG_CBOR, TYPE_AUDIO, TYPE_AUDIO_REQUEST, TYPE_FRAME_ACK, TYPE_VIDEO_FRAME, decodeHeader, encodeMessage, type AudioBody,
+  FLAG_CBOR, decodeHeader, encodeMessage, type AudioBody,
   type Codec,
 } from "./proto.ts";
-import { TYPE_TILE_ACK } from "./tiles.ts";
 import { OTHER_DESKTOP_TEXT, REASON_TEXT } from "./console_state.ts";
 import { ENDED_KEY, HIDDEN_KEY, RELOAD_MS, mount, type MountEnv, type PageEnv } from "./main.ts";
+import { MESSAGE_TYPE } from "./protocol_constants.ts";
 
 const TOKEN = Buffer.alloc(32, 7).toString("base64url");
 const T = { auth_ok: 2, welcome: 4, layout: 6, stats: 9, bye: 0xf };
@@ -75,7 +75,7 @@ const video = (seq: number, key: boolean) => {
   const b = new Uint8Array(23);
   new DataView(b.buffer).setBigUint64(0, BigInt(seq), true);
   [b[18], b[19]] = [2, key ? 1 : 0];
-  return encodeMessage(1, TYPE_VIDEO_FRAME, b);
+  return encodeMessage(1, MESSAGE_TYPE.video_frame, b);
 };
 /** A 1×1 tile, tile_seq 1 over frame_seq 2, as a raw-block zstd frame. */
 const tile = encodeMessage(2, 0x0200, Uint8Array.from([
@@ -240,10 +240,10 @@ test("sign-in, then the first layout mounts the canvas, decoder and tiles once, 
   assert.equal(r.hookTarget.__jdv?.state, "active");
 
   ws.recv(video(1, false)); // before any keyframe: the gate drops it
-  assert.ok(!ws.sent.includes(TYPE_FRAME_ACK));
+  assert.ok(!ws.sent.includes(MESSAGE_TYPE.frame_ack));
   ws.recv(video(2, true));
   ws.recv(tile);
-  assert.deepEqual(ws.sent.slice(-2), [TYPE_FRAME_ACK, TYPE_TILE_ACK]);
+  assert.deepEqual(ws.sent.slice(-2), [MESSAGE_TYPE.frame_ack, MESSAGE_TYPE.tile_ack]);
 
   const raws: Uint8Array[] = [];
   r.hooks[0].onRaw((m) => raws.push(m));
@@ -270,8 +270,8 @@ test("a reconnect remounts nothing, needs no second sign-in, resets the gate and
   assert.deepEqual(r.decoders.map((d) => [d.codec, d.state]), [["vp09.00.10.08", "closed"], ["avc1.42E01F", "configured"]]);
   assert.equal(r.hookTarget.__jdv?.state, "active");
   assert.deepEqual(r.hooks[0].layout(), { session: "a", kind: "virtual", monitors: [] });
-  r.hooks[0].sendRaw(encodeMessage(0, TYPE_FRAME_ACK, new Uint8Array(16)));
-  assert.equal(ws.sent.at(-1), TYPE_FRAME_ACK); // sendRaw follows the current session
+  r.hooks[0].sendRaw(encodeMessage(0, MESSAGE_TYPE.frame_ack, new Uint8Array(16)));
+  assert.equal(ws.sent.at(-1), MESSAGE_TYPE.frame_ack); // sendRaw follows the current session
 });
 
 test("the hook counts painted frames and drawn tiles for the life of the page", async (t) => {
@@ -786,10 +786,10 @@ const audioMsg = (seq: number) => {
   const b = new Uint8Array(19);
   new DataView(b.buffer).setBigUint64(0, BigInt(seq), true);
   [b[16], b[17]] = [1, 1];
-  return encodeMessage(7, TYPE_AUDIO, b);
+  return encodeMessage(7, MESSAGE_TYPE.audio, b);
 };
 const bodies = (ws: Ws, type: number) => ws.msgs.filter((m) => decodeHeader(m).type === type).map((m) => decode(m.subarray(8)));
-const requests = (ws: Ws) => bodies(ws, TYPE_AUDIO_REQUEST);
+const requests = (ws: Ws) => bodies(ws, MESSAGE_TYPE.audio_request);
 const sounds = (app: El) => signOut(app).flatMap((b) => b.befores.filter((c) => c.className === "jdv-sound"));
 
 async function audioIn(t: TestContext, probe: "opus"[] = ["opus"], starts = true) {

@@ -2,9 +2,8 @@
 // KeyboardEvent.code (spec/protocol.md §5), Keyboard Lock while fullscreen where the browser has
 // it, and an on-screen key menu that sends OS shortcuts otherwise.
 import { ProtoError, encodeMessage } from "./proto.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
-export const CHANNEL_INPUT = 3;
-export const TYPE_KEY = 0x0300;
 export const MAX_CODE_LEN = 32;
 
 /** `mods` bits (§5). Advisory: the server injects modifiers as their own key events. */
@@ -26,7 +25,7 @@ export function encodeKey(k: KeyBody): Uint8Array {
 }
 
 /** A whole `key` message (header and body), ready for the socket. */
-export const keyMessage = (k: KeyBody): Uint8Array => encodeMessage(CHANNEL_INPUT, TYPE_KEY, encodeKey(k));
+export const keyMessage = (k: KeyBody): Uint8Array => encodeMessage(CHANNEL.input, MESSAGE_TYPE.key, encodeKey(k));
 
 /** The parts of a KeyboardEvent this module reads. */
 export interface KeyLike {

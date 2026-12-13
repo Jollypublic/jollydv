@@ -1,9 +1,10 @@
 // Unit tests for proto.ts: `npm test` (node:test with type stripping, Node ≥ 22.18).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import * as p from "./proto.ts";
 import { decode as decodeCbor } from "./cbor.ts";
+import { MESSAGE_TYPE, REGISTRY } from "./protocol_constants.ts";
 
 // Golden vectors, shared with the Rust tests.
 const vector = (name: string) =>
@@ -40,16 +41,53 @@ test("channel limits table", () => {
   for (const [ch, dir, want] of rows) assert.equal(p.maxBody(ch, dir), want, `${ch} ${dir}`);
 });
 
+test("the page's registry holds exactly the generated rows", () => {
+  assert.deepEqual(p.TYPES, REGISTRY.map((t) => ({ ...t })));
+  assert.equal(p.typeInfo(0x000a), undefined); // reserved, not live
+  assert.equal(p.typeInfo(0x0103), undefined); // reserved, not live
+  assert.deepEqual(p.typeInfo(0x000b), { id: 0x000b, name: "cursor", channel: 0, dir: "s2c", cbor: true });
+  // The rows carry the wire names, which the connection dispatches on.
+  assert.equal(p.typeInfo(0x0008)?.name, "clock");
+  assert.equal(p.typeInfo(0x0400)?.name, "clip_offer");
+});
+
+// A declaration of a type or channel number: a name like `TYPE_KEY`, `CHANNEL_FILE` or `TYPE` (one name, an array
+// or an object pattern) whose value starts with a number, in an array or an object too.
+const NUMBER_DECLARATION =
+  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*|\[[^\]]*\]|\{[^}]*\})\s*(?::[^=;\n]+)?=(?!=)\s*[[{(]?\s*(?:[\w$]+\s*:\s*)?(?:0x[0-9a-f]+|\d+)\b/gi;
+const TYPE_OR_CHANNEL = /\b(?:[A-Z0-9_]*_)?(?:TYPE|CHANNEL)S?(?:_[A-Z0-9_]*)?\b/;
+const numberDeclarations = (src: string) =>
+  [...src.matchAll(NUMBER_DECLARATION)].filter((m) => TYPE_OR_CHANNEL.test(m[1])).map((m) => m[0]);
+
+test("the scan finds a type or channel number declared by hand, and nothing else", () => {
+  // `\x3d` is `=`: this file's own lines must not match.
+  for (const src of [
+    "export const TYPE_KEY \x3d 0x0300;", "const CHANNEL_FILE \x3d 5;", "const TYPE \x3d { auth: 0x1, bye: 0xf } as const;",
+    "const [TYPE_STATS, TYPE_CURSOR] \x3d [0x0009, 0x000b];", "let FILE_CHANNEL: number \x3d 5;",
+  ]) assert.equal(numberDeclarations(src).length, 1, src);
+  for (const src of [
+    "const MAX_OFFERS \x3d 64;", "const t \x3d MESSAGE_TYPE.key;", "const CHANNELS \x3d [\n  { name: \"control\" },",
+    "for (const t of p.TYPES) assert.ok(t.channel <\x3d 7);",
+  ]) assert.deepEqual(numberDeclarations(src), [], src);
+});
+
+test("no type or channel number is declared in the page outside the generated file", () => {
+  const dir = new URL("./", import.meta.url);
+  const hits = readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "protocol_constants.ts")
+    .flatMap((f) => numberDeclarations(readFileSync(new URL(f, dir), "utf8")).map((d) => `${f}: ${d}`));
+  assert.deepEqual(hits, []);
+});
+
 test("type registry is consistent", () => {
-  assert.equal(p.TYPES.length, 34); // 30 + file_cancel + audio, audio_request + console_state
-  assert.equal(new Set(p.TYPES.map((t) => t.id)).size, 34);
-  assert.equal(new Set(p.TYPES.map((t) => t.name)).size, 34);
+  assert.equal(p.TYPES.length, 33); // the Rust registry's rows
+  assert.equal(new Set(p.TYPES.map((t) => t.id)).size, 33);
+  assert.equal(new Set(p.TYPES.map((t) => t.name)).size, 33);
   assert.deepEqual(p.typeInfo(0x000c), { id: 0x000c, name: "console_state", channel: 0, dir: "s2c", cbor: true });
   for (const t of p.TYPES) assert.ok(t.channel <= 7 && t.channel !== 6, t.name);
   assert.deepEqual(p.typeInfo(0x0600), { id: 0x0600, name: "audio", channel: 7, dir: "s2c", cbor: false });
   assert.deepEqual(p.typeInfo(0x0601), { id: 0x0601, name: "audio_request", channel: 0, dir: "c2s", cbor: true });
-  assert.deepEqual(p.typeInfo(p.TYPE_FRAME_ACK), { id: 0x0102, name: "frame_ack", channel: 0, dir: "c2s", cbor: false });
-  assert.equal(p.typeInfo(p.TYPE_VIDEO_FRAME)?.channel, 1);
+  assert.deepEqual(p.typeInfo(MESSAGE_TYPE.frame_ack), { id: 0x0102, name: "frame_ack", channel: 0, dir: "c2s", cbor: false });
+  assert.equal(p.typeInfo(MESSAGE_TYPE.video_frame)?.channel, 1);
   assert.equal(p.typeInfo(0x0999), undefined);
 });
 
@@ -187,12 +225,12 @@ test("video_frame golden vector and rejects", () => {
 });
 
 test("parseMessage splits and checks a server message", () => {
-  const msg = p.encodeMessage(1, p.TYPE_VIDEO_FRAME, vector("body_video_frame"));
+  const msg = p.encodeMessage(1, MESSAGE_TYPE.video_frame, vector("body_video_frame"));
   const m = p.parseMessage(msg);
   assert.equal(m.info?.name, "video_frame");
   assert.deepEqual(p.decodeVideoFrame(m.body), golden);
   assert.equal(code(() => p.parseMessage(msg.subarray(0, msg.length - 1))), "length_mismatch");
-  const ack = p.encodeMessage(0, p.TYPE_FRAME_ACK, new Uint8Array(16));
+  const ack = p.encodeMessage(0, MESSAGE_TYPE.frame_ack, new Uint8Array(16));
   assert.equal(code(() => p.parseMessage(ack)), "wrong_channel_or_dir"); // frame_ack is c2s only
 });
 

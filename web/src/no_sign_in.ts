@@ -1,11 +1,12 @@
 // jdv browser client, no-sign-in page: canvas, codec probe, WebSocket, WebCodecs
 // VideoDecoder, paint, and a frame_ack per decoded frame. No sign-in and no sessions on this page.
 import {
-  TYPE_FRAME_ACK, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeCodecs,
+  decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeCodecs,
   type Codec,
 } from "./proto.ts";
 import { codecList } from "./connection.ts";
 import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 /** The page's codec: the first probed one, or `?codec=`'s if probed; undefined if none. */
 export const pickCodec = (probed: readonly Codec[], search: string): Codec | undefined => codecList(probed, search)[0];
@@ -15,7 +16,7 @@ export const wsUrl = (host: string, codec: Codec): string =>
 
 /** A ready-to-send frame_ack (control channel, client → server). */
 export const ackFor = (frameSeq: bigint, decodedUs: bigint): Uint8Array =>
-  encodeMessage(0, TYPE_FRAME_ACK, encodeFrameAck({ frameSeq, decodedUs }));
+  encodeMessage(CHANNEL.control, MESSAGE_TYPE.frame_ack, encodeFrameAck({ frameSeq, decodedUs }));
 
 const nowUs = () => BigInt(Math.round(performance.now() * 1000));
 

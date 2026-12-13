@@ -3,14 +3,13 @@
 // crates/jdv-proto/src/frame.rs and media.rs. Plus the WebCodecs codec probe.
 
 import { encode as encodeCbor } from "./cbor.ts";
+import { CHANNEL, MESSAGE_TYPE, REGISTRY } from "./protocol_constants.ts";
 
 export const HEADER_LEN = 8;
 /** Header flag bit 0: the body is CBOR. */
 export const FLAG_CBOR = 1;
 /** Largest body an extension channel may declare (§1.1). */
 export const MAX_EXTENSION_BODY = 1 << 20;
-export const TYPE_VIDEO_FRAME = 0x0100;
-export const TYPE_FRAME_ACK = 0x0102;
 
 /** Who sends a message: client → server or server → client. */
 export type Dir = "c2s" | "s2c";
@@ -45,27 +44,8 @@ export const maxBody = (channel: number, dir: Dir): number | undefined => CHANNE
 /** One row of the type registry; `cbor`: the body is CBOR (flag bit 0 set), not a fixed layout. */
 export interface TypeInfo { id: number; name: string; channel: number; dir: Dir | "both"; cbor: boolean }
 
-const REGISTRY: [number, string, number, Dir | "both", boolean][] = [
-  [0x0001, "auth", 0, "c2s", false], [0x0002, "auth_ok", 0, "s2c", true], [0x0003, "hello", 0, "c2s", true],
-  [0x0004, "welcome", 0, "s2c", true], [0x0005, "session_select", 0, "c2s", true],
-  [0x0006, "layout", 0, "s2c", true], [0x0007, "resize", 0, "c2s", true], [0x0008, "clock", 0, "both", true],
-  [0x0009, "stats", 0, "both", true], [0x000a, "token_renew", 0, "c2s", true],
-  [0x000c, "console_state", 0, "s2c", true], [0x000e, "error", 0, "both", true], [0x000f, "bye", 0, "both", true],
-  [0x0100, "video_frame", 1, "s2c", false], [0x0101, "keyframe_request", 0, "c2s", true],
-  [0x0102, "frame_ack", 0, "c2s", false], [0x0103, "codec_switch", 0, "s2c", true],
-  [0x0200, "tile", 2, "s2c", false], [0x0201, "tile_ack", 0, "c2s", true],
-  [0x0300, "key", 3, "c2s", false], [0x0301, "pointer_move", 3, "c2s", false],
-  [0x0302, "pointer_button", 3, "c2s", false], [0x0303, "wheel", 3, "c2s", false],
-  [0x0304, "touch", 3, "c2s", false], [0x0400, "clip_offer", 4, "both", true],
-  [0x0401, "clip_request", 4, "both", true], [0x0402, "clip_data", 4, "both", true],
-  [0x0500, "file_offer", 5, "both", true], [0x0501, "file_accept", 5, "both", true],
-  [0x0502, "file_chunk", 5, "both", true], [0x0503, "file_done", 5, "both", true],
-  [0x0504, "file_cancel", 5, "both", true],
-  [0x0600, "audio", 7, "s2c", false], [0x0601, "audio_request", 0, "c2s", true],
-];
-
-/** The type registry (§2). */
-export const TYPES: readonly TypeInfo[] = REGISTRY.map(([id, name, channel, dir, cbor]) => ({ id, name, channel, dir, cbor }));
+/** The type registry (§2), from the generated rows: each type under the name the wire carries. */
+export const TYPES: readonly TypeInfo[] = REGISTRY.map((t) => ({ ...t }));
 const BY_ID = new Map(TYPES.map((t) => [t.id, t]));
 export const typeInfo = (id: number): TypeInfo | undefined => BY_ID.get(id);
 
@@ -213,8 +193,6 @@ export function decodeConsoleState(v: unknown): ConsoleState | null {
 
 // ---- audio (protocol §4, §5) ----
 
-export const TYPE_AUDIO = 0x0600;
-export const TYPE_AUDIO_REQUEST = 0x0601;
 const AUDIO_FIXED = 18;
 const AUDIO_MAX_BODY = 1293;
 
@@ -233,7 +211,7 @@ export function decodeAudio(b: Uint8Array): AudioBody {
 
 /** The framed `audio_request` message (control channel, CBOR). */
 export const audioRequestMessage = (on: boolean): Uint8Array =>
-  encodeMessage(0, TYPE_AUDIO_REQUEST, encodeCbor({ on }), FLAG_CBOR);
+  encodeMessage(CHANNEL.control, MESSAGE_TYPE.audio_request, encodeCbor({ on }), FLAG_CBOR);
 
 export interface AudioEnv { AudioContext?: typeof AudioContext; AudioDecoder?: typeof AudioDecoder }
 

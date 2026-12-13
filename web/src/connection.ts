@@ -4,8 +4,8 @@
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, decodeConsoleState, encodeMessage, parseMessage, type Codec, type ConsoleState } from "./proto.ts";
 import { createWebSocketTransport, type TransportKind, type Transport } from "./transport.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
-const TYPE = { auth: 0x1, hello: 0x3, session_select: 0x5, clock: 0x8, bye: 0xf } as const;
 export const TOKEN_KEY = "jdv.token";
 
 export type State = "connecting" | "authenticating" | "negotiating" | "selecting" | "active" | "superseded" | "closed" | "error";
@@ -123,7 +123,7 @@ export class Connection {
     wire.onopen = () => {
       this.state = "authenticating";
       // auth: channel 0, flags 0, the 32 raw token bytes (protocol §3 step 2).
-      wire.send(encodeMessage(0, TYPE.auth, fromB64url(o.token)));
+      wire.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.auth, fromB64url(o.token)));
     };
     wire.onclose = (error) => {
       if (error !== undefined) {
@@ -162,7 +162,7 @@ export class Connection {
     if (authed) {
       try {
         const safe = !(this.wire.buffered > 0) && this.now() - this.lastMsg <= 3_000_000;
-        this.send(TYPE.bye, { reason: "logout" });
+        this.send(MESSAGE_TYPE.bye, { reason: "logout" });
         sent = safe;
       } catch { /* the caller revokes on a socket of its own */ }
       this.state = "closed";
@@ -204,7 +204,7 @@ export class Connection {
         const max_res = res.map(Math.round);
         const hello: Body = { proto: 1, codecs: this.o.codecs, max_res, transport: [this.transport], extensions: {} };
         if (this.o.audio?.length) hello.audio = [...this.o.audio];
-        this.send(TYPE.hello, hello);
+        this.send(MESSAGE_TYPE.hello, hello);
         break;
       }
       case "welcome":
@@ -213,7 +213,7 @@ export class Connection {
         this.clipboard = m.clipboard !== false;
         this.state = "selecting";
         // No `session` key: the user's own virtual session (protocol §3 step 4).
-        this.send(TYPE.session_select, { role: "owner" });
+        this.send(MESSAGE_TYPE.session_select, { role: "owner" });
         break;
       case "layout":
         this.layout = m;
@@ -232,7 +232,7 @@ export class Connection {
         break;
       case "clock":
         // Echo seq and t1_us, adding receipt and send times (protocol §4.2).
-        this.send(TYPE.clock, { seq: m.seq, t1_us: m.t1_us, t2_us: t2, t3_us: now() });
+        this.send(MESSAGE_TYPE.clock_sync, { seq: m.seq, t1_us: m.t1_us, t2_us: t2, t3_us: now() });
         break;
       case "error":
         if (m.code === "auth_failed") this.o.storage.removeItem(TOKEN_KEY);
@@ -276,7 +276,7 @@ export function revokeToken(o: {
       resolve(sent);
     };
     const timer = setTimeout(() => finish(false), o.timeoutMs ?? 3000);
-    ws.onopen = () => ws.send(encodeMessage(0, TYPE.auth, fromB64url(o.token)));
+    ws.onopen = () => ws.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.auth, fromB64url(o.token)));
     ws.onclose = () => finish(false);
     ws.onmessage = (msg) => {
       let name: string | undefined;
@@ -284,7 +284,7 @@ export function revokeToken(o: {
         name = parseMessage(msg).info?.name;
       } catch { /* malformed: give up */ }
       if (name !== "auth_ok" || done) return finish(false);
-      ws.send(encodeMessage(0, TYPE.bye, encode({ reason: "logout" }), FLAG_CBOR));
+      ws.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.bye, encode({ reason: "logout" }), FLAG_CBOR));
       finish(true);
     };
   });
