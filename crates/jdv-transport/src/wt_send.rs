@@ -78,20 +78,22 @@ pub(crate) mod tests {
     use crate::slots::SendVideo;
     use crate::video_msg;
     use crate::ws::tests::tile_for;
-    use crate::wt::tests::{LONG, Live, WAIT, auth, live, msg, next, next_msg};
+    use crate::wt::tests::{LONG, Live, WAIT, auth, live, next, next_msg};
     use crate::{CloseReason, ServerConnection, Transport, TransportError};
+    use jdv_proto::encode_message;
     use jdv_proto::frame::{FrameError, HEADER_LEN};
+    use jdv_proto::testing::message;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::time::Duration;
     use tokio::time::{Instant, sleep, sleep_until, timeout};
     use wtransport::RecvStream;
 
     fn ctrl() -> Vec<u8> {
-        msg(0, 0x0004, 1, b"\xa0")
+        message(0x0004, b"\xa0")
     }
 
     fn big_ctrl() -> Vec<u8> {
-        msg(0, 0x6FFF, 0, &[0; 8192])
+        encode_message(0, 0x6FFF, 0, &[0; 8192])
     }
 
     /// A keyframe larger than the client's stream window: the writer blocks in it until the
@@ -125,7 +127,7 @@ pub(crate) mod tests {
             l.t.send(m.clone()).unwrap();
             assert_eq!(read_msg(&mut l.rx).await, m);
         }
-        let (clip, file) = (msg(4, 0x0400, 1, b"\xa0"), msg(5, 0x0502, 1, b"\xa0"));
+        let (clip, file) = (message(0x0400, b"\xa0"), message(0x0502, b"\xa0"));
         l.t.send(clip.clone()).unwrap();
         l.t.send(file.clone()).unwrap();
         let mut got = Vec::new();
@@ -142,7 +144,7 @@ pub(crate) mod tests {
     async fn layout_goes_before_video() {
         let mut l = authed().await;
         let mut ev = l.t.slot_events();
-        let (video, layout) = (video_msg(0, true, b"v"), msg(0, 0x0006, 1, b"\xa0"));
+        let (video, layout) = (video_msg(0, true, b"v"), message(0x0006, b"\xa0"));
         l.t.send(video.clone()).unwrap();
         l.t.send(layout.clone()).unwrap();
         assert_eq!(read_msg(&mut l.rx).await, layout);
@@ -201,7 +203,7 @@ pub(crate) mod tests {
         l.t.send(video.clone()).unwrap();
         sleep(WAIT).await; // the writer blocks in the video
         let ran = Arc::new(AtomicUsize::new(0));
-        let (r, stamped) = (ran.clone(), msg(0, 0x6FFF, 0, b"stamped"));
+        let (r, stamped) = (ran.clone(), encode_message(0, 0x6FFF, 0, b"stamped"));
         let want = stamped.clone();
         let make = move || {
             r.fetch_add(1, Relaxed);
@@ -225,7 +227,7 @@ pub(crate) mod tests {
         let video = big_video();
         l.t.send(video.clone()).unwrap();
         sleep(WAIT).await; // the writer blocks in the video
-        let clip = msg(4, 0x0400, 1, b"\xa0");
+        let clip = message(0x0400, b"\xa0");
         l.t.send(clip.clone()).unwrap();
         l.t.send(ctrl()).unwrap();
         assert!(timeout(WAIT, l.c.accept_uni()).await.is_err(), "bulk waits");
@@ -237,7 +239,7 @@ pub(crate) mod tests {
 
     // Channel 7 rides the live stream, in `Shared::next`'s order.
     fn audio(n: u8) -> Vec<u8> {
-        msg(7, 0x0600, 0, &[n; 20])
+        message(0x0600, &[n; 20])
     }
 
     #[tokio::test]
@@ -254,7 +256,7 @@ pub(crate) mod tests {
     async fn wt_writer_keeps_audio_order() {
         let mut l = authed().await;
         let (video, c1, tile) = (video_msg(0, true, b"v"), ctrl(), tile_for(0, 100));
-        let chunk = msg(5, 0x0502, 1, b"\xa0");
+        let chunk = message(0x0502, b"\xa0");
         let a: Vec<_> = (1..=3).map(audio).collect();
         // every send lands before the writer runs (single-threaded runtime)
         for m in [&chunk, &tile, &a[0], &c1, &a[1], &a[2], &video] {

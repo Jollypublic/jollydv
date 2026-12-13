@@ -119,17 +119,18 @@ mod tests {
     use super::*;
     use crate::CloseReason;
     use crate::wt::WtTransport;
-    use crate::wt::tests::{LONG, Live, WAIT, auth, fill_control, key, live, msg, next, next_msg};
+    use crate::wt::tests::{LONG, Live, WAIT, auth, fill_control, key, live, next, next_msg};
     use jdv_proto::frame::FrameError;
+    use jdv_proto::testing::message;
     use tokio::time::{Instant, sleep, timeout};
     use wtransport::{SendStream, VarInt};
 
     fn clip(n: usize) -> Vec<u8> {
-        msg(4, 0x0400, 1, &vec![0xa0; n])
+        message(0x0400, &vec![0xa0; n])
     }
 
     fn file(n: usize) -> Vec<u8> {
-        msg(5, 0x0502, 1, &vec![0xa0; n])
+        message(0x0502, &vec![0xa0; n])
     }
 
     /// A transport past `auth_done`.
@@ -244,7 +245,7 @@ mod tests {
     #[tokio::test]
     async fn bulk_first_message_on_channel_0_is_bad_message() {
         let mut l = authed().await;
-        let _s = uni(&l.c, &msg(0, 0x0003, 1, &[0xa0])).await;
+        let _s = uni(&l.c, &message(0x0003, &[0xa0])).await;
         let bad_channel = TransportError::Header(FrameError::BadChannel);
         assert_eq!(next(&mut l.t).await, Err(bad_channel));
         assert_eq!(l.t.close_reason(), Some(CloseReason::BadMessage));

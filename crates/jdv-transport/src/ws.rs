@@ -24,9 +24,6 @@ use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, SharedTransport, WriteMsg, w
 use crate::slots::Slots;
 use crate::{Incoming, ServerConnection, TransportError};
 
-pub(crate) const TYPE_LAYOUT: u16 = 0x0006;
-pub(crate) const TYPE_CURSOR: u16 = 0x000B;
-
 /// Largest WebSocket payload (header included) a peer may send us, from the channel limits.
 fn max_payload(recv: Dir, ext_limit: Option<u32>) -> usize {
     let core = (0..=5).filter_map(|c| max_body(c, recv)).max().unwrap_or(0);

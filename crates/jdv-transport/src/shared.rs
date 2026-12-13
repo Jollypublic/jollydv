@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use jdv_proto::frame::{Dir, FrameError, HEADER_LEN, Header};
 use jdv_proto::media::VideoFrame;
+use jdv_proto::message_type;
 use jdv_proto::tiles::Tile;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
 use crate::queues::{Entry, LinkState, Make, Queues};
 use crate::slots::{SendVideo, Slots};
-use crate::ws::{TYPE_CURSOR, TYPE_LAYOUT};
 use crate::{Incoming, SendOutcome, TransportError};
 
 /// The whole close, from the `close` call (or the stall or error) to the socket being released.
@@ -117,7 +117,8 @@ impl Shared {
         let m = make();
         let h = self.check(&m).ok()?;
         let queued = h.channel == 3
-            || (h.channel == 0 && !matches!(h.message_type, TYPE_LAYOUT | TYPE_CURSOR));
+            || (h.channel == 0
+                && !matches!(h.message_type, message_type::LAYOUT | message_type::CURSOR));
         queued.then_some(m)
     }
 
@@ -170,11 +171,11 @@ impl Shared {
         let replaced_unsent = match (h.channel, h.message_type) {
             // A dropped frame tells the caller the client can't keep up, as a replaced one does.
             (1, _) => self.put_video(msg)? != SendVideo::Sent,
-            (0, TYPE_LAYOUT) => {
+            (0, message_type::LAYOUT) => {
                 self.slots.lock().unwrap().set_layout(msg);
                 false
             }
-            (0, TYPE_CURSOR) => {
+            (0, message_type::CURSOR) => {
                 self.slots.lock().unwrap().set_cursor(msg);
                 false
             }
@@ -351,6 +352,8 @@ pub(crate) async fn write_loop(s: &Shared, write: &mut impl WriteMsg) -> Closing
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jdv_proto::encode_message;
+    use jdv_proto::testing::message;
 
     fn bare() -> Shared {
         Shared {
@@ -364,24 +367,12 @@ mod tests {
         }
     }
 
-    fn msg(channel: u8, message_type: u16, body: &[u8]) -> Vec<u8> {
-        let h = Header {
-            channel,
-            message_type,
-            flags: 1,
-            length: body.len() as u32,
-        };
-        let mut v = h.encode().to_vec();
-        v.extend_from_slice(body);
-        v
-    }
-
     #[test]
     fn next_orders_video_control_bulk() {
         let s = bare();
         let now = Instant::now();
-        let bulk = msg(4, 0x0400, b"\xa0");
-        let control = msg(0, 0x0004, b"\xa0");
+        let bulk = message(0x0400, b"\xa0");
+        let control = message(0x0004, b"\xa0");
         let video = crate::video_msg(0, true, b"v");
         // queued bulk first, video last: the order out is `next`'s, not the order in
         s.q.lock().unwrap().push(4, bulk.clone(), now).unwrap();
@@ -398,7 +389,7 @@ mod tests {
 
     // Audio in `next`'s order.
     fn audio(n: u8) -> Vec<u8> {
-        let mut m = msg(7, 0x0600, &[n; 20]);
+        let mut m = encode_message(7, 0x0600, 1, &[n; 20]);
         m[3] = 0; // a binary body: flags 0
         m
     }
@@ -407,9 +398,9 @@ mod tests {
     /// in an order unlike `next`'s, and the order `next` gives them.
     fn audio_mix() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         let video = crate::video_msg(0, true, b"v");
-        let (c1, c2) = (msg(0, 0x0004, b"\xa0"), msg(0, 0x0009, b"\xa0"));
+        let (c1, c2) = (message(0x0004, b"\xa0"), message(0x0009, b"\xa0"));
         let tile = crate::ws::tests::tile_for(0, 100);
-        let chunk = msg(5, 0x0502, b"\xa0");
+        let chunk = message(0x0502, b"\xa0");
         let a: Vec<_> = (1..=3).map(audio).collect();
         let sent = [&chunk, &tile, &a[0], &c1, &a[1], &c2, &a[2], &video];
         let sent = sent.into_iter().cloned().collect();
@@ -455,7 +446,7 @@ mod tests {
             crate::video_msg(0, true, b"v"),
             crate::ws::tests::tile_for(0, 100),
         );
-        let layout = msg(0, TYPE_LAYOUT, b"\xa0");
+        let layout = message(message_type::LAYOUT, b"\xa0");
         for m in [video.clone(), tile.clone(), layout.clone(), audio(1)] {
             s.send(m).unwrap();
         }
@@ -532,7 +523,7 @@ mod tests {
             peer.send(Message::Binary(audio(2).into())).await.unwrap();
             assert_eq!(server.recv().await, wrong);
             // an unknown type on channel 7 from a client has a body limit of 0
-            let unknown = msg(7, 0x00F0, b"x");
+            let unknown = encode_message(7, 0x00F0, 1, b"x");
             peer.send(Message::Binary(unknown.into())).await.unwrap();
             let too_large = Err(TransportError::Header(FrameError::TooLarge));
             assert_eq!(server.recv().await, too_large);
@@ -542,10 +533,10 @@ mod tests {
     #[test]
     fn send_after_close_is_closed() {
         let s = bare();
-        s.send(msg(0, 0x0004, b"\xa0")).unwrap();
+        s.send(message(0x0004, b"\xa0")).unwrap();
         s.end(CloseReason::Normal, true);
         let closed = TransportError::Closed;
-        assert_eq!(s.send(msg(0, 0x0004, b"\xa0")).unwrap_err(), closed);
+        assert_eq!(s.send(message(0x0004, b"\xa0")).unwrap_err(), closed);
         let video = crate::video_msg(0, true, b"v");
         assert_eq!(s.send_video(video).unwrap_err(), closed);
         assert_eq!(s.send_stamped(Box::new(Vec::new)).unwrap_err(), closed);
@@ -583,7 +574,7 @@ mod tests {
         assert!(!s.send(a.clone()).unwrap().replaced_unsent);
         assert_eq!(s.send_video(b.clone()), Ok(SendVideo::Sent));
         assert_eq!(
-            s.send_video(msg(0, 0x0004, b"\xa0")),
+            s.send_video(message(0x0004, b"\xa0")),
             Err(TransportError::Header(FrameError::BadChannel))
         );
         let mut out = Vec::new();

@@ -184,6 +184,7 @@ impl<T: SharedTransport> ServerConnection for T {
 #[cfg(test)]
 pub(crate) fn video_msg(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8> {
     use jdv_proto::media::{Codec, VideoFrame};
+    use jdv_proto::{channel, message_type};
     let body = VideoFrame {
         frame_seq: 0,
         capture_us: 0,
@@ -195,15 +196,7 @@ pub(crate) fn video_msg(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8>
     }
     .encode()
     .unwrap();
-    let h = Header {
-        channel: 1,
-        message_type: 0x0100,
-        flags: 0,
-        length: body.len() as u32,
-    };
-    let mut v = h.encode().to_vec();
-    v.extend_from_slice(&body);
-    v
+    jdv_proto::encode_message(channel::VIDEO, message_type::VIDEO_FRAME, 0, &body)
 }
 
 /// The `ServerConnection` surface through `WsTransport` on a loopback pair.
@@ -212,6 +205,7 @@ mod tests {
     use super::*;
     use crate::ws::WsTransport;
     use jdv_proto::frame::Dir;
+    use jdv_proto::testing::message;
     use tokio::io::{DuplexStream, duplex};
     use tokio_tungstenite::tungstenite::protocol::Role;
 
@@ -220,18 +214,6 @@ mod tests {
         let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
         let client = WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
         (server, client)
-    }
-
-    fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
-        let h = Header {
-            channel,
-            message_type,
-            flags,
-            length: body.len() as u32,
-        };
-        let mut v = h.encode().to_vec();
-        v.extend_from_slice(body);
-        v
     }
 
     #[tokio::test]
@@ -249,8 +231,8 @@ mod tests {
         let out = server.send(video_msg(2, true, &big)).unwrap();
         assert!(out.replaced_unsent);
         // not a video message, or not a parseable one
-        assert!(server.send_video(msg(0, 0x0004, 1, b"\xa0")).is_err());
-        assert!(server.send(msg(1, 0x0100, 0, b"junk")).is_err());
+        assert!(server.send_video(message(0x0004, b"\xa0")).is_err());
+        assert!(server.send(message(0x0100, b"junk")).is_err());
     }
 
     #[tokio::test]
@@ -259,8 +241,8 @@ mod tests {
         let mut ev = server.slot_events();
         server.send_video(video_msg(0, true, b"a")).unwrap();
         server.send_video(video_msg(0, false, b"b")).unwrap(); // Full
-        server.send(msg(0, 0x0006, 1, b"\xa0")).unwrap(); // layout
-        server.send(msg(0, 0x000B, 1, b"\xa0")).unwrap(); // cursor
+        server.send(message(0x0006, b"\xa0")).unwrap(); // layout
+        server.send(message(0x000B, b"\xa0")).unwrap(); // cursor
         let first = client.recv().await.unwrap().unwrap();
         assert_eq!(first.header.message_type, 0x0006, "layout is the barrier");
         let second = client.recv().await.unwrap().unwrap();
@@ -288,7 +270,7 @@ mod tests {
         let seen = *conn.wait_for(Option::is_some).await.unwrap();
         assert_eq!(seen, Some(CloseReason::TooLarge));
         assert_eq!(
-            server.send(msg(0, 0x0004, 1, b"\xa0")),
+            server.send(message(0x0004, b"\xa0")),
             Err(TransportError::Closed)
         );
         assert_eq!(client.recv().await.unwrap(), None);
@@ -299,7 +281,7 @@ mod tests {
         let (mut server, client) = pair().await;
         assert_eq!(*server.control_queue_state().borrow(), LinkState::default());
         ServerConnection::auth_done(&server);
-        client.send(msg(4, 0x0400, 1, &[0xa0; 100])).unwrap();
+        client.send(message(0x0400, &[0xa0; 100])).unwrap();
         assert_eq!(server.recv().await.unwrap().unwrap().body.len(), 100);
     }
 
@@ -307,7 +289,7 @@ mod tests {
     /// writer (single-threaded runtime) takes nothing meanwhile.
     fn methods_reach_the_shared_state<T: SharedTransport>(t: &T) {
         let (s, now) = (t.shared(), tokio::time::Instant::now());
-        let control = msg(0, 0x0004, 1, b"\xa0");
+        let control = message(0x0004, b"\xa0");
         t.send(control.clone()).unwrap();
         let queued = s.q.lock().unwrap().pop_control(now).unwrap();
         assert_eq!(s.build(queued), Some(control), "send");
@@ -329,7 +311,7 @@ mod tests {
         s.q.lock().unwrap().push(0, full, now).unwrap();
         assert!(link.borrow().paused, "control_queue_state");
         for n in 0..=10 {
-            t.send(msg(7, 0x0600, 0, &[n; 20])).unwrap();
+            t.send(message(0x0600, &[n; 20])).unwrap();
         }
         assert_eq!((t.audio_dropped(), s.audio_dropped()), (1, 1));
         assert!(t.carries_audio());
