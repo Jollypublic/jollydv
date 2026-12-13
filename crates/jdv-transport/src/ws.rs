@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use crate::queues::{LinkState, Make, Queues};
 use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, Turn};
 use crate::slots::{SendVideo, SlotState, Slots};
-use crate::{Incoming, SendOutcome, Session, Transport, TransportError};
+use crate::{Incoming, SendOutcome, ServerConnection, Transport, TransportError};
 
 pub(crate) const TYPE_LAYOUT: u16 = 0x0006;
 pub(crate) const TYPE_CURSOR: u16 = 0x000B;
@@ -355,7 +355,7 @@ impl<S> WsTransport<S> {
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session for WsTransport<S> {
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> ServerConnection for WsTransport<S> {
     fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
         self.shared.send_video(msg)
     }

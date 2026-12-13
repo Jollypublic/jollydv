@@ -17,7 +17,7 @@ use crate::wt::WtTransport;
 use crate::wt_bulk::BULK_STREAMS;
 use crate::wt_close;
 use crate::wt_pace::Pacer;
-use crate::{CloseReason, Incoming, SendOutcome, Session, Transport, TransportError};
+use crate::{CloseReason, Incoming, SendOutcome, ServerConnection, Transport, TransportError};
 
 /// The live stream's send priority, above the bulk streams', so QUIC schedules and
 /// retransmits live bytes first.
@@ -106,7 +106,7 @@ impl Transport for WtTransport {
     }
 }
 
-impl Session for WtTransport {
+impl ServerConnection for WtTransport {
     fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
         self.shared.send_video(msg)
     }
@@ -322,7 +322,7 @@ pub(crate) mod tests {
         l.t.send(audio(1)).unwrap();
         assert_eq!(read_msg(&mut l.rx).await, audio(1));
         assert!(timeout(WAIT, l.c.accept_uni()).await.is_err(), "no stream");
-        assert_eq!(Session::audio_dropped(&l.t), 0);
+        assert_eq!(ServerConnection::audio_dropped(&l.t), 0);
     }
 
     #[tokio::test]
@@ -355,7 +355,7 @@ pub(crate) mod tests {
         for n in 0..=10 {
             assert!(!l.t.send(audio(n)).unwrap().replaced_unsent);
         }
-        assert_eq!(Session::audio_dropped(&l.t), 1);
+        assert_eq!(ServerConnection::audio_dropped(&l.t), 1);
         assert_eq!(read_msg(&mut l.rx).await, video);
         for n in 1..=10 {
             assert_eq!(read_msg(&mut l.rx).await, audio(n));

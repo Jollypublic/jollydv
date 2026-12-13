@@ -231,7 +231,7 @@ async fn discard_monitor_drops_that_monitors_video_and_tiles_only() {
     server.send(crate::video_msg(1, true, b"one")).unwrap();
     server.send(tile_for(0, 100)).unwrap();
     server.send(tile_for(1, 100)).unwrap();
-    Session::discard_monitor(&server, 0);
+    ServerConnection::discard_monitor(&server, 0);
     let mut got = vec![];
     for _ in 0..2 {
         let m = client.recv().await.unwrap().unwrap();

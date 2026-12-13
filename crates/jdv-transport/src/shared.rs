@@ -349,7 +349,7 @@ mod tests {
     mod ws_pair {
         use super::*;
         use crate::ws::WsTransport;
-        use crate::{Session, Transport};
+        use crate::{ServerConnection, Transport};
         use futures_util::SinkExt;
         use tokio::io::duplex;
         use tokio_tungstenite::WebSocketStream;
@@ -375,7 +375,7 @@ mod tests {
                 out.push(m);
             }
             assert_eq!(out, want);
-            assert_eq!(Session::audio_dropped(&server), 0);
+            assert_eq!(ServerConnection::audio_dropped(&server), 0);
             assert_eq!(
                 client.send(audio(1)),
                 Err(TransportError::Header(FrameError::WrongChannelOrDir))

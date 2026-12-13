@@ -1,4 +1,5 @@
-//! Transport trait; WebSocket (v0.1.0) and WebTransport (flagged)
+//! The server's side of a client connection: the `Transport` and `ServerConnection` traits, over
+//! WebSocket, and over WebTransport behind the `webtransport` feature.
 #![forbid(unsafe_code)]
 
 pub mod queues;
@@ -68,7 +69,7 @@ impl std::error::Error for TransportError {}
 /// What a server session needs beyond [`Transport`]: video through per-monitor slots, the
 /// pre-auth cap, closing with a reason, and read-only receivers for the latest state. All of it
 /// is built in `queues`, `slots` and `ws`; `ext_limit` is fixed at construction.
-pub trait Session: Transport {
+pub trait ServerConnection: Transport {
     /// Offers a `video_frame` message; its monitor and keyframe flag are read from the body.
     fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError>;
     /// Lifts the pre-auth read cap.
@@ -93,6 +94,9 @@ pub trait Session: Transport {
         false
     }
 }
+
+/// The trait's earlier name.
+pub use ServerConnection as Session;
 
 /// One connection carrying framed messages (header + body), with priority and backpressure.
 pub trait Transport {
@@ -132,7 +136,7 @@ pub(crate) fn video_msg(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8>
     v
 }
 
-/// The `Session` surface through `WsTransport` on a loopback pair.
+/// The `ServerConnection` surface through `WsTransport` on a loopback pair.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,10 +208,13 @@ mod tests {
     async fn close_with_a_reason_is_an_event_and_ends_the_peer() {
         let (server, mut client) = pair().await;
         let mut conn = server.close_events();
-        assert_eq!(Session::close_reason(&server), None);
-        Session::close(&server, CloseReason::TooLarge);
-        Session::close(&server, CloseReason::Normal); // the first reason wins
-        assert_eq!(Session::close_reason(&server), Some(CloseReason::TooLarge));
+        assert_eq!(ServerConnection::close_reason(&server), None);
+        ServerConnection::close(&server, CloseReason::TooLarge);
+        ServerConnection::close(&server, CloseReason::Normal); // the first reason wins
+        assert_eq!(
+            ServerConnection::close_reason(&server),
+            Some(CloseReason::TooLarge)
+        );
         let seen = *conn.wait_for(Option::is_some).await.unwrap();
         assert_eq!(seen, Some(CloseReason::TooLarge));
         assert_eq!(
@@ -221,7 +228,7 @@ mod tests {
     async fn auth_done_lifts_the_pre_auth_cap_and_link_starts_clear() {
         let (mut server, client) = pair().await;
         assert_eq!(*server.control_queue_state().borrow(), LinkState::default());
-        Session::auth_done(&server);
+        ServerConnection::auth_done(&server);
         client.send(msg(4, 0x0400, 1, &[0xa0; 100])).unwrap();
         assert_eq!(server.recv().await.unwrap().unwrap().body.len(), 100);
     }
