@@ -5,7 +5,7 @@
 //! unknown ones. jdvd checks a header (channel/type pair, flags, length) before it reads or
 //! allocates a body.
 
-use crate::frame::{FLAG_CBOR, FrameError, Header};
+use crate::frame::{FLAG_CBOR, Header, HeaderError};
 
 /// Body limit of every local-only type except `layout_report` and `start` (§2).
 pub const LOCAL_LIMIT: u32 = 64;
@@ -142,23 +142,26 @@ pub fn table(dir: LocalDirection) -> &'static [LocalType] {
 
 /// Checks a header received in direction `dir`: the type is in that direction's table, on its
 /// channel, with matching flags and a length within its limit. Every refusal is fatal (§2).
-pub fn validate_header(dir: LocalDirection, h: &Header) -> Result<&'static LocalType, FrameError> {
+pub fn validate_header(dir: LocalDirection, h: &Header) -> Result<&'static LocalType, HeaderError> {
     let t = table(dir)
         .iter()
         .find(|t| t.id == h.message_type)
         .filter(|t| t.channel == h.channel)
-        .ok_or(FrameError::WrongChannelOrDir)?;
+        .ok_or(HeaderError::WrongChannelOrDir)?;
     if h.flags != if t.cbor { FLAG_CBOR } else { 0 } {
-        return Err(FrameError::FlagMismatch);
+        return Err(HeaderError::FlagMismatch);
     }
     if h.length > t.limit {
-        return Err(FrameError::TooLarge);
+        return Err(HeaderError::TooLarge);
     }
     Ok(t)
 }
 
 /// Validates one whole message (header plus body) and returns its table row.
-pub fn validate_message(dir: LocalDirection, msg: &[u8]) -> Result<&'static LocalType, FrameError> {
+pub fn validate_message(
+    dir: LocalDirection,
+    msg: &[u8],
+) -> Result<&'static LocalType, HeaderError> {
     let h = Header::decode(msg)?;
     let t = validate_header(dir, &h)?;
     h.check_ws_payload(msg.len())?;

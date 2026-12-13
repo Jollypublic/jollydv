@@ -1,6 +1,6 @@
 //! The 8-byte message header and its checks (spec/protocol.md §1).
 
-use crate::registry::{Dir, LOCAL_TYPES, MAX_EXTENSION_BODY, TypeInfo, max_body, type_info};
+use crate::registry::{Direction, LOCAL_TYPES, MAX_EXTENSION_BODY, TypeInfo, max_body, type_info};
 
 /// Header size in bytes.
 pub const HEADER_LEN: usize = 8;
@@ -9,7 +9,7 @@ pub const FLAG_CBOR: u8 = 1;
 
 /// Why a header or message was refused. All but `Short` map to `bad_message`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrameError {
+pub enum HeaderError {
     /// Fewer than 8 bytes.
     Short,
     /// `length` does not equal the payload size minus 8.
@@ -25,6 +25,9 @@ pub enum FrameError {
     /// A client sent a type in the local range 0x7F00–0x7FFF.
     LocalType,
 }
+
+// The old name, kept for its users.
+pub use self::HeaderError as FrameError;
 
 /// The 8-byte message header (§1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,9 +49,9 @@ impl Header {
     }
 
     /// Parses the first 8 bytes; does no validation beyond length.
-    pub fn decode(b: &[u8]) -> Result<Header, FrameError> {
+    pub fn decode(b: &[u8]) -> Result<Header, HeaderError> {
         if b.len() < HEADER_LEN {
-            return Err(FrameError::Short);
+            return Err(HeaderError::Short);
         }
         Ok(Header {
             channel: b[0],
@@ -65,41 +68,41 @@ impl Header {
     /// channel (skip it).
     pub fn validate(
         &self,
-        sender: Dir,
+        sender: Direction,
         ext_limit: Option<u32>,
-    ) -> Result<Option<&'static TypeInfo>, FrameError> {
+    ) -> Result<Option<&'static TypeInfo>, HeaderError> {
         let limit = match max_body(self.channel, sender) {
             Some(l) => l,
             None if self.channel >= 16 => ext_limit
-                .ok_or(FrameError::BadChannel)?
+                .ok_or(HeaderError::BadChannel)?
                 .min(MAX_EXTENSION_BODY),
-            None => return Err(FrameError::BadChannel),
+            None => return Err(HeaderError::BadChannel),
         };
-        if sender == Dir::ClientToServer && LOCAL_TYPES.contains(&self.message_type) {
-            return Err(FrameError::LocalType);
+        if sender == Direction::ClientToServer && LOCAL_TYPES.contains(&self.message_type) {
+            return Err(HeaderError::LocalType);
         }
         let info = type_info(self.message_type);
         if let Some(i) = info {
             if i.channel != self.channel || !i.dir.allows(sender) {
-                return Err(FrameError::WrongChannelOrDir);
+                return Err(HeaderError::WrongChannelOrDir);
             }
             if (self.flags & FLAG_CBOR != 0) != i.cbor {
-                return Err(FrameError::FlagMismatch);
+                return Err(HeaderError::FlagMismatch);
             }
         }
         if self.length > limit {
-            return Err(FrameError::TooLarge);
+            return Err(HeaderError::TooLarge);
         }
         Ok(info)
     }
 
     /// Checks `length` against a WebSocket payload size (header included).
-    pub fn check_ws_payload(&self, payload_len: usize) -> Result<(), FrameError> {
+    pub fn check_ws_payload(&self, payload_len: usize) -> Result<(), HeaderError> {
         if payload_len >= HEADER_LEN && (payload_len - HEADER_LEN) as u64 == u64::from(self.length)
         {
             Ok(())
         } else {
-            Err(FrameError::LengthMismatch)
+            Err(HeaderError::LengthMismatch)
         }
     }
 }
@@ -208,7 +211,7 @@ mod tests {
 
     #[test]
     fn short_header() {
-        assert_eq!(Header::decode(&[0; 7]), Err(FrameError::Short));
+        assert_eq!(Header::decode(&[0; 7]), Err(HeaderError::Short));
     }
 
     fn hdr(channel: u8, message_type: u16, flags: u8, length: u32) -> Header {
@@ -222,7 +225,7 @@ mod tests {
 
     #[test]
     fn validate_cases() {
-        use Dir::*;
+        use Direction::*;
         let ok = |h: Header, d| h.validate(d, None);
         assert_eq!(
             ok(hdr(1, 0x0100, 0, 100), ServerToClient)
@@ -234,41 +237,41 @@ mod tests {
         // wrong direction and wrong channel
         assert_eq!(
             ok(hdr(1, 0x0100, 0, 1), ClientToServer),
-            Err(FrameError::WrongChannelOrDir)
+            Err(HeaderError::WrongChannelOrDir)
         );
         assert_eq!(
             ok(hdr(1, 0x0102, 0, 16), ClientToServer),
-            Err(FrameError::WrongChannelOrDir)
+            Err(HeaderError::WrongChannelOrDir)
         );
         // unknown type in a known channel is skipped
         assert_eq!(ok(hdr(0, 0x00F0, 0, 1), ClientToServer), Ok(None));
         // reserved / unnegotiated channels
         assert_eq!(
             ok(hdr(6, 0x7000, 0, 0), ClientToServer),
-            Err(FrameError::BadChannel)
+            Err(HeaderError::BadChannel)
         );
         assert_eq!(
             ok(hdr(16, 0x8000, 0, 0), ClientToServer),
-            Err(FrameError::BadChannel)
+            Err(HeaderError::BadChannel)
         );
         // body limits, per direction
         assert_eq!(
             ok(hdr(0, 0x0003, 1, 4097), ClientToServer),
-            Err(FrameError::TooLarge)
+            Err(HeaderError::TooLarge)
         );
         assert!(ok(hdr(0, 0x0004, 1, 32768), ServerToClient).is_ok());
         assert_eq!(
             ok(hdr(3, 0x0301, 0, 65), ClientToServer),
-            Err(FrameError::TooLarge)
+            Err(HeaderError::TooLarge)
         );
         // flag must match body format
         assert_eq!(
             ok(hdr(0, 0x0001, 1, 32), ClientToServer),
-            Err(FrameError::FlagMismatch)
+            Err(HeaderError::FlagMismatch)
         );
         assert_eq!(
             ok(hdr(0, 0x0003, 0, 8), ClientToServer),
-            Err(FrameError::FlagMismatch)
+            Err(HeaderError::FlagMismatch)
         );
         // reserved flag bits are ignored
         assert!(ok(hdr(0, 0x0001, 0xFE, 32), ClientToServer).is_ok());
@@ -276,7 +279,7 @@ mod tests {
         let e = hdr(16, 0x8000, 0, (1 << 20) + 1);
         assert_eq!(
             e.validate(ClientToServer, Some(u32::MAX)),
-            Err(FrameError::TooLarge)
+            Err(HeaderError::TooLarge)
         );
         assert_eq!(
             hdr(16, 0x8000, 0, 10).validate(ClientToServer, Some(10)),
@@ -297,7 +300,7 @@ mod tests {
                 assert!(validate_header(d, &hdr(5, id, 1, 33024)).is_ok());
                 assert_eq!(
                     validate_header(d, &hdr(5, id, 1, 33025)),
-                    Err(FrameError::TooLarge)
+                    Err(HeaderError::TooLarge)
                 );
             }
         }
@@ -305,7 +308,7 @@ mod tests {
 
     #[test]
     fn audio_channel_7() {
-        use Dir::*;
+        use Direction::*;
         let a = type_info(0x0600).unwrap();
         assert_eq!((a.name, a.channel, a.dir, a.cbor), ("audio", 7, S2C, false));
         let r = type_info(0x0601).unwrap();
@@ -324,19 +327,19 @@ mod tests {
         );
         assert_eq!(
             hdr(7, 0x0600, 0, 1294).validate(ServerToClient, None),
-            Err(FrameError::TooLarge)
+            Err(HeaderError::TooLarge)
         );
         assert_eq!(
             hdr(7, 0x0600, 0, 0).validate(ClientToServer, None),
-            Err(FrameError::WrongChannelOrDir)
+            Err(HeaderError::WrongChannelOrDir)
         );
         assert_eq!(
             hdr(7, 0x0600, 0, 1).validate(ClientToServer, None),
-            Err(FrameError::WrongChannelOrDir)
+            Err(HeaderError::WrongChannelOrDir)
         );
         assert_eq!(
             hdr(7, 0x00F0, 0, 1).validate(ClientToServer, None),
-            Err(FrameError::TooLarge)
+            Err(HeaderError::TooLarge)
         );
         assert_eq!(
             hdr(7, 0x00F0, 0, 0).validate(ClientToServer, None),
@@ -344,22 +347,22 @@ mod tests {
         );
         assert_eq!(
             hdr(0, 0x0600, 0, 10).validate(ServerToClient, None),
-            Err(FrameError::WrongChannelOrDir)
+            Err(HeaderError::WrongChannelOrDir)
         );
         assert_eq!(
             hdr(7, 0x0601, 1, 0).validate(ServerToClient, None),
-            Err(FrameError::WrongChannelOrDir)
+            Err(HeaderError::WrongChannelOrDir)
         );
         assert!(hdr(0, 0x0601, 1, 8).validate(ClientToServer, None).is_ok());
         assert_eq!(
             hdr(8, 0x0600, 0, 0).validate(ServerToClient, None),
-            Err(FrameError::BadChannel)
+            Err(HeaderError::BadChannel)
         );
     }
 
     #[test]
     fn registry_changes() {
-        use Dir::*;
+        use Direction::*;
         for id in RESERVED_TYPES {
             assert!(type_info(*id).is_none());
             assert_eq!(hdr(0, *id, 1, 1).validate(ClientToServer, None), Ok(None));
@@ -368,7 +371,7 @@ mod tests {
         assert_eq!((c.name, c.channel, c.dir, c.cbor), ("cursor", 0, S2C, true));
         assert_eq!(
             hdr(0, 0x000B, 1, 1).validate(ClientToServer, None),
-            Err(FrameError::WrongChannelOrDir)
+            Err(HeaderError::WrongChannelOrDir)
         );
         assert!(
             hdr(0, 0x000B, 1, 32768)
@@ -377,7 +380,7 @@ mod tests {
         );
         assert_eq!(
             hdr(0, 0x000B, 1, 32769).validate(ServerToClient, None),
-            Err(FrameError::TooLarge)
+            Err(HeaderError::TooLarge)
         );
         assert_eq!(max_body(0, ServerToClient), Some(32768));
         let a = type_info(0x0201).unwrap();
@@ -385,12 +388,12 @@ mod tests {
         assert!(hdr(0, 0x0201, 1, 8).validate(ClientToServer, None).is_ok());
         assert_eq!(
             hdr(0, 0x0201, 0, 8).validate(ClientToServer, None),
-            Err(FrameError::FlagMismatch)
+            Err(HeaderError::FlagMismatch)
         );
         for id in [0x7F00, 0x7F04, 0x7FFF] {
             assert_eq!(
                 hdr(0, id, 0, 1).validate(ClientToServer, None),
-                Err(FrameError::LocalType)
+                Err(HeaderError::LocalType)
             );
         }
         assert_eq!(
@@ -407,7 +410,7 @@ mod tests {
     fn ws_payload_length() {
         let h = hdr(0, 1, 0, 32);
         assert!(h.check_ws_payload(40).is_ok());
-        assert_eq!(h.check_ws_payload(41), Err(FrameError::LengthMismatch));
-        assert_eq!(h.check_ws_payload(7), Err(FrameError::LengthMismatch));
+        assert_eq!(h.check_ws_payload(41), Err(HeaderError::LengthMismatch));
+        assert_eq!(h.check_ws_payload(7), Err(HeaderError::LengthMismatch));
     }
 }
