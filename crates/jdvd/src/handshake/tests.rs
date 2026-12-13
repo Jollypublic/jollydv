@@ -532,8 +532,8 @@ async fn refuse_takes_any_client() {
     let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     ws.auth_done();
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-    let count = Arc::new(crate::tx_count::TxCount::default());
-    let counted = crate::tx_count::Counted::new(&mut ws, count.clone());
+    let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+    let counted = crate::sent_message_count::Counted::new(&mut ws, count.clone());
     refuse(&counted, ErrorCode::BadMessage, CloseReason::BadMessage);
     let (ty, body) = next_frame(&mut c).await.expect("an error before the close");
     let code = ErrorMessage::decode(&body).unwrap().code;
@@ -553,8 +553,8 @@ async fn run_takes_any_client() {
     let tokens = Arc::new(Mutex::new(Tokens::default()));
     let tok = lock(&tokens).issue("alice", 1000, std::time::Instant::now());
     let tok = tok.unwrap();
-    let count = Arc::new(crate::tx_count::TxCount::default());
-    let counted = crate::tx_count::Counted::new(&mut ws, count.clone());
+    let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+    let counted = crate::sent_message_count::Counted::new(&mut ws, count.clone());
     let (tx, _rx) = oneshot::channel();
     let peer = IpAddr::from([192, 0, 2, 1]);
     let client = async {

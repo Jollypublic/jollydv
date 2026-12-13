@@ -13,7 +13,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 use zeroize::Zeroize;
 
-use crate::control_rate::ControlRate;
+use crate::control_rate_window::ControlRate;
 use crate::liveness::{Client, Liveness, Origin};
 use crate::sign_in::{EXPIRES_MS, lock};
 use crate::tokens::{Hash, Open, Tokens, WinAccount};
@@ -504,8 +504,8 @@ mod tests {
         for (t, want) in [(tok, message_type::AUTH_OK), ([9; 32], message_type::ERROR)] {
             let (mut ws, mut client) = setup().await;
             client.send(auth_msg(&t)).await.unwrap();
-            let count = Arc::new(crate::tx_count::TxCount::default());
-            let mut counted = crate::tx_count::Counted::new(&mut ws, count.clone());
+            let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+            let mut counted = crate::sent_message_count::Counted::new(&mut ws, count.clone());
             let (tx, _rx) = oneshot::channel();
             let authed = authenticate(&mut counted, &tokens, tx, Instant::now()).await;
             assert_eq!(authed.is_some(), want == message_type::AUTH_OK);

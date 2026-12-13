@@ -29,10 +29,6 @@ pub(crate) const BUCKETS: usize = 4096;
 /// Ten failures in a bucket leave no room until an hour passes with none.
 pub(crate) const LIMIT: (u32, Duration) = (10, Duration::from_secs(3600));
 
-/// The budget of `sign_in::Router` and the control socket's reset, under the name they know it by.
-#[cfg(unix)]
-pub(crate) type Buckets = FailureBudget<HashedBuckets>;
-
 /// What a check answers when the bucket has no room.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Refusal {

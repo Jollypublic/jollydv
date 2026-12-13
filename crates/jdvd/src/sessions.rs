@@ -26,7 +26,7 @@ use crate::handshake::{Negotiated, refuse};
 use crate::lifecycle::Config;
 use crate::liveness::{Answer, Client};
 use crate::tokens::WinAccount;
-use crate::win_supervise::{Events, Leaving};
+use crate::windows::supervise::{Events, Leaving};
 use jdv_platform_win::membership::Recheck;
 
 /// How long a user is refused after a failed create.
@@ -78,7 +78,7 @@ pub trait Platform: Send + Sync + 'static {
     }
 
     /// A console host's lock on leave; `None` on Linux, where nothing locks at leaving.
-    fn lock_on_leave(&self) -> Option<crate::win_lock::LockOnLeave> {
+    fn lock_on_leave(&self) -> Option<crate::windows::lock::LockOnLeave> {
         None
     }
 }
@@ -429,7 +429,8 @@ impl<P: Platform> Registry<P> {
                     // A console host's session outlives its agents: no exit ends it, and its supervisor watches
                     // each.
                     let (supervise, exited) = if console {
-                        let events = crate::win_supervise::spawn(&this, channel.clone(), exited);
+                        let events =
+                            crate::windows::supervise::spawn(&this, channel.clone(), exited);
                         (Some(events), None)
                     } else {
                         (None, Some(exited))
@@ -517,7 +518,7 @@ impl<P: Platform> Registry<P> {
     }
 
     /// The platform's lock on leave.
-    pub(crate) fn lock_on_leave(&self) -> Option<crate::win_lock::LockOnLeave> {
+    pub(crate) fn lock_on_leave(&self) -> Option<crate::windows::lock::LockOnLeave> {
         self.platform.lock_on_leave()
     }
 
@@ -681,7 +682,7 @@ async fn open(
         .with_client_alive(console);
     // A Windows console host's Ctrl+Alt+Del is the attention sequence.
     #[cfg(windows)]
-    let ch = ch.with_sas(console.then(|| crate::win_sas::win32(None)));
+    let ch = ch.with_sas(console.then(|| crate::windows::sas::win32(None)));
     let mut ch = ch;
     if let Err(e) = ch.startup().await {
         return Err(format!("startup failed: {e:?}"));

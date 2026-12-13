@@ -18,9 +18,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(unix)]
 use tokio::net::UnixStream;
 
-// The old names, kept for linux/platform/tests.rs and sessions/tests.rs.
-pub(crate) use jdv_proto::local_channel::message_type::{PAUSE, SHUTDOWN};
-
 #[test]
 fn default_config_caps_at_10_mbit_and_30_fps() {
     // 10 Mbit/s and 30 fps unless the flags say otherwise.
@@ -102,8 +99,11 @@ async fn expired_takes_any_client() {
     let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     ws.auth_done();
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-    let count = Arc::new(crate::tx_count::TxCount::default());
-    expired(&crate::tx_count::Counted::new(&mut ws, count.clone()));
+    let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+    expired(&crate::sent_message_count::Counted::new(
+        &mut ws,
+        count.clone(),
+    ));
     let (t, body) = next_answering(&mut c).await.expect("bye");
     assert_eq!(t, 0x000F);
     assert_eq!(Bye::decode(&body).unwrap().reason, "expired");
@@ -115,8 +115,8 @@ async fn expired_takes_any_client() {
 #[cfg(unix)]
 #[tokio::test]
 async fn attach_takes_any_client() {
+    use crate::sent_message_count::{Counted, SentMessageCount};
     use crate::sessions::tests::serving::msg;
-    use crate::tx_count::{Counted, TxCount};
     use jdv_proto::control::Hello;
     use jdv_proto::header::FLAG_CBOR;
     use jdv_proto::registry::Direction;
@@ -129,7 +129,7 @@ async fn attach_takes_any_client() {
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
     let tok = crate::sign_in::lock(&tokens).issue("alice", 1000, std::time::Instant::now());
     let tok = tok.unwrap();
-    let count = Arc::new(TxCount::default());
+    let count = Arc::new(SentMessageCount::default());
     let (tx, _rx) = oneshot::channel();
     let cap = crate::capability::Capability::with_h264(false);
     let counted = Counted::new(&mut ws, count.clone());

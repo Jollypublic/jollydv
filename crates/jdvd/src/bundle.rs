@@ -120,7 +120,7 @@ pub(crate) fn check_owner(path: &Path, md: &Metadata, uid: u32) -> Result<(), Lo
 /// Passes the trusted-files rule `Readable` on one handle's facts; a uid means nothing there.
 #[cfg(windows)]
 pub(crate) fn check_owner(path: &Path, md: &Metadata, _uid: u32) -> Result<(), LoadError> {
-    crate::win_files::check(&jdv_platform_win::trusted::Win32, path, md.is_dir())
+    crate::windows::files::check(&jdv_platform_win::trusted::Win32, path, md.is_dir())
 }
 
 impl Bundle {
@@ -316,7 +316,7 @@ pub(crate) fn read_same(path: &Path, md: &Metadata) -> Result<Vec<u8>, LoadError
 /// The `md.len()` bytes of the file at `path`, from the one handle whose facts pass `Readable`.
 #[cfg(windows)]
 pub(crate) fn read_same(path: &Path, md: &Metadata) -> Result<Vec<u8>, LoadError> {
-    crate::win_files::read(&jdv_platform_win::trusted::Win32, path, md.len())
+    crate::windows::files::read(&jdv_platform_win::trusted::Win32, path, md.len())
 }
 
 // The tests set Unix owners and modes; win_files tests the Windows check with its fake.

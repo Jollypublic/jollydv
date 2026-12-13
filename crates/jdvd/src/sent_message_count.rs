@@ -74,9 +74,6 @@ pub struct SentMessageCount {
     events: [AtomicU64; 5],
 }
 
-// The old name, kept for the files that still use it.
-pub use SentMessageCount as TxCount;
-
 impl SentMessageCount {
     fn count(&self, k: usize, len: usize) {
         self.msgs[k].fetch_add(1, Relaxed);

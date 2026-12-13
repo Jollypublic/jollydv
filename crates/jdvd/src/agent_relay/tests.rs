@@ -103,7 +103,7 @@ pub(crate) fn report() -> Vec<u8> {
     )
 }
 
-/// A VP9 keyframe for monitor 0 with `frame_seq` n and n payload bytes (`agent_video` checks frames).
+/// A VP9 keyframe for monitor 0 with `frame_seq` n and n payload bytes (`video_relay` checks frames).
 pub(crate) fn frame(n: usize) -> Vec<u8> {
     let payload = vec![7; n];
     let f = jdv_proto::media::VideoFrame {
@@ -326,8 +326,8 @@ pub(crate) async fn started() -> (AgentChannel, DuplexStream) {
 async fn dispatch_drops_what_has_no_handler_yet() {
     let (mut ch, mut agent) = started().await;
     let (mut server, mut client) = ws_pair().await;
-    // A valid tile before any epoch: dropped (its handler is crate::tiles).
-    let t = crate::tiles::tests::tmsg(crate::tiles::tests::tile(1, 3, b""));
+    // A valid tile before any epoch: dropped (its handler is crate::tile_relay).
+    let t = crate::tile_relay::tests::tmsg(crate::tile_relay::tests::tile(1, 3, b""));
     // Agent `audio` and `audio_state` too: the relay's checks run on them,
     // but nothing is forwarded or counted outside an open epoch.
     let a = msg(
@@ -449,8 +449,8 @@ async fn queued_messages_reach_the_agent() {
 // The clipboard relay's wiring. Each test authenticates its server (`authed_pair`), since
 // before `auth_done` the transport reads 78 bytes and then stays pending, which once hung a
 // test run; and every wait is bounded, on the paused clock.
-use crate::clipboard::MAX_TRANSFER;
-use crate::clipboard::tests::{data, offer, req};
+use crate::clipboard_relay::MAX_TRANSFER;
+use crate::clipboard_relay::tests::{data, offer, req};
 use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER, CLIPBOARD_REQUEST};
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -885,7 +885,7 @@ async fn a_console_hosts_next_agent_numbers_on_from_the_bases() {
     assert_eq!(start_of(&mut agent).await, (1, Some(0), Some(0)));
     // Frame 7 and tile 4 are accepted, and then the agent goes: its own end, not a violation.
     let (mut server, mut client) = authed_pair().await;
-    let tile = crate::tiles::tests::tmsg(crate::tiles::tests::tile(4, 7, b""));
+    let tile = crate::tile_relay::tests::tmsg(crate::tile_relay::tests::tile(4, 7, b""));
     let sent = [started_msg(1), frame(7), tile].concat();
     agent.write_all(&sent).await.unwrap();
     drop(agent);
@@ -1779,7 +1779,7 @@ async fn accepted_acks_do_not_count() {
 }
 
 // The client's input, through the gate, to the agent on channel 3.
-use crate::input::MAX_PER_SECOND;
+use crate::input_relay::MAX_PER_SECOND;
 use jdv_proto::input::{Key as KeyEvent, PointerButton, PointerMove};
 use jdv_proto::message_type::{KEY, POINTER_BUTTON, POINTER_MOVE, TOUCH};
 
@@ -1855,7 +1855,7 @@ async fn input_reaches_the_agent_on_channel_3_clamped() {
 // On a console host Ctrl+Alt+Del is the attention sequence, never three keys.
 #[tokio::test(start_paused = true)]
 async fn ctrl_alt_delete_goes_to_the_sequence_not_the_agent() {
-    use crate::win_sas::tests::{PRESENT, seams, settle};
+    use crate::windows::sas::tests::{PRESENT, seams, settle};
     use jdv_platform_win::{sas_plan::Policy, sas_policy::Fake};
     let (seams, sender) = seams(Fake::new(Policy::Value(1)), Some("svc"), PRESENT);
     let (ch, mut agent) = clip_open().await;
@@ -1883,7 +1883,7 @@ async fn console_state_follows_the_layout_with_what_a_lock_wait_read() {
     use jdv_proto::control::{ConsoleCapture, ConsoleState, DesktopKind};
     use jdv_proto::local_channel::CaptureReason::OtherDesktop;
     let (ch, mut agent) = started().await;
-    let mut ch = ch.with_console(Some(crate::win_console::tests::flags(&[Some(1)])));
+    let mut ch = ch.with_console(Some(crate::windows::console::tests::flags(&[Some(1)])));
     put(
         &mut agent,
         local_channel::message_type::CAPTURE_STATE,
@@ -1984,7 +1984,7 @@ async fn the_2001st_input_in_a_second_closes_and_the_next_attach_has_a_fresh_bud
 // The pending `tile_dropped` waits for room in the queue to the agent.
 #[tokio::test(start_paused = true)]
 async fn the_pending_tile_dropped_waits_until_the_queue_to_the_agent_drains() {
-    use crate::tiles::tests::{tile, tmsg};
+    use crate::tile_relay::tests::{tile, tmsg};
     let (mut ch, mut agent) = started().await;
     epoch(&mut ch, &mut agent).await;
     let (mut server, _client) = authed_pair().await;
@@ -3019,7 +3019,7 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
 }
 
 // The configured quota, across attaches and transports.
-use crate::tx_count::Counted;
+use crate::sent_message_count::Counted;
 use jdv_proto::file::quota_cancel;
 
 /// Runs `script` while one attach relays over `server`, of any `ServerConnection` type.

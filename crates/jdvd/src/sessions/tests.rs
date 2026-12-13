@@ -3,7 +3,10 @@
 use super::SelectError as E;
 use super::*;
 use crate::agent_relay::tests::{msg as agent_msg, report};
-use jdv_proto::local_channel::{Ready, message_type::READY};
+use jdv_proto::local_channel::{
+    Ready,
+    message_type::{PAUSE, READY, SHUTDOWN},
+};
 use jdv_proto::media::Codec;
 use jdv_transport::ws::WsTransport;
 use std::io::Write;
@@ -1138,9 +1141,9 @@ pub(crate) mod serving {
         assert_eq!(lt::bye_reason(&mut c).await, "shutdown");
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         h.await.unwrap();
-        assert_eq!(lt::read(&mut alice).await, (lt::PAUSE, vec![]));
+        assert_eq!(lt::read(&mut alice).await, (PAUSE, vec![]));
         for mut a in [alice, bob] {
-            assert_eq!(lt::read(&mut a).await, (lt::SHUTDOWN, vec![]));
+            assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
             drop(a); // the agent exits
         }
         stop.await.unwrap();
@@ -1166,7 +1169,7 @@ pub(crate) mod serving {
         stop.await.unwrap();
         assert_eq!(t.elapsed(), SHUTDOWN_GRACE);
         assert_eq!(fake.kills.load(SeqCst), 1);
-        assert_eq!(lt::read(&mut a).await, (lt::SHUTDOWN, vec![]));
+        assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
     }
 
     /// spec/local-channel.md §1.2: the watcher's idle end queues `shutdown` and runs the
@@ -1185,7 +1188,7 @@ pub(crate) mod serving {
         let t = Instant::now();
         drop(r.select("alice", ip(), &own()).await.unwrap());
         let mut a = lt::agent(&fake).await;
-        assert_eq!(lt::read(&mut a).await, (lt::SHUTDOWN, vec![]));
+        assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
         // The idle time runs from the first look that found nothing attached, after the one that saw the attach.
         assert!(t.elapsed() >= idle && t.elapsed() <= idle + 2 * TICK);
         assert_eq!(r.count(), 0, "unregistered at the end");
@@ -1209,7 +1212,7 @@ pub(crate) mod serving {
         let t = Instant::now();
         assert!(r.close(&id));
         assert_eq!(r.count(), 0, "unregistered at once");
-        assert_eq!(lt::read(&mut a).await, (lt::SHUTDOWN, vec![]));
+        assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
         tokio::time::sleep(SHUTDOWN_GRACE - Duration::from_millis(1)).await;
         assert_eq!(fake.kills.load(SeqCst), 0);
         lt::ended(&fake).await;
@@ -1260,8 +1263,11 @@ pub(crate) mod serving {
             WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         ws.auth_done();
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-        let count = Arc::new(crate::tx_count::TxCount::default());
-        superseded(&crate::tx_count::Counted::new(&mut ws, count.clone()));
+        let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+        superseded(&crate::sent_message_count::Counted::new(
+            &mut ws,
+            count.clone(),
+        ));
         let (t, body) = next_answering(&mut c).await.expect("bye");
         assert_eq!(t, message_type::BYE);
         assert_eq!(Bye::decode(&body).unwrap().reason, "superseded");
@@ -1277,8 +1283,8 @@ pub(crate) mod serving {
             WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         ws.auth_done();
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-        let count = Arc::new(crate::tx_count::TxCount::default());
-        let counted = crate::tx_count::Counted::new(&mut ws, count.clone());
+        let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+        let counted = crate::sent_message_count::Counted::new(&mut ws, count.clone());
         refused(&counted, SelectError::Forbidden);
         let (t, body) = next_answering(&mut c).await.expect("error");
         assert_eq!(t, message_type::ERROR);
@@ -1295,7 +1301,7 @@ pub(crate) mod serving {
     #[cfg(unix)]
     #[tokio::test]
     async fn serve_takes_any_client() {
-        use crate::tx_count::{Counted, TxCount};
+        use crate::sent_message_count::{Counted, SentMessageCount};
         let (r, _fake) = setup(None);
         let (a, b) = duplex(1 << 16);
         let mut ws =
@@ -1304,7 +1310,7 @@ pub(crate) mod serving {
         let tokens = Arc::new(Mutex::new(Tokens::default()));
         let tok = lock(&tokens).issue("alice", 1000, std::time::Instant::now());
         let tok = tok.unwrap();
-        let count = Arc::new(TxCount::default());
+        let count = Arc::new(SentMessageCount::default());
         let (tx, _rx) = oneshot::channel();
         let counted = Counted::new(&mut ws, count.clone());
         let server = async {

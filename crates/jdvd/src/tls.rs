@@ -196,7 +196,8 @@ fn config_for(
         #[cfg(windows)]
         None => {
             let files = jdv_platform_win::trusted::Win32;
-            let (cert, key, new) = crate::win_tls::own_pair(&files, dir, &own.0, &own.1, names)?;
+            let (cert, key, new) =
+                crate::windows::tls::own_pair(&files, dir, &own.0, &own.1, names)?;
             eprintln!("jdvd: TLS: using the self-signed pair in {}", dir.display());
             ((cert, key), CertOrigin::BuiltIn { new })
         }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::tls::{PINNED_ANNOUNCE, PINNED_OVERLAP, PINNED_ROTATE};
-use crate::{conn_limits::Source, ratelimit::Conn, server::Unsupported};
+use crate::{connection_limits::SourceNet, server::Unsupported, sign_in_rate_limit::Conn};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use tokio::{task::JoinHandle, time::advance, time::timeout};
@@ -133,7 +133,7 @@ async fn settle() {
 }
 
 /// The `n`th address of the benchmarking range, never a real one.
-fn ip(n: u32) -> Source {
+fn ip(n: u32) -> SourceNet {
     IpAddr::V4(Ipv4Addr::from(0xc612_0000 + n)).into()
 }
 

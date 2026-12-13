@@ -1809,7 +1809,7 @@ async fn quic_refusals_join_the_minute_warning() {
         lock(&sh.refusals).add(why, Via::Quic, quic);
     }
     // Loopback's TLS handshakes are spent: its next two connections are refused.
-    let lo = Source::from(IpAddr::from([127, 0, 0, 1]));
+    let lo = SourceKey::from(IpAddr::from([127, 0, 0, 1]));
     for _ in 0..240 {
         let mut rl = lock(&sh.router.limiter);
         rl.check_conn(Conn::TlsHandshake, lo, false, now()).unwrap();
@@ -2119,7 +2119,7 @@ async fn an_unread_101_is_closed_at_10s() {
             #[cfg(unix)]
             allowed: crate::sign_in::allow_list(None),
             #[cfg(unix)]
-            budget: crate::login_budget::Buckets::new().expect("the budget's key"),
+            budget: FailureBudget::<HashedBuckets>::new().expect("the budget's key"),
         },
         limits: Arc::default(),
         kills: Mutex::default(),

@@ -25,7 +25,7 @@ impl<S> SendStamped for WsTransport<S> {
 }
 
 /// A client connection as jdvd's connection code takes it, whatever carries it. No
-/// `'static` bound: [`crate::tx_count::Counted`] borrows its client.
+/// `'static` bound: [`crate::sent_message_count::Counted`] borrows its client.
 pub(crate) trait Client: ServerConnection + SendStamped + Send {
     /// The transport's name for audit lines: `websocket` or `webtransport`.
     fn transport(&self) -> &'static str;

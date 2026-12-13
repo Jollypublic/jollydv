@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::Instant;
 
-use crate::login_budget::Buckets;
+use crate::failure_budget::{FailureBudget, hashed_buckets::HashedBuckets};
 use crate::sessions::{Platform, Registry};
 
 /// The CLI's message cap.
@@ -61,7 +61,7 @@ pub(crate) fn handle(
     reg: &dyn Sessions,
     started: Instant,
     cert: &str,
-    budget: &Buckets,
+    budget: &FailureBudget<HashedBuckets>,
 ) -> Response {
     match req {
         Request::Status => Response::Status {
@@ -119,8 +119,8 @@ pub struct Served {
     pub reg: Arc<dyn Sessions>,
     pub started: Instant,
     pub cert_sha256: Arc<str>,
-    /// The sign-in's failure budget, the one `login::Router` asks.
-    pub(crate) budget: Buckets,
+    /// The sign-in's failure budget, the one `sign_in::Router` asks.
+    pub(crate) budget: FailureBudget<HashedBuckets>,
 }
 
 /// Serves connections until an accept error. Only peers with uid `allowed` (root) are read from.
@@ -205,7 +205,11 @@ mod tests {
 
     #[test]
     fn requests_against_a_fake_registry() {
-        let (reg, t, b) = (fake(), Instant::now(), Buckets::new().unwrap());
+        let (reg, t, b) = (
+            fake(),
+            Instant::now(),
+            FailureBudget::<HashedBuckets>::new().unwrap(),
+        );
         let handle = |req| handle(req, &*reg, t, CERT, &b);
         match handle(Request::Status) {
             Response::Status {
@@ -228,7 +232,7 @@ mod tests {
     }
 
     /// Spends `name`'s budget: ten failures.
-    fn spend(b: &Buckets, name: &str) {
+    fn spend(b: &FailureBudget<HashedBuckets>, name: &str) {
         let now = std::time::Instant::now();
         for _ in 0..10 {
             b.check(name, now).unwrap().failed(now);
@@ -240,7 +244,11 @@ mod tests {
     /// answer is `unlocked` for a spent name, one with no failures and one that doesn't exist.
     #[test]
     fn unlock_clears_one_names_budget() {
-        let (reg, t, b) = (fake(), Instant::now(), Buckets::new().unwrap());
+        let (reg, t, b) = (
+            fake(),
+            Instant::now(),
+            FailureBudget::<HashedBuckets>::new().unwrap(),
+        );
         let names = ["Alice", "carol", "jdv-no-such-user-xyz"];
         // A name in none of their buckets.
         let other = (0..)
@@ -278,7 +286,7 @@ mod tests {
             reg: fake(),
             started: Instant::now(),
             cert_sha256: CERT.into(),
-            budget: Buckets::new().unwrap(),
+            budget: FailureBudget::<HashedBuckets>::new().unwrap(),
         };
         admit(server, served, allowed);
         client

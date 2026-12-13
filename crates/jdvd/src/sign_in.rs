@@ -194,7 +194,7 @@ impl Router {
         };
         // A Windows host checks a Windows account.
         #[cfg(windows)]
-        return crate::win_login::login(self, self.pam.signin(), user, password, peer).await;
+        return crate::windows::sign_in::login(self, self.pam.signin(), user, password, peer).await;
         #[cfg(unix)]
         self.pam_login(user, password, peer).await
     }

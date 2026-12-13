@@ -55,22 +55,15 @@ mod wt_connection;
 mod wt_server;
 
 // The moved modules' old names, kept for the files that still use them.
-use clipboard_relay as clipboard;
-use connection_limits as conn_limits;
-use control_rate_window as control_rate;
-#[cfg(unix)]
-use failure_budget::hashed_buckets as login_budget;
-use input_relay as input;
 #[cfg(unix)]
 use linux::platform;
-use resize_relay as resize;
-use sent_message_count as tx_count;
+#[cfg(any(windows, test))]
 use sign_in as login;
-use sign_in_rate_limit as ratelimit;
+#[cfg(test)]
 use tile_relay as tiles;
-use video_relay as agent_video;
 #[cfg(any(windows, test))]
 use windows::agent_launch as win_platform;
+#[cfg(test)]
 use windows::console as win_console;
 #[cfg(any(windows, test))]
 use windows::files as win_files;
@@ -79,15 +72,10 @@ use windows::lock as win_lock;
 use windows::platform;
 #[cfg(any(windows, test))]
 use windows::sas as win_sas;
-#[cfg(windows)]
-use windows::selftest as win_selftest;
 #[cfg(any(windows, test))]
 use windows::service as win_service;
 #[cfg(any(windows, test))]
 use windows::sign_in as win_login;
-use windows::supervise as win_supervise;
-#[cfg(windows)]
-use windows::tls as win_tls;
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::PathBuf;
@@ -451,7 +439,7 @@ fn service_log(
         file.and_then(|f| open(std::path::Path::new(&f)).map_err(|e| format!("log file {f}: {e}")));
     if let Err(e) = opened {
         let line = format!("jdvd: {e}; the log is lost");
-        win_service::write_line(events, EVENT_NO_LOG_FILE, &line);
+        windows::service::write_line(events, EVENT_NO_LOG_FILE, &line);
     }
 }
 
@@ -515,10 +503,10 @@ where
     let (reporter, said, main_say) = (service.clone(), line.clone(), say.clone());
     let main = Box::new(move || {
         main_say(&said);
-        win_service::write_line(&*log, code, &said);
-        win_service::report(&*reporter, State::StoppedOnError(code));
+        windows::service::write_line(&*log, code, &said);
+        windows::service::report(&*reporter, State::StoppedOnError(code));
     });
-    if service.run(win_service::NAME, main).is_err() {
+    if service.run(windows::service::NAME, main).is_err() {
         say(&line);
     }
     2
@@ -858,7 +846,7 @@ fn selftest_secure(args: Vec<String>) -> Result<(bool, Vec<String>), String> {
 }
 
 /// `--only LIST` taken out of the selftest's flags: the list, and the other flags. It is the
-/// `secure` run's alone; win_selftest::only checks its names.
+/// `secure` run's alone; windows::selftest::only checks its names.
 #[cfg(any(windows, test))]
 fn selftest_only(args: Vec<String>, secure: bool) -> Result<(Option<String>, Vec<String>), String> {
     let (mut list, mut rest, mut it) = (None, Vec::new(), args.into_iter());
@@ -901,7 +889,10 @@ async fn main() -> std::io::Result<()> {
     let (chosen, args) = match selftest {
         true => selftest_only(args, secure)
             .and_then(|(list, args)| {
-                Ok((list.as_deref().map(win_selftest::only).transpose()?, args))
+                Ok((
+                    list.as_deref().map(windows::selftest::only).transpose()?,
+                    args,
+                ))
             })
             .unwrap_or_else(|e| {
                 eprintln!("jdvd: {e}");
@@ -962,15 +953,15 @@ async fn main() -> std::io::Result<()> {
     // It prints its lines and exits; nothing is bound, and no data directory is touched.
     #[cfg(windows)]
     if selftest {
-        win_selftest::main(
+        windows::selftest::main(
             cfg.agent_path,
             cfg.openh264_path,
             account,
             signout,
             kill_self,
             match secure {
-                true => win_selftest::Run::Secure,
-                false => win_selftest::Run::Default,
+                true => windows::selftest::Run::Secure,
+                false => windows::selftest::Run::Default,
             },
             chosen,
         );
@@ -1026,7 +1017,7 @@ async fn main() -> std::io::Result<()> {
     #[cfg(unix)]
     let platform = {
         let rt = tokio::runtime::Handle::current();
-        let allowed = login::allow_list(cfg.allow_groups.clone());
+        let allowed = sign_in::allow_list(cfg.allow_groups.clone());
         platform::LinuxPlatform::new(rt, layout, worker, cfg.allow_root, allowed)
     };
     #[cfg(windows)]
@@ -1059,20 +1050,20 @@ fn serve_as_service(cfg: server::Config, platform: platform::WinPlatform) -> std
     use std::sync::Arc;
     // The service control manager sends no stop while the start is pending: each try of the bind reports
     // start-pending again, so its checkpoint rises, and the retry's bound fails the start.
-    let retrying = || win_service::report(&Win32, State::StartPending);
+    let retrying = || windows::service::report(&Win32, State::StartPending);
     // The policy marker is under the installed service's key; `serve` recovers it before the bind.
-    let seams = win_sas::win32(Some(jdv_platform_win_setup::names::SERVICE_NAME));
-    let host = win_service::Host {
+    let seams = windows::sas::win32(Some(jdv_platform_win_setup::names::SERVICE_NAME));
+    let host = windows::service::Host {
         service: Arc::new(Win32),
         console: Arc::new(Win32Console),
         clock: Arc::new(Win32Clock::new()?),
         rt: tokio::runtime::Handle::current(),
-        grace: win_service::GRACE,
+        grace: windows::service::GRACE,
         log: Arc::new(jdv_platform_win::eventlog::Win32),
     };
     let dispatched = tokio::task::block_in_place(|| {
-        win_service::start(host, move |stop, bound| {
-            win_sas::serve(
+        windows::service::start(host, move |stop, bound| {
+            windows::sas::serve(
                 seams,
                 server::run_until(cfg, platform, stop, retrying, bound),
             )

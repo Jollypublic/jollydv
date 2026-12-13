@@ -111,7 +111,7 @@ fn secure_is_taken_only_right_after_selftest() {
     }
 }
 
-/// `--only LIST` is the `secure` run's alone; its names are checked by win_selftest::only.
+/// `--only LIST` is the `secure` run's alone; its names are checked by `windows::selftest::only`.
 #[test]
 fn only_is_taken_out_of_the_secure_runs_flags() {
     let args = strings(&["--only", "desktop-switch", "--agent-path", "x"]);
@@ -134,7 +134,7 @@ fn the_selftest_exits_before_a_data_directory_is_touched() {
     let after = src.split("async fn main()").nth(1).unwrap();
     let text = after.split("\n}\n").next().unwrap();
     let selftest = text
-        .find("win_selftest::main(")
+        .find("windows::selftest::main(")
         .expect("main runs the selftest");
     let data = text
         .find("data_dirs(")
@@ -1398,7 +1398,7 @@ fn a_bad_flag_under_the_scm_reports_stopped_with_the_exit_code_and_binds_nothing
             say,
         );
         assert_eq!(code, 2);
-        assert_eq!(fake.names(), [win_service::NAME]);
+        assert_eq!(fake.names(), [windows::service::NAME]);
         // Stopped with the code and nothing else: no start-pending, so no bind and no running.
         assert_eq!(fake.reported(), [StoppedOnError(EXIT_BAD_FLAG)], "{bad:?}");
         // The line, once, before stopped is reported.
@@ -1481,15 +1481,16 @@ fn error_1063_with_good_flags_says_how_to_start() {
     use std::sync::Arc;
     assert!(p(&[]).is_ok());
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let host = win_service::Host {
+    let host = windows::service::Host {
         service: Arc::new(NoScm),
         console: Arc::new(FakeConsole::default()),
         clock: Arc::new(FakeClock::new(0)),
         rt: rt.handle().clone(),
-        grace: win_service::GRACE,
+        grace: windows::service::GRACE,
         log: nolog(),
     };
-    let dispatched = win_service::start(host, |_, _| async { panic!("served without the SCM") });
+    let dispatched =
+        windows::service::start(host, |_, _| async { panic!("served without the SCM") });
     assert_eq!(how_to_start(dispatched).unwrap_err(), HOW_TO_START);
     assert!(HOW_TO_START.contains("--foreground") && HOW_TO_START.contains("service jdvd"));
     // Any other dispatcher failure, and serving's own outcome, are kept.

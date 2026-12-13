@@ -23,7 +23,7 @@ use crate::auth::Authed;
 use crate::handshake::{Negotiated, is_logout, log_out, refuse};
 use crate::liveness::Client;
 use crate::sessions::{Attached, End, Ending, Exited, Gone, Platform, Registry, Tick, superseded};
-use crate::win_supervise::Leaving;
+use crate::windows::supervise::Leaving;
 
 /// jdvd's lifecycle flags, filled from main.rs's flags; `idle_timeout` is `watch`'s.
 #[derive(Debug, Clone, PartialEq, Eq)]

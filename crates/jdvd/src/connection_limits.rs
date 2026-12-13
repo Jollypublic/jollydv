@@ -34,10 +34,6 @@ pub enum SourceNet {
     V6([u8; 6]),
 }
 
-/// `wt_server`'s tests' name for [`SourceNet`].
-#[cfg(all(test, feature = "webtransport"))]
-pub use self::SourceNet as Source;
-
 impl From<IpAddr> for SourceNet {
     fn from(ip: IpAddr) -> Self {
         match ip.to_canonical() {
@@ -72,9 +68,6 @@ pub struct ConnectionLimits {
     /// Built with a trusted set that isn't empty: the table holds [`TOTAL_TRUSTED`].
     wide: bool,
 }
-
-/// `server.rs`'s name for [`ConnectionLimits`].
-pub use self::ConnectionLimits as Limits;
 
 impl ConnectionLimits {
     /// A table for a server with these trusted sources.

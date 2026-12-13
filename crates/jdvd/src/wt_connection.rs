@@ -88,7 +88,7 @@ pub(crate) async fn serve<P: Platform>(
 pub(crate) mod tests {
     use super::*;
     use crate::sessions::tests::serving::next_answering;
-    use crate::{login::lock, platform::Pam, wt_server};
+    use crate::{platform::Pam, sign_in::lock, wt_server};
     use crate::{server::Unsupported, server::tests::TestPam, tokens::MAX_OPEN_PER_USER};
     use data_encoding::BASE64URL_NOPAD;
     use futures_util::SinkExt;
