@@ -1,4 +1,4 @@
-//! WebTransport transport: the writer and the traits. One writer
+//! WebTransport transport: the writer. One writer
 //! task takes `Shared::next` as the WebSocket writer does and writes each whole message to the
 //! live stream, or to its channel's unidirectional stream (4 and 5), opened on first use.
 //! Audio (channel 7) goes to the live stream in `Shared::next`'s order.
@@ -6,18 +6,12 @@
 use std::sync::Arc;
 
 use jdv_proto::frame::Header;
-use tokio::sync::watch;
 use wtransport::{Connection, SendStream};
 
-use crate::queues::{LinkState, Make};
-use crate::shared::Shared;
-use crate::slots::{SendVideo, SlotState};
-use crate::ws::{WriteMsg, write_loop};
-use crate::wt::WtTransport;
+use crate::shared::{Shared, WriteMsg, write_loop};
 use crate::wt_bulk::BULK_STREAMS;
 use crate::wt_close;
 use crate::wt_pace::Pacer;
-use crate::{CloseReason, Incoming, SendOutcome, ServerConnection, Transport, TransportError};
 
 /// The live stream's send priority, above the bulk streams', so QUIC schedules and
 /// retransmits live bytes first.
@@ -78,83 +72,14 @@ pub(crate) async fn writer(s: Arc<Shared>, mut st: Streams) {
     wt_close::close(&s, &mut st, end).await;
 }
 
-impl WtTransport {
-    /// As [`WsTransport::send_stamped`](crate::ws::WsTransport::send_stamped).
-    pub fn send_stamped(&self, make: Make) -> Result<(), TransportError> {
-        self.shared.send_stamped(make)
-    }
-
-    /// The QUIC send window last set; 0 before the first write.
-    pub fn send_window(&self) -> u64 {
-        self.pacer.last()
-    }
-}
-
-impl Drop for WtTransport {
-    fn drop(&mut self) {
-        self.shared.end(CloseReason::Normal, true);
-    }
-}
-
-impl Transport for WtTransport {
-    fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError> {
-        self.shared.send(msg)
-    }
-
-    async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
-        WtTransport::recv(self).await
-    }
-}
-
-impl ServerConnection for WtTransport {
-    fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
-        self.shared.send_video(msg)
-    }
-
-    fn auth_done(&self) {
-        WtTransport::auth_done(self);
-    }
-
-    fn close(&self, reason: CloseReason) {
-        WtTransport::close(self, reason);
-    }
-
-    fn close_reason(&self) -> Option<CloseReason> {
-        WtTransport::close_reason(self)
-    }
-
-    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
-        WtTransport::control_queue_state(self)
-    }
-
-    fn slot_events(&self) -> watch::Receiver<SlotState> {
-        self.shared.slots.lock().unwrap().subscribe()
-    }
-
-    fn discard_monitor(&self, monitor: u16) {
-        self.shared.slots.lock().unwrap().discard_monitor(monitor);
-    }
-
-    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
-        self.shared.ended.subscribe()
-    }
-
-    fn audio_dropped(&self) -> u64 {
-        self.shared.audio_dropped()
-    }
-
-    /// Channel 7 rides the live stream, which the stream framers read.
-    fn carries_audio(&self) -> bool {
-        true
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::slots::SendVideo;
     use crate::video_msg;
     use crate::ws::tests::tile_for;
     use crate::wt::tests::{LONG, Live, WAIT, auth, live, msg, next, next_msg};
+    use crate::{CloseReason, ServerConnection, Transport, TransportError};
     use jdv_proto::frame::{FrameError, HEADER_LEN};
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::time::Duration;

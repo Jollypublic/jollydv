@@ -1,5 +1,5 @@
 //! WebTransport transport: the live stream's reader (protocol
-//! §1.1); the bulk streams' reader is wt_bulk.rs, the writer and the traits wt_send.rs.
+//! §1.1); the bulk streams' reader is wt_bulk.rs, the writer wt_send.rs; the traits.
 
 use std::sync::{Arc, Mutex};
 
@@ -9,14 +9,14 @@ use tokio::sync::{Notify, watch};
 use wtransport::error::{ConnectionError, StreamReadError};
 use wtransport::{Connection, RecvStream};
 
-use crate::queues::{LinkState, Queues};
+use crate::queues::{LinkState, Make, Queues};
 use crate::shared::{Closing, Shared};
-use crate::slots::Slots;
+use crate::slots::{SendVideo, SlotState, Slots};
 use crate::wt_bulk::Bulk;
 use crate::wt_config::after_auth;
 use crate::wt_pace::Pacer;
 use crate::wt_send::{Streams, writer};
-use crate::{CloseReason, Incoming, TransportError};
+use crate::{CloseReason, Incoming, SendOutcome, ServerConnection, Transport, TransportError};
 
 /// What one read from the live stream may take; the buffer is fixed.
 pub(crate) const READ_BUF: usize = 16 * 1024;
@@ -215,6 +215,77 @@ impl WtTransport {
                 Err(e) => return Err(TransportError::WebSocket(e.to_string())),
             }
         }
+    }
+}
+
+impl WtTransport {
+    /// As [`WsTransport::send_stamped`](crate::ws::WsTransport::send_stamped).
+    pub fn send_stamped(&self, make: Make) -> Result<(), TransportError> {
+        self.shared.send_stamped(make)
+    }
+
+    /// The QUIC send window last set; 0 before the first write.
+    pub fn send_window(&self) -> u64 {
+        self.pacer.last()
+    }
+}
+
+impl Drop for WtTransport {
+    fn drop(&mut self) {
+        self.shared.end(CloseReason::Normal, true);
+    }
+}
+
+impl Transport for WtTransport {
+    fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError> {
+        self.shared.send(msg)
+    }
+
+    async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
+        WtTransport::recv(self).await
+    }
+}
+
+impl ServerConnection for WtTransport {
+    fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
+        self.shared.send_video(msg)
+    }
+
+    fn auth_done(&self) {
+        WtTransport::auth_done(self);
+    }
+
+    fn close(&self, reason: CloseReason) {
+        WtTransport::close(self, reason);
+    }
+
+    fn close_reason(&self) -> Option<CloseReason> {
+        WtTransport::close_reason(self)
+    }
+
+    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
+        WtTransport::control_queue_state(self)
+    }
+
+    fn slot_events(&self) -> watch::Receiver<SlotState> {
+        self.shared.slots.lock().unwrap().subscribe()
+    }
+
+    fn discard_monitor(&self, monitor: u16) {
+        self.shared.slots.lock().unwrap().discard_monitor(monitor);
+    }
+
+    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
+        self.shared.ended.subscribe()
+    }
+
+    fn audio_dropped(&self) -> u64 {
+        self.shared.audio_dropped()
+    }
+
+    /// Channel 7 rides the live stream, which the stream framers read.
+    fn carries_audio(&self) -> bool {
+        true
     }
 }
 

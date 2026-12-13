@@ -5,8 +5,7 @@
 use tokio::time::{Instant, timeout_at};
 use wtransport::VarInt;
 
-use crate::shared::{CLOSE_TIMEOUT, Closing, Shared};
-use crate::ws::WriteMsg;
+use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, WriteMsg};
 use crate::wt_send::Streams;
 
 /// (1) Writes what control holds when `end` asks for a drain, (2) finishes the live stream and

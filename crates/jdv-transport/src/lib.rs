@@ -22,9 +22,9 @@ mod wt_send;
 
 use jdv_proto::frame::{FrameError, Header};
 use queues::LinkState;
+pub use shared::CloseReason;
 use slots::{SendVideo, SlotState};
 use tokio::sync::watch;
-pub use ws::CloseReason;
 
 /// A validated message received from the peer.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -18,7 +18,9 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::queues::{LinkState, Make, Queues};
-use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, Turn};
+// `ws::CloseReason` stays a path: the server names it there.
+pub use crate::shared::CloseReason;
+use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, WriteMsg, write_loop};
 use crate::slots::{SendVideo, SlotState, Slots};
 use crate::{Incoming, SendOutcome, ServerConnection, Transport, TransportError};
 
@@ -115,130 +117,11 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for PreAuthCap<S> {
     }
 }
 
-/// The WebSocket close code to send for a transport error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloseReason {
-    Normal,
-    BadMessage,
-    NotBinary,
-    ControlStall,
-    TooLarge,
-}
-
-impl CloseReason {
-    pub fn code(self) -> u16 {
-        match self {
-            Self::Normal => 1000,
-            Self::BadMessage => 1002,
-            Self::NotBinary => 1003,
-            Self::ControlStall => 1008,
-            Self::TooLarge => 1009,
-        }
-    }
-
-    pub fn for_error(e: &TransportError) -> Self {
-        match e {
-            TransportError::Closed => Self::Normal,
-            TransportError::Full => Self::ControlStall,
-            TransportError::NotBinary => Self::NotBinary,
-            TransportError::Header(FrameError::TooLarge) => Self::TooLarge,
-            TransportError::Header(_) | TransportError::WebSocket(_) => Self::BadMessage,
-        }
-    }
-}
-
 type Sink<S> = SplitSink<WebSocketStream<PreAuthCap<S>>, Message>;
-
-enum Step {
-    Sent,
-    Failed,
-    Stalled,
-    /// The close was started without a drain, or its 2 s have run out.
-    Abort,
-}
-
-async fn sleep_opt(t: Option<Instant>) {
-    match t {
-        Some(t) => tokio::time::sleep_until(t).await,
-        None => std::future::pending().await,
-    }
-}
-
-/// One write (`send`: true once written whole), raced against the control stall deadline and
-/// the close deadline, so neither a full control queue nor a `close` waits for a peer that has
-/// stopped reading.
-async fn send_one(
-    s: &Shared,
-    link: &mut watch::Receiver<LinkState>,
-    close: &mut watch::Receiver<Option<Closing>>,
-    send: impl Future<Output = bool>,
-) -> Step {
-    tokio::pin!(send);
-    loop {
-        let stall = s.q.lock().unwrap().stall_deadline();
-        let c = *close.borrow();
-        if c.is_some_and(|c| !c.drain) {
-            return Step::Abort;
-        }
-        tokio::select! {
-            r = &mut send => return if r { Step::Sent } else { Step::Failed },
-            () = sleep_opt(stall) => {}
-            _ = link.changed() => {}
-            () = sleep_opt(c.map(|c| c.at + CLOSE_TIMEOUT)) => return Step::Abort,
-            _ = close.changed() => {}
-        }
-        s.q.lock().unwrap().tick(Instant::now());
-        if link.borrow().stalled {
-            return Step::Stalled;
-        }
-    }
-}
-
-/// Where a writer puts one whole message; the future is true once it is written.
-pub(crate) trait WriteMsg {
-    fn write(&mut self, m: Vec<u8>) -> impl Future<Output = bool> + Send;
-}
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> WriteMsg for Sink<S> {
     async fn write(&mut self, m: Vec<u8>) -> bool {
         self.send(Message::Binary(m.into())).await.is_ok()
-    }
-}
-
-/// The writer's loop, both transports': it takes [`Shared::next`] and hands each whole message
-/// to `write` until a close reason is set, and returns that reason.
-pub(crate) async fn write_loop(s: &Shared, write: &mut impl WriteMsg) -> Closing {
-    let mut link = s.q.lock().unwrap().subscribe();
-    let mut close = s.close.subscribe();
-    let mut turn = Turn::default();
-    loop {
-        let c = *close.borrow();
-        if let Some(c) = c {
-            return c;
-        }
-        let next = s.next(&mut turn, Instant::now());
-        match next {
-            Some((e, is_layout)) => {
-                let step = match s.build(e) {
-                    Some(m) => send_one(s, &mut link, &mut close, write.write(m)).await,
-                    None => Step::Failed, // a stamped message failing `check`: as a bad write
-                };
-                match step {
-                    Step::Sent => {
-                        if is_layout {
-                            s.slots.lock().unwrap().layout_written();
-                        }
-                    }
-                    Step::Abort => {}
-                    Step::Failed => s.end(CloseReason::BadMessage, false),
-                    Step::Stalled => s.end(CloseReason::ControlStall, false),
-                }
-            }
-            None => tokio::select! {
-                () = s.wake.notified() => {}
-                _ = close.changed() => {}
-            },
-        }
     }
 }
 
