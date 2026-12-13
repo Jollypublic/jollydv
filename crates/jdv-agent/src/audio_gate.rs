@@ -8,7 +8,7 @@
 //! [`Gate::rate`], and the loop's once-a-period housekeeping calls [`Gate::poll`].
 #![cfg_attr(
     not(any(test, target_os = "linux")),
-    expect(dead_code, reason = "used by `control::Audio`, which is Linux only")
+    expect(dead_code, reason = "used by `agent_loop::Audio`, which is Linux only")
 )]
 
 /// The sound server is tried again this often while audio is wanted.

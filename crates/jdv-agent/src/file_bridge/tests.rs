@@ -1,8 +1,8 @@
 use super::*;
-use crate::files::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
+use crate::io::msg;
 use jdv_proto::control::{Bstr, Control};
 use jdv_proto::file::{ACK_EVERY, FileAccept, FileCancel, FileChunk, FileOffer};
-use jdv_proto::local::{self, Dir};
+use jdv_proto::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
 use std::sync::atomic::AtomicU64;
 #[cfg(unix)]
 use {
@@ -85,9 +85,7 @@ fn start(l: &Link, epoch: u64) {
 }
 
 fn jdvd(l: &Link, id: u16, body: Vec<u8>) {
-    let t = local::table(Dir::JdvdToAgent);
-    let ty = t.iter().find(|t| t.id == id).unwrap();
-    l.tx.send(Cmd::Jdvd(Message { ty, body })).unwrap();
+    l.tx.send(Cmd::Jdvd(msg(id, body))).unwrap();
 }
 fn offer(l: &Link, id: u64, name: &str, size: u64) {
     let name = name.into();
@@ -327,12 +325,14 @@ fn an_ack(id: u64, offset: u64) -> Tagged {
     (1, (FILE_ACCEPT, FileAccept { id, offset }.encode()))
 }
 
+const SECOND_US: u64 = 1_000_000;
+
 /// The channel from the bridge, a limiter, and the ids it writes at `now` after `sent`.
-struct Lim(SyncSender<Tagged>, Receiver<Tagged>, Limiter);
+struct Lim(SyncSender<Tagged>, Receiver<Tagged>, HeldMessages);
 impl Lim {
     fn new() -> Lim {
         let (tx, rx) = sync_channel(1024);
-        Lim(tx, rx, Limiter::default())
+        Lim(tx, rx, HeldMessages::default())
     }
     fn drain(&mut self, now: u64, sent: impl IntoIterator<Item = Tagged>) -> Vec<(u16, u64)> {
         sent.into_iter().for_each(|m| self.0.send(m).unwrap());

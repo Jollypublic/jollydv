@@ -387,7 +387,7 @@ pub struct Partial {
 
 /// On a Windows host the storage is the console user's files.
 #[cfg(windows)]
-pub use crate::win_store::Storage;
+pub use crate::windows::file_store::Storage;
 
 #[cfg(all(test, unix))]
 mod tests;

@@ -2,9 +2,10 @@
 //!
 //! Pure logic: the caller supplies the frame, the damage and a monotonic clock (`Duration`), and
 //! sends what comes back. With the `tiles-off` feature everything goes to video (the baseline).
-use jdv_capture::Rect as CaptureRect;
+use crate::geometry::pixel_rect_from_damage;
+use jdv_capture::DamageRect;
 use jdv_codec::lossless::{self, RefineScheduler};
-use jdv_codec::tiles::{Rect, TILE, classify_damage, tiles_for_damage};
+use jdv_codec::tiles::{PixelRect, TILE_EDGE_PX, classify_damage, tiles_for_damage};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ const SENT_LOG: usize = 4096;
 #[derive(Debug, PartialEq, Eq)]
 pub struct TileOut {
     pub tile_seq: u64,
-    pub rect: Rect,
+    pub rect: PixelRect,
     /// zstd over raw BGRA (encoding 1).
     pub payload: Vec<u8>,
 }
@@ -44,11 +45,11 @@ pub struct Router {
     next_seq: u64,
     sched: RefineScheduler,
     /// `(tile_seq, rect)` of recent tiles, oldest first.
-    sent: VecDeque<(u64, Rect)>,
+    sent: VecDeque<(u64, PixelRect)>,
     /// Highest `tile_seq` already covered by a `tile_dropped`.
     dropped_upto: Option<u64>,
     /// Tiles due for refinement but not yet sent, oldest first; `refine` sends a few per call.
-    backlog: VecDeque<Rect>,
+    backlog: VecDeque<PixelRect>,
 }
 
 impl Router {
@@ -63,7 +64,7 @@ impl Router {
     }
 
     /// Decide one frame's route. A video route still schedules the damaged tiles for refinement.
-    pub fn route(&mut self, now: Duration, f: FrameRef<'_>, damage: &[CaptureRect]) -> Route {
+    pub fn route(&mut self, now: Duration, f: FrameRef<'_>, damage: &[DamageRect]) -> Route {
         let damage = rects(damage);
         if cfg!(feature = "tiles-off") {
             return Route::Video;
@@ -103,7 +104,7 @@ impl Router {
 
     /// Damage sent as video without routing (a keyframe, or tiles not yet safe to send): only
     /// schedules its tiles for refinement.
-    pub fn note(&mut self, now: Duration, f: FrameRef<'_>, damage: &[CaptureRect]) {
+    pub fn note(&mut self, now: Duration, f: FrameRef<'_>, damage: &[DamageRect]) {
         if cfg!(feature = "tiles-off") {
             return;
         }
@@ -122,7 +123,7 @@ impl Router {
         f: FrameRef<'_>,
         limit: usize,
         max_bytes: usize,
-        busy: &[Rect],
+        busy: &[PixelRect],
     ) -> Vec<TileOut> {
         if cfg!(feature = "tiles-off") {
             return Vec::new();
@@ -134,7 +135,7 @@ impl Router {
         for _ in 0..limit {
             let t = loop {
                 match self.backlog.pop_front() {
-                    Some(t) if busy.iter().any(|b| overlaps(b, &t)) => waiting.push_back(t),
+                    Some(t) if busy.iter().any(|b| b.intersects(&t)) => waiting.push_back(t),
                     t => break t,
                 }
             };
@@ -156,7 +157,7 @@ impl Router {
 
     /// (Re)starts these tiles' 500 ms; a tile waiting in the backlog leaves it, so it is sent
     /// once, after its newest change.
-    fn schedule(&mut self, now: Duration, tiles: &[Rect]) {
+    fn schedule(&mut self, now: Duration, tiles: &[PixelRect]) {
         if !self.backlog.is_empty() {
             self.backlog.retain(|r| !tiles.contains(r));
         }
@@ -166,7 +167,7 @@ impl Router {
     /// jdvd reports tiles up to `tile_seq` may have been dropped: re-refine all of their regions.
     pub fn on_tile_dropped(&mut self, now: Duration, tile_seq: u64) {
         let from = self.dropped_upto.map_or(0, |d| d.saturating_add(1));
-        let rects: Vec<Rect> = self
+        let rects: Vec<PixelRect> = self
             .sent
             .iter()
             .filter(|(s, _)| (from..=tile_seq).contains(s))
@@ -176,7 +177,7 @@ impl Router {
         self.dropped_upto = Some(self.dropped_upto.map_or(tile_seq, |d| d.max(tile_seq)));
     }
 
-    fn emit(&mut self, rect: Rect, payload: Vec<u8>) -> TileOut {
+    fn emit(&mut self, rect: PixelRect, payload: Vec<u8>) -> TileOut {
         let tile_seq = self.next_seq;
         self.next_seq += 1;
         if self.sent.len() == SENT_LOG {
@@ -191,27 +192,17 @@ impl Router {
     }
 }
 
-fn overlaps(a: &Rect, b: &Rect) -> bool {
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-}
-
-fn rects(damage: &[CaptureRect]) -> Vec<Rect> {
-    let r = |r: &CaptureRect| Rect {
-        x: r.x.into(),
-        y: r.y.into(),
-        w: r.w.into(),
-        h: r.h.into(),
-    };
-    damage.iter().map(r).collect()
+fn rects(damage: &[DamageRect]) -> Vec<PixelRect> {
+    damage.iter().map(pixel_rect_from_damage).collect()
 }
 
 /// Copy the tile's rows out of the frame and compress them; `None` if it falls outside the frame
 /// (the size changed since it was scheduled) or does not encode.
-fn encode_tile(f: FrameRef<'_>, t: Rect) -> Option<Vec<u8>> {
+fn encode_tile(f: FrameRef<'_>, t: PixelRect) -> Option<Vec<u8>> {
     if t.w == 0
         || t.h == 0
-        || t.w > TILE
-        || t.h > TILE
+        || t.w > TILE_EDGE_PX
+        || t.h > TILE_EDGE_PX
         || t.x + t.w > f.width
         || t.y + t.h > f.height
     {
@@ -239,8 +230,8 @@ mod tests {
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
     }
-    fn dmg(x: u16, y: u16, w: u16, h: u16) -> CaptureRect {
-        CaptureRect { x, y, w, h }
+    fn dmg(x: u16, y: u16, w: u16, h: u16) -> DamageRect {
+        DamageRect { x, y, w, h }
     }
     fn flat() -> Vec<u8> {
         vec![200; (W * H * 4) as usize]
@@ -274,7 +265,7 @@ mod tests {
         assert_eq!(t.len(), 1);
         assert_eq!(
             t[0].rect,
-            Rect {
+            PixelRect {
                 x: 0,
                 y: 0,
                 w: 64,
@@ -446,7 +437,7 @@ mod tests {
     }
     /// All 70 tiles of `screen(noise)` due at 500 ms, refined with this `max_bytes` until none
     /// are left: each call's tiles, and the order an uncapped call takes them in.
-    fn refine_all(noise: bool, max_bytes: usize) -> (Vec<Vec<TileOut>>, Vec<Rect>) {
+    fn refine_all(noise: bool, max_bytes: usize) -> (Vec<Vec<TileOut>>, Vec<PixelRect>) {
         let b = screen(noise);
         let f = FrameRef {
             bgra: &b,
@@ -525,7 +516,7 @@ mod tests_off {
             height: 128,
         };
         let mut r = Router::new();
-        let d = [CaptureRect {
+        let d = [DamageRect {
             x: 0,
             y: 0,
             w: 5,

@@ -36,7 +36,7 @@ impl Shared {
 }
 
 struct FakeSource(Arc<Shared>);
-impl Source for FakeSource {
+impl AudioSource for FakeSource {
     fn cork(&mut self, cork: bool) {
         self.0.push(Ev::Cork(cork));
     }

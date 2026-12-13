@@ -1,9 +1,10 @@
 use super::*;
 use crate::Packet;
-use crate::resize::{Geometry, ResizeError};
-use jdv_capture::Rect;
-use jdv_proto::frame::{HEADER_LEN, Header};
-use jdv_proto::local::{self, Ack, Dir};
+use crate::io::msg;
+use crate::linux::resize::{Geometry, ResizeError};
+use jdv_capture::DamageRect;
+use jdv_proto::header::{HEADER_LEN, Header};
+use jdv_proto::local_channel::Ack;
 use jdv_proto::media::VideoFrame;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -49,7 +50,7 @@ struct Script {
     /// Seeded noise in all four bytes of each pixel: tiles that do not compress.
     random: bool,
     /// Changes elsewhere: each rectangle is damaged at the first capture from its time.
-    once: Vec<(u64, Rect)>,
+    once: Vec<(u64, DamageRect)>,
 }
 impl Script {
     /// The 4x4 rectangle at (0, 0) changed.
@@ -63,8 +64,8 @@ impl Script {
         self.changed() || self.once.iter().any(|o| o.0 <= self.now.get())
     }
 }
-impl Source for Script {
-    fn capture(&mut self) -> Result<Frame, String> {
+impl CaptureSource for Script {
+    fn capture(&mut self) -> Result<CapturedFrame, String> {
         if self.captures >= self.limit {
             return Err("script ended".into());
         }
@@ -77,7 +78,7 @@ impl Source for Script {
         self.at.push(now);
         self.now.set(now + self.cost_us);
         let (width, height) = self.size.get();
-        let rect = Rect {
+        let rect = DamageRect {
             x: 0,
             y: 0,
             w: 4,
@@ -100,7 +101,7 @@ impl Source for Script {
                 *b = (s >> 24) as u8;
             }
         }
-        Ok(Frame {
+        Ok(CapturedFrame {
             width,
             height,
             bgra,
@@ -225,13 +226,6 @@ fn written(a: &mut TestAgent) -> Vec<(u16, Vec<u8>)> {
     got
 }
 
-fn msg(id: u16, body: Vec<u8>) -> Message {
-    let ty = local::table(Dir::JdvdToAgent).iter().find(|t| t.id == id);
-    Message {
-        ty: ty.unwrap(),
-        body,
-    }
-}
 fn start(epoch: u64, codec: Codec) -> Message {
     start_with(epoch, codec, 20_000_000, 30)
 }
@@ -465,7 +459,7 @@ fn flat_damage_after_the_keyframes_ack_is_one_tile_and_no_video() {
     a.tick(30).unwrap();
     let got = written(&mut a);
     let ids: Vec<u16> = got.iter().map(|g| g.0).collect();
-    assert_eq!(ids, [TYPE_TILE], "one tile, no video_frame");
+    assert_eq!(ids, [TILE], "one tile, no video_frame");
     let t = Tile::decode(&got[0].1).unwrap();
     assert_eq!((t.frame_seq, t.monitor_id, t.encoding), (0, 0, 1));
     assert_eq!((t.x, t.y, t.w, t.h), (0, 0, 64, 32));
@@ -599,13 +593,13 @@ fn a_seconds_counts_are_what_the_agent_did_and_a_quiet_second_has_no_line() {
     a.housekeep(t0 + 1_800_000).unwrap(); // its screen refined
     let got = written(&mut a);
     let ids: Vec<u16> = got.iter().map(|g| g.0).collect();
-    assert_eq!(ids, [0x0100, TYPE_TILE, TYPE_TILE, TYPE_TILE]);
+    assert_eq!(ids, [0x0100, TILE, TILE, TILE]);
     let bytes = |ty| -> u64 {
         let of_ty = got.iter().filter(|g| g.0 == ty);
         of_ty.map(|g| g.1.len() as u64).sum()
     };
-    let (video_bytes, tile_bytes) = (bytes(0x0100), bytes(TYPE_TILE));
-    let want = rate::Counts {
+    let (video_bytes, tile_bytes) = (bytes(0x0100), bytes(TILE));
+    let want = bitrate_control::Counts {
         since_us: Some(t0 + 1_100_000),
         frames: 1,
         keys: 1,
@@ -614,13 +608,13 @@ fn a_seconds_counts_are_what_the_agent_did_and_a_quiet_second_has_no_line() {
         video_bytes,
         tiles: 3,
         tile_bytes,
-        ..rate::Counts::default()
+        ..bitrate_control::Counts::default()
     };
     let line = |a: &TestAgent| {
         let p = a.p.as_ref().unwrap();
         (
             p.counts.clone(),
-            rate::rate_line(&p.counts, &p.rate, p.applied),
+            bitrate_control::rate_line(&p.counts, &p.rate, p.applied),
         )
     };
     let text = format!(
@@ -633,9 +627,9 @@ fn a_seconds_counts_are_what_the_agent_did_and_a_quiet_second_has_no_line() {
     a.housekeep(t0 + 2_100_000).unwrap(); // written, and the counts start again
     a.housekeep(t0 + 2_600_000).unwrap();
     assert!(written(&mut a).is_empty());
-    let quiet = rate::Counts {
+    let quiet = bitrate_control::Counts {
         since_us: Some(t0 + 2_100_000),
-        ..rate::Counts::default()
+        ..bitrate_control::Counts::default()
     };
     assert_eq!(line(&a), (quiet, None));
 }
@@ -704,9 +698,10 @@ fn until(a: &mut TestAgent, done: impl Fn(&(u16, Vec<u8>)) -> bool) -> Vec<(u16,
 #[cfg(unix)]
 #[test]
 fn clipboard_both_ways_through_x() {
-    use crate::clip_bridge::{CLIP_DATA, CLIP_OFFER, CLIP_REQUEST, TEXT, spawn, tests::*};
-    use crate::clipboard::{Reader, tests::*};
+    use crate::clipboard_bridge::{TEXT, spawn, tests::*};
+    use crate::linux::clipboard::{Reader, tests::*};
     use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control};
+    use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER, CLIPBOARD_REQUEST};
     let Some((_xvfb, name)) = start_xvfb() else {
         return;
     };
@@ -716,7 +711,7 @@ fn clipboard_both_ways_through_x() {
     // A copy in X becomes an offer; a request gets data equal to the text, in order.
     let text = "copied ✓".repeat(10_000);
     let _x_app = own(&name, text.clone().into_bytes(), false, false);
-    let got = until(&mut a, |g| g.0 == CLIP_OFFER);
+    let got = until(&mut a, |g| g.0 == CLIPBOARD_OFFER);
     let o = ClipOffer::decode(&got.last().unwrap().1).unwrap();
     assert_eq!((o.id % 2, o.size), (0, 100_000));
     assert_eq!(o.mime, [TEXT]);
@@ -724,7 +719,10 @@ fn clipboard_both_ways_through_x() {
     let mut copied = Vec::new();
     for (ty, b) in until(&mut a, |g| ClipData::decode(&g.1).is_ok_and(|d| d.last)) {
         let d = ClipData::decode(&b).unwrap();
-        assert_eq!((ty, d.id, d.offset), (CLIP_DATA, o.id, copied.len() as u64));
+        assert_eq!(
+            (ty, d.id, d.offset),
+            (CLIPBOARD_DATA, o.id, copied.len() as u64)
+        );
         copied.extend(d.data.0);
     }
     assert_eq!(copied, text.as_bytes());
@@ -737,7 +735,7 @@ fn clipboard_both_ways_through_x() {
         let last = (i + 1) * 32768 >= pasted.len();
         a.handle(&data(1, (i * 32768) as u64, last, c), 0).unwrap();
     }
-    let got = until(&mut a, |g| g.0 == CLIP_REQUEST);
+    let got = until(&mut a, |g| g.0 == CLIPBOARD_REQUEST);
     let r = ClipRequest::decode(&got[0].1).unwrap();
     assert_eq!((r.id, r.mime.as_str()), (1, TEXT));
     assert_eq!(x_app.next(Duration::from_secs(5)).unwrap(), Some(pasted));
@@ -748,12 +746,12 @@ fn clipboard_both_ways_through_x() {
 
 /// Fake time: jdvd's messages arrive at scripted times, and a wait jumps to the next arrival
 /// or to its deadline. The end of the script closes the channel.
-struct FakeClock {
+struct FakeLoopClock {
     now: Now,
     script: VecDeque<(u64, Message)>,
     waits: Rc<Cell<usize>>,
 }
-impl Clock for FakeClock {
+impl LoopClock for FakeLoopClock {
     fn now_us(&mut self) -> u64 {
         self.now.get()
     }
@@ -831,7 +829,7 @@ fn timed(cost_us: u64, script: Vec<(u64, Message)>) -> Timed {
     a.src.limit = 200; // a loop that never serves `rx` fails instead of hanging
     let (injected, waits) = (Rc::default(), Rc::default());
     a.set_input(Box::new(Pointer(now.clone(), Rc::clone(&injected))));
-    a.set_clock(Box::new(FakeClock {
+    a.set_clock(Box::new(FakeLoopClock {
         now: now.clone(),
         script: script.into(),
         waits: Rc::clone(&waits),
@@ -943,7 +941,7 @@ fn at_a_rate_controlled_5_fps_input_never_brings_captures_within_200_ms() {
 #[test]
 fn input_desktop_goes_out_inside_an_epoch_only() {
     let (mut a, _, _) = agent();
-    let desktops = crate::win_source::Desktops::default();
+    let desktops = crate::windows::source::Desktops::default();
     a.set_desktops(Box::new(desktops.clone()));
     a.begin().unwrap();
     written(&mut a);
@@ -1165,10 +1163,7 @@ fn on_a_static_screen_a_cursor_change_is_sent_within_a_period() {
         (at..=at + 33_333).contains(&s),
         "changed at {at}, sent at {s}"
     );
-    let cursors = written(&mut t.a)
-        .iter()
-        .filter(|g| g.0 == TYPE_CURSOR)
-        .count();
+    let cursors = written(&mut t.a).iter().filter(|g| g.0 == CURSOR).count();
     assert_eq!(cursors, 1);
     assert_eq!(t.a.src.at, [0], "no capture for the cursor");
 }
@@ -1177,7 +1172,7 @@ fn on_a_static_screen_a_cursor_change_is_sent_within_a_period() {
 #[test]
 fn on_a_static_screen_an_unacked_frame_still_trips_the_stall_keyframe() {
     let t0 = io::monotonic_us();
-    let stall = t0 + crate::send::STALL_US;
+    let stall = t0 + crate::send_window::STALL_US;
     let script = vec![(t0, start(1, Codec::Vp9)), (stall + 50_000, shutdown())];
     let mut t = damaged(t0, Some(vec![]), script);
     assert_eq!(run(&mut t), Ok(true));
@@ -1258,7 +1253,7 @@ fn tile_rows(got: &[(u16, Vec<u8>)]) -> Vec<(u64, u64, u16, u16, u16, u16)> {
         (t.tile_seq, t.frame_seq, t.x, t.y, t.w, t.h)
     };
     got.iter()
-        .filter(|g| g.0 == TYPE_TILE)
+        .filter(|g| g.0 == TILE)
         .map(|g| row(&g.1))
         .collect()
 }
@@ -1338,9 +1333,7 @@ fn floor_tiles(end: u64) -> Vec<((u16, u16, u16, u16), usize)> {
         ((t.x, t.y, t.w, t.h), b.len())
     };
     let got = written(&mut t.a).into_iter();
-    got.filter(|g| g.0 == TYPE_TILE)
-        .map(|g| tile(g.1))
-        .collect()
+    got.filter(|g| g.0 == TILE).map(|g| tile(g.1)).collect()
 }
 
 /// At the 250 kbit/s floor a keyframe's refinement takes no more than the
@@ -1407,7 +1400,7 @@ fn a_change_is_refined_while_other_video_is_always_in_flight() {
     let mut t = damaged(0, None, script);
     t.a.src.size.set((640, 128));
     t.a.src.noisy = true;
-    let b = Rect {
+    let b = DamageRect {
         x: 300,
         y: 70,
         w: 8,
@@ -1493,7 +1486,7 @@ fn tiles_off_writes_no_tile() {
         (200_000, tile_dropped(&seq0)),
     ];
     let (got, _) = run_until(2_000_000, (64, 32), false, vec![100_000], script);
-    assert!(got.iter().all(|g| g.0 != TYPE_TILE));
+    assert!(got.iter().all(|g| g.0 != TILE));
     assert_eq!(got.iter().filter(|g| g.0 == 0x0100).count(), 2);
 }
 
@@ -1581,8 +1574,8 @@ fn the_loop_wakes_for_a_repeat_and_passes_on_client_messages() {
     assert_eq!(*log.borrow(), want.map(|(t, s)| (t, s.to_string())));
 }
 
-use crate::clip_bridge::Pasted;
-use crate::clip_bridge::tests::{data, marked};
+use crate::clipboard_bridge::Pasted;
+use crate::clipboard_bridge::tests::{data, marked};
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 /// An agent on the fake clock with `Keys` and a stand-in bridge: the agent, the log, the
@@ -1768,17 +1761,17 @@ fn an_unmarked_chunk_holds_nothing() {
 mod files {
     use super::*;
     use crate::file_bridge::{Link, Tagged};
-    use crate::files::{FILE_CANCEL, FILE_OFFER};
-    use crate::storage::Storage;
+    use crate::linux::file_store::Storage;
     use jdv_proto::file::{FileCancel, FileOffer};
+    use jdv_proto::message_type::{FILE_CANCEL, FILE_OFFER};
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc::sync_channel;
     #[cfg(unix)]
     use {
-        crate::files::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE},
         jdv_proto::control::Bstr,
         jdv_proto::file::{CHUNK, FileAccept, FileChunk, FileDone},
+        jdv_proto::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE},
         sha2::{Digest, Sha256},
         std::path::PathBuf,
     };
@@ -1928,7 +1921,7 @@ mod files {
         quiet(&mut a);
         a.handle(&start(1, Codec::Vp9), 10).unwrap();
         let first = written(&mut a);
-        assert_eq!(first[0].0, TYPE_STARTED);
+        assert_eq!(first[0].0, STARTED);
         let got = until(&mut a, FILE_OFFER);
         assert_eq!(FileOffer::decode(&got[0].1).unwrap().name, "a.txt");
     }
@@ -2456,15 +2449,12 @@ mod audio {
         a.drain_audio(40).unwrap();
         let mut want = vec![];
         for b in &bodies {
-            let length = b.len() as u32;
-            let h = Header {
-                channel: 7,
-                message_type: 0x0600,
-                flags: 0,
-                length,
-            };
-            want.extend(h.encode());
-            want.extend(b);
+            want.extend(jdv_proto::encode_message(
+                jdv_proto::channel::AUDIO,
+                jdv_proto::message_type::AUDIO,
+                0,
+                b,
+            ));
         }
         assert_eq!(a.out, want);
     }
@@ -2515,12 +2505,12 @@ mod audio {
     /// The fake clock, whose thread queues packets up to `n`, stamped now, as each input
     /// message arrives (`every`: at every wait), before the loop has handled it.
     struct Feed {
-        clock: FakeClock,
+        clock: FakeLoopClock,
         f: Shared,
         n: u8,
         every: bool,
     }
-    impl Clock for Feed {
+    impl LoopClock for Feed {
         fn now_us(&mut self) -> u64 {
             self.clock.now_us()
         }
@@ -2586,7 +2576,7 @@ mod audio {
         let mut t = timed(0, script());
         let (spawn, f) = ready_spawner(depth);
         t.a.set_audio(spawn);
-        let clock = FakeClock {
+        let clock = FakeLoopClock {
             now: t.now.clone(),
             script: script().into(),
             waits: t.waits.clone(),

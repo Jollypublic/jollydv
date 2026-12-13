@@ -13,7 +13,7 @@ use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, CreateWindowAu
 use x11rb::protocol::xproto::{Property, Timestamp, Window, WindowClass};
 use x11rb::rust_connection::RustConnection;
 
-pub use crate::clip_bridge::MAX_TEXT;
+pub use crate::clipboard_bridge::MAX_TEXT;
 /// Limit for one fetch, from `ConvertSelection` to the last INCR chunk.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 

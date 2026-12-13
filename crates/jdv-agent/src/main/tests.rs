@@ -222,10 +222,15 @@ fn fake(lag: usize) -> Pipeline<Fake> {
         }))
     };
     let codec = if lag > 0 { Codec::Vp9 } else { Codec::H264 };
-    Pipeline::new(Box::new(make), codec, RateController::new(20_000_000, 30)).unwrap()
+    Pipeline::new(
+        Box::new(make),
+        codec,
+        BitrateController::new(20_000_000, 30),
+    )
+    .unwrap()
 }
 /// A `w`×`h` frame whose pixel at (x, y) holds its own coordinates, so a moved pixel shows.
-fn coded(w: u16, h: u16, damage: Vec<Rect>) -> Frame {
+fn coded(w: u16, h: u16, damage: Vec<DamageRect>) -> CapturedFrame {
     let px = |x: u16, y: u16| {
         [
             (x & 0xff) as u8,
@@ -237,7 +242,7 @@ fn coded(w: u16, h: u16, damage: Vec<Rect>) -> Frame {
     let bgra = (0..h)
         .flat_map(|y| (0..w).flat_map(move |x| px(x, y)))
         .collect();
-    Frame {
+    CapturedFrame {
         width: w,
         height: h,
         bgra,
@@ -258,7 +263,7 @@ fn crop_even_drops_the_odd_column_and_row_and_keeps_every_other_pixel() {
 
 #[test]
 fn crop_even_clips_damage_to_the_new_size_and_drops_damage_outside_it() {
-    let r = |x, y, w, h| Rect { x, y, w, h };
+    let r = |x, y, w, h| DamageRect { x, y, w, h };
     let damage = vec![
         r(0, 0, 1023, 767), // the whole screen
         r(1000, 10, 23, 5), // reaches the last column
@@ -279,7 +284,7 @@ fn crop_even_clips_damage_to_the_new_size_and_drops_damage_outside_it() {
 
 #[test]
 fn crop_even_returns_an_even_frame_unchanged() {
-    let damage = vec![Rect {
+    let damage = vec![DamageRect {
         x: 0,
         y: 0,
         w: 1024,
@@ -292,15 +297,15 @@ fn crop_even_returns_an_even_frame_unchanged() {
     assert_eq!(c.damage, damage);
 }
 
-fn frame(damage: &[Rect]) -> Frame {
-    Frame {
+fn frame(damage: &[DamageRect]) -> CapturedFrame {
+    CapturedFrame {
         width: 64,
         height: 32,
         bgra: vec![0; 64 * 32 * 4],
         damage: damage.to_vec(),
     }
 }
-const R: Rect = Rect {
+const R: DamageRect = DamageRect {
     x: 1,
     y: 2,
     w: 3,
@@ -324,7 +329,7 @@ fn lagging_encoder_is_flushed_on_a_static_screen() {
 }
 
 /// Cuts the rate at t = 1 s; returns the frames sent by that step.
-fn cut_step(p: &mut Pipeline<Fake>, damage: &[Rect]) -> Vec<Sent> {
+fn cut_step(p: &mut Pipeline<Fake>, damage: &[DamageRect]) -> Vec<Sent> {
     p.rate.on_backpressure(true);
     p.step(&frame(&[]), 0).unwrap();
     p.rate.on_backpressure(false);
@@ -501,7 +506,7 @@ fn restart_swaps_the_encoder_and_starts_a_clean_epoch() {
     let mut p = fake(3);
     p.step(&frame(&[R]), 0).unwrap(); // held by the lagging VP9 encoder
     p.ctl.on_backpressure(true);
-    p.restart(Codec::H264, RateController::new(20_000_000, 30))
+    p.restart(Codec::H264, BitrateController::new(20_000_000, 30))
         .unwrap();
     assert!(p.pending.is_empty());
     let got = p.step(&frame(&[]), 1).unwrap();
@@ -534,7 +539,7 @@ fn refinement_waits_for_owed_video_and_avoids_frames_in_flight() {
     p.ctl.on_ack(2);
     assert!(p.tiles_ready() && regions(&p).is_empty());
     p.step(&frame(&[R]), 40).unwrap();
-    p.check_stall(io::monotonic_us() + send::STALL_US);
+    p.check_stall(io::monotonic_us() + send_window::STALL_US);
     assert!(regions(&p).is_empty() && !p.refine_ready(), "written off");
 }
 
@@ -545,7 +550,7 @@ fn full_window_stops_encoding() {
     for t in 0..20 {
         n += p.step(&frame(&[R]), t).unwrap().len();
     }
-    assert_eq!(n, send::WINDOW);
+    assert_eq!(n, send_window::WINDOW);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! File bridge (spec/protocol.md §4.4): a thread of its own, never the control or
-//! frame loop, runs files.rs's `Inbox` and files_out.rs's `Outbox` and talks to control.rs through
-//! bounded channels only, as clip_bridge.rs does for the clipboard.
+//! frame loop, runs file_upload.rs's `UploadReceiver` and file_download.rs's `DownloadSender`
+//! and talks to agent_loop.rs through bounded channels only, as clipboard_bridge.rs does for the
+//! clipboard.
 
 use std::collections::VecDeque;
 use std::io;
@@ -10,21 +11,23 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync
 use std::time::Duration;
 
 use jdv_proto::file;
+use jdv_proto::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE};
+use jdv_proto::rate_window::RateWindow;
 
-use crate::clip_bridge::Out;
-use crate::files::{FILE_DONE, Inbox};
-use crate::files_out::Outbox;
+use crate::clipboard_bridge::Out;
+use crate::file_download::DownloadSender;
+use crate::file_upload::UploadReceiver;
 use crate::io::Message;
-use crate::storage::Storage;
+use crate::linux::file_store::Storage;
 
-/// Depth of each channel to and from control.rs.
+/// Depth of each channel to and from agent_loop.rs.
 const DEPTH: usize = 64;
-/// How long the bridge waits for control.rs while attached before it rescans or sends again.
+/// How long the bridge waits for agent_loop.rs while attached before it rescans or sends again.
 const POLL: Duration = Duration::from_millis(10);
 /// The listing is rescanned this often while attached (2 s), in microseconds.
 const RESCAN_US: u64 = 2_000_000;
 
-/// What control.rs tells the bridge.
+/// What agent_loop.rs tells the bridge.
 pub enum Cmd {
     Jdvd(Message),
     /// `start` of this epoch, after `started` is written, and whether file transfer is on (its
@@ -34,14 +37,15 @@ pub enum Cmd {
     Shutdown,
 }
 
-/// One message for jdvd, tagged with the epoch it belongs to; control.rs drops older ones.
+/// One message for jdvd, tagged with the epoch it belongs to; agent_loop.rs drops older ones.
 pub type Tagged = (u64, Out);
 
-/// control.rs's ends of the bridge.
+/// agent_loop.rs's ends of the bridge.
 pub struct Link {
     pub tx: SyncSender<Cmd>,
     pub rx: Receiver<Tagged>,
-    /// Set by control.rs when `tx` was full and a message was dropped: the transfers end with `io`.
+    /// Set by agent_loop.rs when `tx` was full and a message was dropped: the transfers end with
+    /// `io`.
     pub full: Arc<AtomicBool>,
 }
 
@@ -65,8 +69,8 @@ fn spawn_with(open: Opener, clock: impl Fn() -> u64 + Send + 'static) -> Link {
     // the thread that holds it, and never leaves that thread.
     std::thread::spawn(move || {
         let mut bridge = Bridge {
-            inbox: Inbox::new(None),
-            outbox: Outbox::new(None),
+            inbox: UploadReceiver::new(None),
+            outbox: DownloadSender::new(None),
             open: Some(open),
             epoch: None,
             last_scan: 0,
@@ -78,14 +82,14 @@ fn spawn_with(open: Opener, clock: impl Fn() -> u64 + Send + 'static) -> Link {
 }
 
 struct Bridge {
-    inbox: Inbox<Storage>,
-    outbox: Outbox,
+    inbox: UploadReceiver<Storage>,
+    outbox: DownloadSender,
     /// The storage opener, until the first `start` with file transfer on takes it.
     open: Option<Opener>,
     /// The current epoch while attached (between `start` and `pause`).
     epoch: Option<u64>,
     last_scan: u64,
-    /// A message control.rs's channel had no room for, sent first next time.
+    /// A message agent_loop.rs's channel had no room for, sent first next time.
     pending: Option<Tagged>,
 }
 
@@ -98,7 +102,7 @@ impl Bridge {
         clock: impl Fn() -> u64,
     ) {
         loop {
-            // Paused, there is nothing to send or scan: block until control.rs says something.
+            // Paused, there is nothing to send or scan: block until agent_loop.rs says something.
             let mut next = match self.epoch {
                 Some(_) => cmds.recv_timeout(POLL),
                 None => cmds.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -154,11 +158,11 @@ impl Bridge {
         true
     }
 
-    /// Opens the storage and hands the `Inbox` and `Outbox` their handles; a failed open leaves
-    /// both without storage, logged once.
+    /// Opens the storage and hands the `UploadReceiver` and `DownloadSender` their handles; a
+    /// failed open leaves both without storage, logged once.
     fn open_storage(&mut self, open: Opener) {
         let store = open().map_err(|e| eprintln!("jdv-agent: file storage off: {e}"));
-        // A second handle on the same two directory fds, for the `Outbox`.
+        // A second handle on the same two directory fds, for the `DownloadSender`.
         let dup = |s: Storage| -> io::Result<_> {
             let d = s.try_clone()?;
             Ok((s, d))
@@ -166,8 +170,8 @@ impl Bridge {
         let pair = store.ok().map(dup).transpose();
         let pair = pair.map_err(|e| eprintln!("jdv-agent: file transfer off: {e}"));
         let (up, down) = pair.ok().flatten().unzip();
-        self.inbox = Inbox::new(up);
-        self.outbox = Outbox::new(down);
+        self.inbox = UploadReceiver::new(up);
+        self.outbox = DownloadSender::new(down);
     }
 
     /// A message to the bridge was dropped: both transfers end with `io`.
@@ -184,7 +188,7 @@ impl Bridge {
         self.pending = None;
     }
 
-    /// Hands messages to `out`, the upload's first, until it is full; false once control.rs has
+    /// Hands messages to `out`, the upload's first, until it is full; false once agent_loop.rs has
     /// gone. A stored upload's receipt is followed by a rescan, so the new file is offered.
     fn feed(&mut self, out: &SyncSender<Tagged>) -> bool {
         let epoch = self.epoch.unwrap_or_default(); // paused, nothing is queued: `reset` cleared it
@@ -214,23 +218,30 @@ impl Bridge {
 /// jdvd drops the agent's over 200 in any second (spec/local-channel.md §2); two of these fixed
 /// seconds never exceed that.
 pub const PER_SECOND: u32 = 100;
-/// Held messages beyond which control.rs stops taking from the bridge. A rescan gives at most 64
+/// Held messages beyond which agent_loop.rs stops taking from the bridge. A rescan gives at most 64
 /// withdrawals and 64 offers, so this fills only under a flood the client keeps up.
 const HELD: usize = 2 * DEPTH;
-const SECOND_US: u64 = 1_000_000;
 
-/// What control.rs writes from the bridge (protocol §1.1): at most `PER_SECOND` messages a second
-/// other than chunks and acks (`file_accept`s with an offset past 0), in order; the rest wait for
-/// the next second. Chunks are bounded by the window and acks by one per `ACK_EVERY` stored, so
-/// neither is ever held, nor queued behind a held message.
-#[derive(Default)]
-pub struct Limiter {
-    /// The current second's start and the messages counted in it.
-    second: Option<(u64, u32)>,
+/// What agent_loop.rs writes from the bridge (protocol §1.1): at most `PER_SECOND` messages a
+/// second other than chunks and acks (`file_accept`s with an offset past 0), in order; the rest
+/// wait for the next second. Chunks are bounded by the window and acks by one per `ACK_EVERY`
+/// stored, so neither is ever held, nor queued behind a held message.
+pub struct HeldMessages {
+    /// The messages counted in the current second, against `PER_SECOND`.
+    window: RateWindow<u64>,
     held: VecDeque<Tagged>,
 }
 
-impl Limiter {
+impl Default for HeldMessages {
+    fn default() -> Self {
+        Self {
+            window: RateWindow::new(PER_SECOND),
+            held: VecDeque::new(),
+        }
+    }
+}
+
+impl HeldMessages {
     /// Hands `write` the held messages whose turn has come, then what `rx` has, holding those over
     /// the cap; at `HELD` held it leaves the rest in `rx`.
     pub fn drain<E>(
@@ -239,19 +250,13 @@ impl Limiter {
         now: u64,
         mut write: impl FnMut(Tagged) -> Result<(), E>,
     ) -> Result<(), E> {
-        if self
-            .second
-            .is_some_and(|(t, _)| now.saturating_sub(t) >= SECOND_US)
-        {
-            self.second = None;
-        }
-        while !self.held.is_empty() && self.count(now) {
+        while !self.held.is_empty() && !self.window.is_over_cap(now) {
             write(self.held.pop_front().expect("not empty"))?;
         }
         while self.held.len() < HELD {
             let Ok(m) = rx.try_recv() else { break };
             // An other behind a held one waits too, so the others keep their order.
-            if exempt(&m.1) || (self.held.is_empty() && self.count(now)) {
+            if exempt(&m.1) || (self.held.is_empty() && !self.window.is_over_cap(now)) {
                 write(m)?;
             } else {
                 self.held.push_back(m);
@@ -259,21 +264,10 @@ impl Limiter {
         }
         Ok(())
     }
-
-    /// Counts one message in the second; false when the second's `PER_SECOND` are spent.
-    fn count(&mut self, now: u64) -> bool {
-        let (_, n) = self.second.get_or_insert((now, 0));
-        if *n >= PER_SECOND {
-            return false;
-        }
-        *n += 1;
-        true
-    }
 }
 
 /// A chunk, or one of the bridge's acks: a `file_accept` with an offset past 0.
 fn exempt((ty, body): &Out) -> bool {
-    use crate::files::{FILE_ACCEPT, FILE_CHUNK};
     use jdv_proto::control::Control;
     let ack = || file::FileAccept::decode(body).is_ok_and(|a| a.offset.unwrap_or(0) > 0);
     *ty == FILE_CHUNK || (*ty == FILE_ACCEPT && ack())

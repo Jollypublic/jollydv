@@ -1,7 +1,7 @@
 //! The agent's side of the local channel (spec/local-channel.md §1, §3): starts paused, sends
-//! `ready` then `layout_report`, then serves `start`, `pause` and `shutdown` over a `Source`, so
-//! the loop is tested without X. Encoder swaps and the window are `Pipeline::restart` and
-//! `SendControl`'s; damage tracking is the capturer's `pause`/`resume`.
+//! `ready` then `layout_report`, then serves `start`, `pause` and `shutdown` over a
+//! `CaptureSource`, so the loop is tested without X. Encoder swaps and the window are
+//! `Pipeline::restart` and `SendControl`'s; damage tracking is the capturer's `pause`/`resume`.
 //! Startup wiring (fd move, codec probe, encoder sizes) is main.rs's.
 
 use std::collections::VecDeque;
@@ -10,38 +10,35 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TrySendError};
 use std::time::Duration;
 
-use jdv_capture::{Frame, Rect as CaptureRect};
+use jdv_capture::{CapturedFrame, DamageRect};
 use jdv_proto::control::{ClipData, Control, Resize};
 use jdv_proto::input::Key;
-use jdv_proto::local::{
-    CaptureState, Codec, InputDesktop, LayoutReport, Lock, LockResult, Monitor, Ready, Start,
-    Started,
+use jdv_proto::local_channel::message_type::{
+    CAPTURE_STATE, INPUT_DESKTOP, LAYOUT_REPORT, LOCK_RESULT, READY, STARTED,
 };
+use jdv_proto::local_channel::{self};
+use jdv_proto::local_channel::{
+    CaptureState, Codec, InputDesktop, LayoutReport, Lock, LockResult, Ready, ReportedMonitor,
+    Start, Started,
+};
+use jdv_proto::message_type::{CURSOR, TILE};
 use jdv_proto::tiles::{ENCODING_ZSTD_BGRA, Tile};
 
 #[cfg(target_os = "linux")]
 use crate::audio_bridge;
 #[cfg(target_os = "linux")]
 use crate::audio_gate::{self, Gate};
-use crate::clip_bridge::Link;
-use crate::cursor::CursorSource;
-use crate::file_bridge::{self, Cmd, Limiter};
-use crate::input::{self, Injector};
+use crate::bitrate_control::{self, BitrateController};
+use crate::clipboard_bridge::Link;
+use crate::file_bridge::{self, Cmd, HeldMessages};
+use crate::geometry::{damage_from_pixel_rect, pixel_rect_from_region};
 use crate::io::{self, Message};
-use crate::rate::{self, RateController};
-use crate::resize::Resizer;
-use crate::tiles::{FrameRef, Route, Router, TileOut};
+use crate::linux::cursor::CursorSource;
+use crate::linux::input::{self, Injector};
+use crate::linux::resize::Resizer;
+use crate::tile_router::{FrameRef, Route, Router, TileOut};
 use crate::{Encode, FPS, MakeEncoder, Pipeline};
 
-const PROTO: u64 = 1;
-const TYPE_CURSOR: u16 = 0x000B;
-const TYPE_TILE: u16 = 0x0200;
-const TYPE_READY: u16 = 0x7F07;
-const TYPE_STARTED: u16 = 0x7F08;
-const TYPE_LAYOUT_REPORT: u16 = 0x7F10;
-const TYPE_CAPTURE_STATE: u16 = 0x7F11;
-const TYPE_INPUT_DESKTOP: u16 = 0x7F13;
-const TYPE_LOCK_RESULT: u16 = 0x7F14;
 /// Clipboard messages to jdvd in any second, counted when written (spec/local-channel.md §3).
 const CLIP_PER_SEC: usize = 50;
 /// How long after injected input the next capture waits at least, so it shows the input.
@@ -99,7 +96,7 @@ fn hop_line(frame_seq: u64, encode_done_us: u64, body: &[u8]) -> String {
 }
 
 /// The loop's clock and its wait on jdvd's messages: CLOCK_MONOTONIC in the agent, a fake in tests.
-pub trait Clock {
+pub trait LoopClock {
     fn now_us(&mut self) -> u64;
     /// The next message, waiting until `due_us` at most. A queued message is returned even when
     /// `due_us` has passed.
@@ -112,9 +109,9 @@ pub trait Clock {
     fn sleep_until(&mut self, due_us: u64);
 }
 
-pub struct Monotonic;
+pub struct MonotonicLoopClock;
 
-impl Clock for Monotonic {
+impl LoopClock for MonotonicLoopClock {
     fn now_us(&mut self) -> u64 {
         io::monotonic_us()
     }
@@ -131,9 +128,15 @@ impl Clock for Monotonic {
     }
 }
 
+// The old names, for the files under `windows/` that still use them.
+#[cfg(any(windows, test))]
+pub use LoopClock as Clock;
+#[cfg(windows)]
+pub use MonotonicLoopClock as Monotonic;
+
 /// Screen capture behind the loop: the X11 capturer in the agent, a script in tests.
-pub trait Source {
-    fn capture(&mut self) -> Result<Frame, String>;
+pub trait CaptureSource {
+    fn capture(&mut self) -> Result<CapturedFrame, String>;
     /// Stop damage tracking while no client is attached.
     fn pause(&mut self) -> Result<(), String>;
     /// Start it again; the next capture is a full frame.
@@ -149,8 +152,11 @@ pub trait Source {
     }
 }
 
+// The trait's old name, for the files under `windows/` that still use it.
+pub use CaptureSource as Source;
+
 /// The input desktop's name owed to jdvd on a Windows host: the followers'
-/// `win_source::Desktops`.
+/// `windows::source::Desktops`.
 pub trait InputDesktops {
     /// A new epoch: the first name read after it is owed, whatever it is.
     fn restart(&self);
@@ -158,7 +164,7 @@ pub trait InputDesktops {
     fn take(&self, now_us: u64) -> Option<String>;
 }
 
-pub struct Agent<S: Source, W: Write, E: Encode + ?Sized> {
+pub struct Agent<S: CaptureSource, W: Write, E: Encode + ?Sized> {
     src: S,
     out: W,
     codecs: Vec<Codec>,
@@ -173,7 +179,7 @@ pub struct Agent<S: Source, W: Write, E: Encode + ?Sized> {
     reported_us: Option<u64>,
     /// The damage of captures held back at an unreported size inside that gap; `Some` until
     /// a capture is sent.
-    held: Option<Vec<CaptureRect>>,
+    held: Option<Vec<DamageRect>>,
     /// Input injection; `None` drops input.
     input: Option<Box<dyn Injector>>,
     /// Cursor watcher; `None` sends no cursor.
@@ -186,7 +192,7 @@ pub struct Agent<S: Source, W: Write, E: Encode + ?Sized> {
     files: Option<file_bridge::Link>,
     /// The latest `start`, `pause` or `shutdown` the bridge had no room for, sent first.
     ctl: Option<Cmd>,
-    limiter: Limiter,
+    limiter: HeldMessages,
     /// The epoch of the last `start`; the bridge's messages tagged with another are dropped.
     epoch: u64,
     /// The paste waiting for its outcome, if any.
@@ -197,13 +203,13 @@ pub struct Agent<S: Source, W: Write, E: Encode + ?Sized> {
     clip_sent: VecDeque<u64>,
     /// RandR; `None` refuses `resize`.
     resizer: Option<Box<dyn Resizer>>,
-    clock: Box<dyn Clock>,
+    clock: Box<dyn LoopClock>,
     /// When the last frame was captured for sending: by `start`, `resize` or `tick`.
     captured_us: u64,
     /// Tiles or video per frame; one per session, so `tile_seq` keeps rising across epochs.
     router: Router,
     /// The last frame sent, kept for idle refinement, so it needs no capture.
-    last: Option<Frame>,
+    last: Option<CapturedFrame>,
     /// Tile bytes idle refinement may still write: grows by the per-period
     /// video budget each period, up to `REFINE_BYTES_PER_TICK`, and goes negative by at most
     /// one tile.
@@ -245,10 +251,10 @@ struct Audio {
 #[cfg(target_os = "linux")]
 impl Audio {
     /// A rate controller tick: its step (a `Full` or `Rise` is a cut), target, floor and ceiling.
-    fn rate(&mut self, now_us: u64, r: &RateController) {
+    fn rate(&mut self, now_us: u64, r: &BitrateController) {
         let step = r.stepped().map(|s| match s {
-            rate::Step::Up => audio_gate::Step::Up,
-            rate::Step::Full | rate::Step::Rise => audio_gate::Step::Cut,
+            bitrate_control::Step::Up => audio_gate::Step::Up,
+            bitrate_control::Step::Full | bitrate_control::Step::Rise => audio_gate::Step::Cut,
         });
         let (floor, max) = r.bounds();
         self.gate.rate(now_us, step, r.bitrate(), floor, max);
@@ -294,32 +300,10 @@ fn send<W: Write>(out: &mut W, id: u16, body: &[u8]) -> Result<(), String> {
     io::write_local(out, id, body).map_err(|e| e.to_string())
 }
 
-/// A tile's rectangle; it lies inside a frame whose sides are u16.
-fn capture_rect(t: &TileOut) -> CaptureRect {
-    let r = t.rect;
-    CaptureRect {
-        x: r.x as u16,
-        y: r.y as u16,
-        w: r.w as u16,
-        h: r.h as u16,
-    }
-}
-
-/// A video frame's region as a tile rectangle.
-fn tile_rect(r: &jdv_proto::media::Region) -> jdv_codec::tiles::Rect {
-    let u = u32::from;
-    jdv_codec::tiles::Rect {
-        x: u(r.x),
-        y: u(r.y),
-        w: u(r.w),
-        h: u(r.h),
-    }
-}
-
 /// One `tile` on monitor 0, citing the last frame sent (spec/local-channel.md §3); its body's
 /// length.
 fn write_tile<W: Write>(out: &mut W, frame_seq: u64, t: &TileOut) -> Result<u64, String> {
-    let r = capture_rect(t);
+    let r = damage_from_pixel_rect(&t.rect); // inside a frame, whose sides are u16
     let body = Tile {
         tile_seq: t.tile_seq,
         frame_seq,
@@ -333,11 +317,11 @@ fn write_tile<W: Write>(out: &mut W, frame_seq: u64, t: &TileOut) -> Result<u64,
     }
     .encode()
     .map_err(|e| format!("tile: {e:?}"))?;
-    send(out, TYPE_TILE, &body)?;
+    send(out, TILE, &body)?;
     Ok(body.len() as u64)
 }
 
-impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
+impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
     pub fn new(src: S, out: W, make: MakeEncoder<E>, codecs: Vec<Codec>) -> Self {
         Self {
             src,
@@ -355,13 +339,13 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             clip: None,
             files: None,
             ctl: None,
-            limiter: Limiter::default(),
+            limiter: HeldMessages::default(),
             epoch: 0,
             paste: None,
             mods: 0,
             clip_sent: VecDeque::new(),
             resizer: None,
-            clock: Box::new(Monotonic),
+            clock: Box::new(MonotonicLoopClock),
             captured_us: 0,
             router: Router::new(),
             last: None,
@@ -391,7 +375,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
     #[cfg(target_os = "linux")]
     fn audio_on(&mut self, body: &[u8], now_us: u64) {
         let Some(a) = self.audio.as_mut() else { return };
-        let Some(on) = jdv_proto::local::AudioOn::decode(body) else {
+        let Some(on) = jdv_proto::local_channel::AudioOn::decode(body) else {
             return eprintln!("jdv-agent: bad audio_on body ignored");
         };
         if on && a.link.is_none() {
@@ -442,7 +426,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
     }
 
     #[cfg(test)]
-    pub fn set_clock(&mut self, c: Box<dyn Clock>) {
+    pub fn set_clock(&mut self, c: Box<dyn LoopClock>) {
         self.clock = c;
     }
 
@@ -481,7 +465,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         };
         send(
             &mut self.out,
-            TYPE_INPUT_DESKTOP,
+            INPUT_DESKTOP,
             &InputDesktop { name }.encode(),
         )
     }
@@ -492,7 +476,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             return Ok(());
         };
         while let Ok(r) = answers.try_recv() {
-            send(&mut self.out, TYPE_LOCK_RESULT, &r.encode())?;
+            send(&mut self.out, LOCK_RESULT, &r.encode())?;
         }
         Ok(())
     }
@@ -571,11 +555,11 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             audio.push(jdv_proto::control::AudioCodec::Opus);
         }
         let ready = Ready {
-            proto: PROTO,
+            proto: local_channel::PROTOCOL_VERSION,
             codecs: self.codecs.clone(),
             audio,
         };
-        send(&mut self.out, TYPE_READY, &ready.encode())?;
+        send(&mut self.out, READY, &ready.encode())?;
         self.report(&f)?;
         self.tell_states()
     }
@@ -583,13 +567,13 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
     /// Each change of the source's capture state, once.
     fn tell_states(&mut self) -> Result<(), String> {
         while let Some(state) = self.src.state_change()? {
-            send(&mut self.out, TYPE_CAPTURE_STATE, &state.encode())?;
+            send(&mut self.out, CAPTURE_STATE, &state.encode())?;
         }
         Ok(())
     }
 
-    fn report(&mut self, f: &Frame) -> Result<(), String> {
-        let monitor = Monitor {
+    fn report(&mut self, f: &CapturedFrame) -> Result<(), String> {
+        let monitor = ReportedMonitor {
             id: 0,
             w: f.width.into(),
             h: f.height.into(),
@@ -600,7 +584,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         let body = LayoutReport {
             monitors: vec![monitor],
         };
-        send(&mut self.out, TYPE_LAYOUT_REPORT, &body.encode())?;
+        send(&mut self.out, LAYOUT_REPORT, &body.encode())?;
         self.reported = (f.width, f.height);
         Ok(())
     }
@@ -613,7 +597,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
     /// Before `f` is sent: reports its size if that changed. Inside `REPORT_GAP_US` of the last
     /// report, `f` is held instead: `None`, its damage kept, and the loop captures again when
     /// the gap ends. Else `Some(changed)`, and `f` carries the damage held before it.
-    fn reported_for(&mut self, f: &mut Frame, now_us: u64) -> Result<Option<bool>, String> {
+    fn reported_for(&mut self, f: &mut CapturedFrame, now_us: u64) -> Result<Option<bool>, String> {
         let changed = (f.width, f.height) != self.reported;
         if changed && now_us < self.report_due_us() {
             self.held.get_or_insert_default().append(&mut f.damage);
@@ -626,7 +610,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         let (w, h) = (f.width, f.height);
         let kept = self.held.take().unwrap_or_default().into_iter();
         f.damage
-            .extend(kept.filter(|r| r.x < w && r.y < h).map(|r| CaptureRect {
+            .extend(kept.filter(|r| r.x < w && r.y < h).map(|r| DamageRect {
                 w: r.w.min(w - r.x),
                 h: r.h.min(h - r.y),
                 ..r
@@ -746,7 +730,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         }
         self.src.resume()?;
         let mut f = self.src.capture()?;
-        let rate = RateController::new(s.max_bitrate_bps, s.max_fps);
+        let rate = BitrateController::new(s.max_bitrate_bps, s.max_fps);
         let p = match self.p.as_mut() {
             Some(p) => {
                 p.restart(s.codec, rate)?;
@@ -765,11 +749,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             self.router.number_from(base);
         }
         let send_now = self.reported_for(&mut f, now_us)?.is_some();
-        send(
-            &mut self.out,
-            TYPE_STARTED,
-            &Started { epoch: s.epoch }.encode(),
-        )?;
+        send(&mut self.out, STARTED, &Started { epoch: s.epoch }.encode())?;
         self.running = true;
         self.epoch = s.epoch;
         // After `started`, so nothing reaches jdvd before it; `files: false` opens no storage.
@@ -869,12 +849,12 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         if let Some(p) = self.p.as_mut() {
             let since = *p.counts.since_us.get_or_insert(now_us);
             if now_us.saturating_sub(since) >= 1_000_000 {
-                if let Some(line) = rate::rate_line(&p.counts, &p.rate, p.applied) {
+                if let Some(line) = bitrate_control::rate_line(&p.counts, &p.rate, p.applied) {
                     eprintln!("{line}");
                 }
-                p.counts = rate::Counts {
+                p.counts = bitrate_control::Counts {
                     since_us: Some(now_us),
-                    ..rate::Counts::default()
+                    ..bitrate_control::Counts::default()
                 };
             }
             p.check_stall(now_us);
@@ -890,7 +870,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             .transpose()?
             .flatten()
         {
-            send(&mut self.out, TYPE_CURSOR, &body)?;
+            send(&mut self.out, CURSOR, &body)?;
         }
         if let (Some(p), Some(f)) = (self.p.as_mut(), self.last.as_ref())
             && self.refine_credit > 0
@@ -903,7 +883,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             };
             let now = Duration::from_micros(now_us);
             let max_bytes = self.refine_credit as usize;
-            let busy: Vec<_> = p.in_flight_regions().map(tile_rect).collect();
+            let busy: Vec<_> = p.in_flight_regions().map(pixel_rect_from_region).collect();
             let tiles = self
                 .router
                 .refine(now, fr, REFINE_PER_TICK, max_bytes, &busy);
@@ -930,7 +910,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
     /// `tiles_ready`, else it goes to video and is noted for refinement. Tiles take the frame's
     /// damage, so `step` sends video only for what it owes; if it does send some, the tiles are
     /// noted instead of written, and a keyframe notes the full screen.
-    fn emit(&mut self, mut f: Frame, now_us: u64) -> Result<(), String> {
+    fn emit(&mut self, mut f: CapturedFrame, now_us: u64) -> Result<(), String> {
         let Some(p) = self.p.as_mut() else {
             return Ok(());
         };
@@ -953,7 +933,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         if let Some(a) = self.audio.as_mut() {
             a.rate(now_us, &p.rate); // `step` ticked the controller
         }
-        let full = [CaptureRect {
+        let full = [DamageRect {
             x: 0,
             y: 0,
             w: f.width,
@@ -977,7 +957,10 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
                 }
             }
             _ => {
-                let rects: Vec<CaptureRect> = tiles.iter().map(capture_rect).collect();
+                let rects: Vec<DamageRect> = tiles
+                    .iter()
+                    .map(|t| damage_from_pixel_rect(&t.rect))
+                    .collect();
                 self.router.note(now, fr, &rects);
             }
         }
