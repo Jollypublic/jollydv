@@ -36,7 +36,7 @@ unsafe extern "C" {
 
 /// What jdvd passes to one session's worker (§1.1's argv) and its two time limits.
 #[derive(Clone, Debug)]
-pub struct WorkerSpec {
+pub struct SessionWorkerSpec {
     pub path: PathBuf,
     pub session_id: String,
     pub user: String,
@@ -64,10 +64,10 @@ pub enum End {
 }
 
 /// The status pipe after `opened`.
-pub struct WorkerStatus(PipeReader);
+pub struct SessionWorkerStatus(PipeReader);
 
-/// A running worker; [`WorkerClient::stop`] or drop ends it and sweeps its logind session.
-pub struct WorkerClient {
+/// A running worker; [`SessionWorkerClient::stop`] or drop ends it and sweeps its logind session.
+pub struct SessionWorkerClient {
     child: Option<Child>,
     control: Option<PipeWriter>,
     id: String,
@@ -75,7 +75,12 @@ pub struct WorkerClient {
     loginctl: PathBuf,
 }
 
-fn argv(spec: &WorkerSpec) -> Vec<OsString> {
+// The old names, kept for their users.
+pub use SessionWorkerClient as WorkerClient;
+pub use SessionWorkerSpec as WorkerSpec;
+pub use SessionWorkerStatus as WorkerStatus;
+
+fn argv(spec: &SessionWorkerSpec) -> Vec<OsString> {
     let (uid, rhost) = (spec.uid.to_string(), spec.rhost.to_string());
     let mut v: Vec<OsString> = [
         ("--session", OsStr::new(&spec.session_id)),
@@ -98,10 +103,12 @@ fn bad(msg: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
 
-impl WorkerClient {
+impl SessionWorkerClient {
     /// Spawns the worker and waits up to `spec.open_timeout` for `opened <id>`; on anything else the worker
     /// is killed and reaped and the spawn fails.
-    pub fn spawn(spec: &WorkerSpec) -> io::Result<(WorkerClient, WorkerStatus, AgentIo)> {
+    pub fn spawn(
+        spec: &SessionWorkerSpec,
+    ) -> io::Result<(SessionWorkerClient, SessionWorkerStatus, AgentIo)> {
         // std makes every one of these close-on-exec.
         let (channel, sock) = UnixStream::pair()?;
         let (stderr, err_wr) = io::pipe()?;
@@ -126,12 +133,12 @@ impl WorkerClient {
         }
         let mut child = cmd.spawn()?;
         drop((cmd, sock, err_wr)); // our copies of the worker's ends, so its exit gives EOF
-        let mut status = WorkerStatus(rd);
+        let mut status = SessionWorkerStatus(rd);
         let id = status.opened(spec.open_timeout).inspect_err(|_| {
             let _ = child.kill();
             let _ = child.wait();
         })?;
-        let client = WorkerClient {
+        let client = SessionWorkerClient {
             child: Some(child),
             control: Some(ctl_wr),
             id,
@@ -160,7 +167,7 @@ impl WorkerClient {
     }
 }
 
-impl Drop for WorkerClient {
+impl Drop for SessionWorkerClient {
     fn drop(&mut self) {
         let _ = self.finish();
     }
@@ -179,7 +186,7 @@ fn wait_or_kill(child: &mut Child, limit: Duration) -> io::Result<()> {
     Ok(())
 }
 
-impl WorkerStatus {
+impl SessionWorkerStatus {
     fn opened(&mut self, timeout: Duration) -> io::Result<String> {
         let line = read_line(&mut self.0, Some(Instant::now() + timeout))?;
         match line.strip_prefix("opened ") {
@@ -259,11 +266,11 @@ mod tests {
         bin
     }
 
-    fn spec(tag: &str, body: &str) -> (WorkerSpec, PathBuf) {
+    fn spec(tag: &str, body: &str) -> (SessionWorkerSpec, PathBuf) {
         let d = std::env::temp_dir().join(format!("jdv-wc-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
-        let spec = WorkerSpec {
+        let spec = SessionWorkerSpec {
             path: script(&d, "worker", body),
             session_id: "s-1_a".into(),
             user: "jdvtest".into(),
@@ -279,9 +286,13 @@ mod tests {
     }
 
     /// A worker writing `opened c7`, then `body`; a fake loginctl appending to `<dir>/calls`, then `fake`.
-    fn opened(tag: &str, body: &str, fake: &str) -> (WorkerClient, WorkerStatus, AgentIo, PathBuf) {
+    fn opened(
+        tag: &str,
+        body: &str,
+        fake: &str,
+    ) -> (SessionWorkerClient, SessionWorkerStatus, AgentIo, PathBuf) {
         let (s, d) = spec(tag, &format!("echo opened c7\n{body}"));
-        let (mut c, st, io) = WorkerClient::spawn(&s).unwrap();
+        let (mut c, st, io) = SessionWorkerClient::spawn(&s).unwrap();
         let rec = format!("echo \"$*\" >> '{}/calls'\n{fake}", d.display());
         c.loginctl = script(&d, "loginctl", &rec);
         (c, st, io, d)
@@ -302,7 +313,7 @@ mod tests {
         let (mut s, d) = spec("fds", body);
         assert!(!argv(&s).contains(&"--allow-root".into()));
         s.allow_root = true;
-        let (mut c, st, io) = WorkerClient::spawn(&s).unwrap();
+        let (mut c, st, io) = SessionWorkerClient::spawn(&s).unwrap();
         c.loginctl = script(&d, "loginctl", "exit 0");
         assert_eq!(c.id, "c7");
         let argv = fs::read_to_string(d.join("argv")).unwrap();
@@ -340,7 +351,7 @@ mod tests {
             let (mut s, d) = spec(&format!("open{i}"), &body);
             s.open_timeout = SHORT;
             let t = Instant::now();
-            let e = WorkerClient::spawn(&s).err().unwrap();
+            let e = SessionWorkerClient::spawn(&s).err().unwrap();
             assert!(t.elapsed() < LONG, "{first}: {:?}", t.elapsed());
             let timed_out = e.kind() == io::ErrorKind::TimedOut;
             assert!(timed_out || !first.is_empty(), "{e}");

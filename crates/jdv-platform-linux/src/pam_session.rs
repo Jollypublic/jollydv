@@ -1,4 +1,4 @@
-//! A login session's PAM transaction (ADR-001 A1).
+//! A logind session's PAM transaction (ADR-001 A1).
 //! The conversation answers no prompt: no password exists here. `PAM_TTY` and `PAM_XDISPLAY` are
 //! never set. The handle is used from one thread only (the type is `!Send`).
 

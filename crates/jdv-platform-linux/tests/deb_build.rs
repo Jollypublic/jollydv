@@ -111,7 +111,7 @@ fn control_fields() {
         .filter(|e| e.starts_with("libvpx9"))
         .collect();
     assert_eq!(vpx, [&"libvpx9 (>= 1.14.0-1ubuntu2.3)"], "{depends}");
-    // The login session's packages.
+    // The logind session's packages.
     for want in ["libpam-systemd", "dbus-user-session", "x11-common"] {
         assert!(entries.contains(&want), "{want} not in Depends: {depends}");
     }
