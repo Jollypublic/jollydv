@@ -1,11 +1,11 @@
-// Tests for wt_wire.ts, the WebTransport wire, against a fake
+// Tests for wt_transport.ts, the WebTransport transport, against a fake
 // `WebTransport` built on Node's web streams.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
-import { wtWire } from "./wt_transport.ts";
+import { createWtTransport } from "./wt_transport.ts";
 import { encodeMessage, FLAG_CBOR } from "./proto.ts";
-import { Session } from "./connection.ts";
+import { Connection } from "./connection.ts";
 
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 const msg = (channel: number, type: number, n: number) => encodeMessage(channel, type, new Uint8Array(n).fill(channel + 1));
@@ -71,7 +71,7 @@ class FakeWt {
 
 function setup(hashes: string[] = []) {
   const wt = new FakeWt();
-  const w = wtWire("https://desk.example/wt", {
+  const w = createWtTransport("https://desk.example/wt", {
     hashes,
     make: (u, o) => { wt.url = u; wt.options = o; return wt as unknown as WebTransport; },
   });
@@ -94,10 +94,10 @@ test("auth_goes_first_on_the_live_stream", async () => {
   const wt = new FakeWt();
   const store = new Map<string, string>();
   const token = Buffer.alloc(32, 7).toString("base64url");
-  const s = new Session({
+  const s = new Connection({
     url: "https://desk.example/wt", codecs: ["vp9"], token,
     storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) },
-    wire: () => wtWire("https://desk.example/wt", { hashes: [], make: () => wt as unknown as WebTransport }),
+    wire: () => createWtTransport("https://desk.example/wt", { hashes: [], make: () => wt as unknown as WebTransport }),
   });
   assert.equal(s.transport, "webtransport");
   assert.equal(wt.live.chunks.length, 0);

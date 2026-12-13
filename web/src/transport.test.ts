@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { wsWire } from "./transport.ts";
+import { createWebSocketTransport } from "./transport.ts";
 
 class MockWs {
   sent: Uint8Array[] = [];
@@ -17,7 +17,7 @@ class MockWs {
 function setup() {
   const ws = new MockWs();
   let url = "";
-  const w = wsWire("wss://desk.example/ws", (u) => ((url = u), ws as unknown as WebSocket));
+  const w = createWebSocketTransport("wss://desk.example/ws", (u) => ((url = u), ws as unknown as WebSocket));
   const got: Uint8Array[] = [];
   const events: string[] = [];
   w.onopen = () => events.push("open");

@@ -12,19 +12,19 @@ import {
   TYPE_FRAME_ACK, decodeAudio, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeAudio,
   probeCodecs, type Codec, type ConsoleState,
 } from "./proto.ts";
-import { KeyframeGate, Reconnector, overlay, type ReconnectOptions } from "./reconnect.ts";
+import { KeyframeGate, Reconnector, reconnectOverlay, type ReconnectOptions } from "./reconnect.ts";
 import {
-  Session, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken, signInForm, type Options,
+  Connection, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken, signInForm, type Options,
 } from "./connection.ts";
 import { createToolbar, type Toolbar } from "./toolbar.ts";
 import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
 import { WT_BUDGET_MS, choose, fetchTransports, type Transports } from "./transport_choice.ts";
-import type { Transport, Wire } from "./transport.ts";
-import { wtWire, type WtWire } from "./wt_transport.ts";
+import type { TransportKind, Transport } from "./transport.ts";
+import { createWtTransport, type WtTransport } from "./wt_transport.ts";
 
 type Hooks = Parameters<ReconnectOptions["create"]>[0];
 
-/** What the input modules get (page_input.ts); every member follows the current Session across reconnects. */
+/** What the input modules get (page_input.ts); every member follows the current Connection across reconnects. */
 export interface PageEnv {
   app: HTMLElement;
   canvas: HTMLCanvasElement;
@@ -36,7 +36,7 @@ export interface PageEnv {
   onRaw: (cb: (msg: Uint8Array) => void) => void;
   stats: () => Value | undefined;
   /** The current session's transport, for the stats overlay. */
-  transport?: () => Transport | undefined;
+  transport?: () => TransportKind | undefined;
   /** The current socket's `bufferedAmount` (0 with none), for pacing large sends. */
   buffered?: () => number;
   /** The current connection's `welcome.clipboard` was `false`: the page relays no clipboard. */
@@ -145,7 +145,7 @@ export async function mount(env: MountEnv): Promise<void> {
   const player = env.audio?.player;
   const prefs = env.prefs ?? (() => { throw new Error("no prefs"); });
 
-  let cur: Session | undefined;
+  let cur: Connection | undefined;
   let canvas: HTMLCanvasElement | undefined;
   let ctx: CanvasRenderingContext2D | undefined;
   let tiles: TileLayer | undefined;
@@ -255,7 +255,7 @@ export async function mount(env: MountEnv): Promise<void> {
   };
 
   /** `attach`: the session's first layout. */
-  const onLayout = (s: Session, attach: boolean) => {
+  const onLayout = (s: Connection, attach: boolean) => {
     say("");
     const first = !canvas;
     if (first) {
@@ -326,12 +326,12 @@ export async function mount(env: MountEnv): Promise<void> {
   const url = `wss://${env.location.host}/ws`;
   const origin = `https://${env.location.host}`;
   /** One session on `wire` (WebSocket if omitted); `onMessage` gets each message, `onClose` the close. */
-  const open = (token: string, onMessage: () => void, onClose: () => void, wire?: () => Wire) => {
+  const open = (token: string, onMessage: () => void, onClose: () => void, wire?: () => Transport) => {
     resetVideo(); // every attempt waits for a keyframe
     notices?.onState(null); // a new connection starts again from no console state
     let [seen, seenStats]: (Value | undefined)[] = [];
     held = token;
-    const s: Session = new Session({
+    const s: Connection = new Connection({
       url, codecs, audio: audioCodecs, token, storage: env.storage, ws: env.ws, wire,
       maxRes: env.maxRes,
       onRaw: (m) => {
@@ -370,18 +370,18 @@ export async function mount(env: MountEnv): Promise<void> {
    *  within 3 s, gives way to a WebSocket session in the same step; or a WebSocket session alone. The Reconnector
    *  sees one session. `hooks.onMessage()` re-arms its silence timer when a session starts after the step began. */
   const step = (hooks: Hooks) => {
-    let inner: Session | undefined;
+    let inner: Connection | undefined;
     let over = false; // closed by the Reconnector
     let budget: ReturnType<typeof setTimeout> | undefined;
-    const closed = (s: Session) => {
+    const closed = (s: Connection) => {
       if (s.notice && !ended) say(s.notice); // after Sign out, "Signing out…" stays until the reload
       hooks.onClose?.();
     };
     const ws = () => {
-      const s: Session = (inner = open(hooks.token, () => hooks.onMessage?.(), () => closed(s)));
+      const s: Connection = (inner = open(hooks.token, () => hooks.onMessage?.(), () => closed(s)));
     };
     const wt = (hashes: readonly string[], only: boolean) => {
-      let w: WtWire | undefined;
+      let w: WtTransport | undefined;
       let authed = false;
       const fail = () => {
         if (inner !== s || over) return;
@@ -392,7 +392,7 @@ export async function mount(env: MountEnv): Promise<void> {
         ws();
         hooks.onMessage?.();
       };
-      const s: Session = (inner = open(hooks.token, () => {
+      const s: Connection = (inner = open(hooks.token, () => {
         if (inner !== s) return;
         if (!authed && s.state !== "connecting" && s.state !== "authenticating" && s.state !== "error") {
           authed = true;
@@ -404,7 +404,7 @@ export async function mount(env: MountEnv): Promise<void> {
         if (inner !== s) return;
         if (!authed && !only) return fail();
         closed(s);
-      }, () => (w = wtWire(`${origin}/wt`, { hashes, make: env.wt }))));
+      }, () => (w = createWtTransport(`${origin}/wt`, { hashes, make: env.wt }))));
       if (!only) budget = setTimeout(fail, WT_BUDGET_MS);
       hooks.onMessage?.(); // after the budget's timer, so at the same deadline the budget fires first
     };
@@ -435,7 +435,7 @@ export async function mount(env: MountEnv): Promise<void> {
     };
   };
   const connect = (token: string) => (rec = new Reconnector({
-    storage: env.storage, token, onReconnecting: overlay(doc),
+    storage: env.storage, token, onReconnecting: reconnectOverlay(doc),
     onGaveUp: (state, notice) => end(state === "superseded" ? "superseded"
       : notice === "disconnected: expired" ? "expired" : notice.replace(/^disconnected: /, "")),
     create: step,

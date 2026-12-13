@@ -2,7 +2,7 @@
 // and the pasted command alone.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loginReal, sessionLine } from "./session.ts";
+import { loginReal, sessionLine } from "./logind_session.ts";
 
 const t = 1700000000000;
 const good = ["jdv-ls:Class=user,Remote=yes,Service=jdv,Type=x11", "jdv-rt:/run/user/1000",

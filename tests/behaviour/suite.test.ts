@@ -101,18 +101,18 @@ test("--dry-run alone lists the nine tests, session last", () => {
   const r = suite(["--dry-run"]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(listed(r.lines),
-    ["login", "resize", "clipboard", "reconnect", "codec", "supersede", "toolbar", "files", "transport", "sound", "session"]);
+    ["sign-in", "resize", "clipboard", "reconnect", "codec", "supersede", "toolbar", "files", "transport", "audio", "session"]);
 });
 
-// --skip (added while the selftest's step 4 left sound out; the selftest no longer uses it).
+// --skip (added while the selftest's step 4 left audio out; the selftest no longer uses it).
 test("--skip leaves the named tests out, and refuses a name the host doesn't have", () => {
-  const r = suite(["--dry-run", "--skip", "sound,codec"]);
+  const r = suite(["--dry-run", "--skip", "audio,codec"]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(listed(r.lines),
-    ["login", "resize", "clipboard", "reconnect", "supersede", "toolbar", "files", "transport", "session"]);
-  const both = suite(["--dry-run", "--only", "login,sound", "--skip", "sound"]);
-  assert.deepEqual(listed(both.lines), ["login"]);
-  for (const args of [["--skip", "nope"], ["--skip"], ["--host", "windows", "--skip", "sound"]]) {
+    ["sign-in", "resize", "clipboard", "reconnect", "supersede", "toolbar", "files", "transport", "session"]);
+  const both = suite(["--dry-run", "--only", "sign-in,audio", "--skip", "audio"]);
+  assert.deepEqual(listed(both.lines), ["sign-in"]);
+  for (const args of [["--skip", "nope"], ["--skip"], ["--host", "windows", "--skip", "audio"]]) {
     const bad = suite(["--dry-run", ...args]);
     assert.equal(bad.status, 2, args.join(" "));
     assert.match(bad.stderr, /^--skip: unknown test/, args.join(" "));
@@ -209,10 +209,10 @@ test("supersede gives a failing browser its FAIL line", () => {
   assert.deepEqual(r.lines, ["FAIL supersede chrome: Timeout 30000ms exceeded.", "PASS supersede firefox"]);
 });
 
-test("--dry-run --only login,codec lists those two", () => {
-  const r = suite(["--dry-run", "--only", "login,codec"]);
+test("--dry-run --only sign-in,codec lists those two", () => {
+  const r = suite(["--dry-run", "--only", "sign-in,codec"]);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(listed(r.lines), ["login", "codec"]);
+  assert.deepEqual(listed(r.lines), ["sign-in", "codec"]);
 });
 
 // Regression test: codec once opened Chrome only with an override. The fake's
@@ -232,8 +232,8 @@ test("codec fails when Chrome with no override negotiates VP9", () => {
 
 // `--host windows` runs the Windows set, each test in Chrome then Edge and
 // codec's Chrome cases; the fake logs a Chromium launch as `edge` only when its channel is `msedge`.
-// input joins the Windows set, second after login (an intended change to the set's earlier order).
-const WINDOWS = ["login", "input", "reconnect", "supersede", "toolbar", "codec"];
+// input joins the Windows set, second after sign-in (an intended change to the set's earlier order).
+const WINDOWS = ["sign-in", "input", "reconnect", "supersede", "toolbar", "codec"];
 
 test("--host windows --dry-run lists the Windows set in order", () => {
   const r = suite(["--host", "windows", "--dry-run"]);
@@ -246,7 +246,7 @@ test("--host linux --dry-run is today's plan", () => {
   const r = suite(["--host", "linux", "--dry-run"]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(listed(r.lines),
-    ["login", "resize", "clipboard", "reconnect", "codec", "supersede", "toolbar", "files", "transport", "sound", "session"]);
+    ["sign-in", "resize", "clipboard", "reconnect", "codec", "supersede", "toolbar", "files", "transport", "audio", "session"]);
 });
 
 test("the Windows run gives each test in Chrome then Edge, then codec labelled chrome", () => {
@@ -255,15 +255,15 @@ test("the Windows run gives each test in Chrome then Edge, then codec labelled c
   writeFileSync(join(bin, "sudo"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const r = suite(["--host", "windows"], { PATH: `${bin}:${process.env.PATH ?? ""}` });
   assert.deepEqual(r.lines.map((l) => l.replace(/:.*/, "")), [
-    "PASS login chrome", "PASS login edge", "PASS input chrome", "PASS input edge", "FAIL reconnect chrome", "FAIL reconnect edge",
+    "PASS sign-in chrome", "PASS sign-in edge", "PASS input chrome", "PASS input edge", "FAIL reconnect chrome", "FAIL reconnect edge",
     "PASS supersede chrome", "PASS supersede edge", "PASS toolbar chrome", "PASS toolbar edge", "PASS codec chrome"]);
   assert.ok(!r.launches.includes("firefox"), r.launches.join(","));
 });
 
 test("Edge is launched through the msedge channel", () => {
-  const r = suite(["--host", "windows", "--only", "login,supersede"]);
+  const r = suite(["--host", "windows", "--only", "sign-in,supersede"]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(r.lines, ["PASS login chrome", "PASS login edge", "PASS supersede chrome", "PASS supersede edge"]);
+  assert.deepEqual(r.lines, ["PASS sign-in chrome", "PASS sign-in edge", "PASS supersede chrome", "PASS supersede edge"]);
   assert.deepEqual(r.launches, ["chrome", "edge", "chrome", "chrome", "edge", "edge"]);
 });
 
@@ -282,7 +282,7 @@ test("--host windows --only resize exits 2 naming the Windows set", () => {
   assert.equal(r.status, 2, r.stderr);
   assert.deepEqual(r.launches, []);
   assert.deepEqual(r.lines, []);
-  assert.match(r.stderr, /login,input,reconnect,supersede,toolbar,codec/);
+  assert.match(r.stderr, /sign-in,input,reconnect,supersede,toolbar,codec/);
 });
 
 // input clicks the stream's centre once and types INPUT_WORD, in Chrome then Edge.
@@ -304,7 +304,7 @@ for (const args of [["--only", "input"], ["--host", "linux", "--only", "input"]]
     assert.equal(r.status, 2, r.stderr);
     assert.deepEqual(r.launches, []);
     assert.deepEqual(r.lines, []);
-    assert.match(r.stderr, /unknown test input; linux tests: login,resize,/);
+    assert.match(r.stderr, /unknown test input; linux tests: sign-in,resize,/);
   });
 }
 
@@ -318,18 +318,18 @@ for (const args of [["--host", "mac"], ["--host"]]) {
 }
 
 test("an unknown --only name exits 2 before any browser starts", () => {
-  const r = suite(["--only", "login,bogus"]);
+  const r = suite(["--only", "sign-in,bogus"]);
   assert.equal(r.status, 2, r.stderr);
   assert.deepEqual(r.launches, []);
   assert.deepEqual(r.lines, []);
 });
 
-// Regression test: login once shared one screenshot baseline across Chrome and Firefox, so the
+// Regression test: sign-in once shared one screenshot baseline across Chrome and Firefox, so the
 // second browser always failed against the first one's bytes. The fake renders different bytes per browser.
-test("passing lines name the test and browser; login keeps a baseline per browser", () => {
-  const r = suite(["--only", "login,resize"]);
+test("passing lines name the test and browser; sign-in keeps a baseline per browser", () => {
+  const r = suite(["--only", "sign-in,resize"]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(r.lines, ["PASS login chrome", "PASS login firefox", "PASS resize chrome", "PASS resize firefox"]);
+  assert.deepEqual(r.lines, ["PASS sign-in chrome", "PASS sign-in firefox", "PASS resize chrome", "PASS resize firefox"]);
   assert.deepEqual(r.launches, ["chrome", "firefox", "chrome", "firefox"]);
 });
 
@@ -363,18 +363,18 @@ test("clipboard fails when Ctrl+V pastes the text written before the latest", ()
 });
 
 // Regression test: firstFrame once passed on stats alone, which arrive without
-// video, and login never looked for the idle refinement's lossless tiles. The fake reports `frames` and `tiles` from knobs.
-test("login fails when no frame is decoded", () => {
-  const r = suite(["--only", "login"], { FAKE_PW_FRAMES: "0" });
+// video, and sign-in never looked for the idle refinement's lossless tiles. The fake reports `frames` and `tiles` from knobs.
+test("sign-in fails when no frame is decoded", () => {
+  const r = suite(["--only", "sign-in"], { FAKE_PW_FRAMES: "0" });
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.deepEqual(r.lines, ["FAIL login chrome: no frame decoded", "FAIL login firefox: no frame decoded"]);
+  assert.deepEqual(r.lines, ["FAIL sign-in chrome: no frame decoded", "FAIL sign-in firefox: no frame decoded"]);
 });
 
-test("login fails when no lossless tile is drawn; resize doesn't need one", () => {
-  const r = suite(["--only", "login"], { FAKE_PW_TILES: "0" });
+test("sign-in fails when no lossless tile is drawn; resize doesn't need one", () => {
+  const r = suite(["--only", "sign-in"], { FAKE_PW_TILES: "0" });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.deepEqual(r.lines,
-    ["FAIL login chrome: no lossless tile drawn", "FAIL login firefox: no lossless tile drawn"]);
+    ["FAIL sign-in chrome: no lossless tile drawn", "FAIL sign-in firefox: no lossless tile drawn"]);
   const s = suite(["--only", "resize"], { FAKE_PW_TILES: "0" });
   assert.equal(s.status, 0, s.stdout + s.stderr);
   assert.deepEqual(s.lines, ["PASS resize chrome", "PASS resize firefox"]);
@@ -382,27 +382,27 @@ test("login fails when no lossless tile is drawn; resize doesn't need one", () =
 
 // The fake plays a tone at each `paplay` Enter, and keys typed while focus is
 // in the toolbar (after a click on Sound) are lost. Scaled by 0.05 so the fake's 5 s tone outlasts the polls' jitter.
-const sound = (env: Record<string, string> = {}) => suite(["--only", "sound"], { JDV_WAIT_SCALE: "0.05", ...env });
+const audio = (env: Record<string, string> = {}) => suite(["--only", "audio"], { JDV_WAIT_SCALE: "0.05", ...env });
 
-test("sound passes in Chrome and Firefox, and the line names the page's transport", () => {
-  const r = sound();
+test("audio passes in Chrome and Firefox, and the line names the page's transport", () => {
+  const r = audio();
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(r.lines, ["PASS sound chrome over websocket", "PASS sound firefox over websocket"]);
+  assert.deepEqual(r.lines, ["PASS audio chrome over websocket", "PASS audio firefox over websocket"]);
   assert.deepEqual(r.launches, ["chrome", "firefox"]);
 });
 
 // Regression test: focus once stayed on the Sound button, so the second tone was never typed
 // into the terminal and the muted checks held whether or not Sound muted anything.
-test("sound fails when switching Sound off does not silence the tone", () => {
-  const r = sound({ FAKE_PW_NOMUTE: "chrome" });
+test("audio fails when switching Sound off does not silence the tone", () => {
+  const r = audio({ FAKE_PW_NOMUTE: "chrome" });
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.deepEqual(r.lines, ["FAIL sound chrome: level 0.170 after Sound was switched off, wanted under 0.005 (over websocket)",
-    "PASS sound firefox over websocket"]);
+  assert.deepEqual(r.lines, ["FAIL audio chrome: level 0.170 after Sound was switched off, wanted under 0.005 (over websocket)",
+    "PASS audio firefox over websocket"]);
 });
 
 // Regression test: nothing once showed that the muted phase had a tone to silence.
-test("sound fails when the tone played while muted never sounds", () => {
-  const r = sound({ FAKE_PW_PLAYS: "1" });
+test("audio fails when the tone played while muted never sounds", () => {
+  const r = audio({ FAKE_PW_PLAYS: "1" });
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.lines[0], /^FAIL sound chrome: the replayed tone was not heard after Sound was switched back on /);
+  assert.match(r.lines[0], /^FAIL audio chrome: the replayed tone was not heard after Sound was switched back on /);
 });

@@ -1,4 +1,4 @@
-// Unit tests for the pure helpers in spike.ts.
+// Unit tests for the pure helpers in no_sign_in.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wsUrl, ackFor, pickCodec } from "./no_sign_in.ts";

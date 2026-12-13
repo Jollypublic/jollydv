@@ -3,7 +3,7 @@
 // sessionStorage only: never in a URL, a cookie or localStorage.
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, decodeConsoleState, encodeMessage, parseMessage, type Codec, type ConsoleState } from "./proto.ts";
-import { wsWire, type Transport, type Wire } from "./transport.ts";
+import { createWebSocketTransport, type TransportKind, type Transport } from "./transport.ts";
 
 const TYPE = { auth: 0x1, hello: 0x3, session_select: 0x5, clock: 0x8, bye: 0xf } as const;
 export const TOKEN_KEY = "jdv.token";
@@ -76,8 +76,8 @@ export interface Options {
   token: string;
   storage: Store;
   ws?: (url: string) => WebSocket;
-  /** The wire to use; `wsWire(url, ws)` if omitted. */
-  wire?: () => Wire;
+  /** The wire to use; `createWebSocketTransport(url, ws)` if omitted. */
+  wire?: () => Transport;
   /** The client clock in µs. */
   now?: () => number;
   maxRes?: [number, number];
@@ -91,7 +91,7 @@ export interface Options {
   onConsoleState?: (s: ConsoleState) => void;
 }
 
-export class Session {
+export class Connection {
   state: State = "connecting";
   codec?: Codec;
   /** `welcome.audio`: the audio codec the host will send, absent when it sends none. */
@@ -106,8 +106,8 @@ export class Session {
   consoleStateDrops = 0;
   notice = "";
   /** The wire's transport, as `hello.transport` names it. */
-  readonly transport: Transport;
-  private wire: Wire;
+  readonly transport: TransportKind;
+  private wire: Transport;
   private o: Options;
   private now: () => number;
   /** When the last message of any type arrived (µs on `now`'s clock); jdvd sends `clock` once a second. */
@@ -118,7 +118,7 @@ export class Session {
     const now = (this.now = o.now ?? (() => Math.round(performance.now() * 1000)));
     this.lastMsg = now();
     o.storage.setItem(TOKEN_KEY, o.token);
-    const wire = (this.wire = (o.wire ?? (() => wsWire(o.url, o.ws)))());
+    const wire = (this.wire = (o.wire ?? (() => createWebSocketTransport(o.url, o.ws)))());
     this.transport = wire.transport;
     wire.onopen = () => {
       this.state = "authenticating";
@@ -258,12 +258,12 @@ export class Session {
  *  closes; never `hello`. True once the `bye` is sent; false on any other reply, a close before `auth_ok` or
  *  after `timeoutMs`. Never rejects. */
 export function revokeToken(o: {
-  url: string; token: string; ws?: (url: string) => WebSocket; wire?: () => Wire; timeoutMs?: number;
+  url: string; token: string; ws?: (url: string) => WebSocket; wire?: () => Transport; timeoutMs?: number;
 }): Promise<boolean> {
   return new Promise((resolve) => {
-    let ws: Wire;
+    let ws: Transport;
     try {
-      ws = (o.wire ?? (() => wsWire(o.url, o.ws)))();
+      ws = (o.wire ?? (() => createWebSocketTransport(o.url, o.ws)))();
     } catch {
       return resolve(false);
     }
@@ -292,7 +292,7 @@ export function revokeToken(o: {
 
 /** The test hook `window.__jdv`: the state, the negotiated codec, the last stats and, from `counts`,
  *  the page's painted frames and drawn tiles (0 without it). */
-export function exposeHook(s: Session, g: object = globalThis, counts?: () => { frames: number; tiles: number }) {
+export function exposeHook(s: Connection, g: object = globalThis, counts?: () => { frames: number; tiles: number }) {
   Object.defineProperty(g, "__jdv", {
     configurable: true,
     get: () => ({
