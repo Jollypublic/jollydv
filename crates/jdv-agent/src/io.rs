@@ -134,7 +134,10 @@ pub fn write_local<W: Write>(w: &mut W, id: u16, body: &[u8]) -> Result<(), IoEr
     Ok(())
 }
 
-pub use crate::platform::monotonic_us;
+#[cfg(unix)]
+pub use crate::linux::platform::monotonic_us;
+#[cfg(windows)]
+pub use crate::windows::platform::monotonic_us;
 
 #[cfg(test)]
 mod tests {
@@ -230,8 +233,9 @@ mod tests {
         let mut b = hex(ACK);
         b.truncate(HEADER_LEN + 3);
         assert!(matches!(bad(b), IoError::PartialBody));
-        // The spike's frame_ack, an agent → jdvd type, an unknown local type and ack on channel 1
-        // are refused, never skipped; then ack with the CBOR flag, and one byte over its limit.
+        // The client protocol's frame_ack, an agent → jdvd type, an unknown local type and ack on
+        // channel 1 are refused, never skipped; then ack with the CBOR flag, and one byte over its
+        // limit.
         let wrong = FrameError::WrongChannelOrDir;
         assert_eq!(malformed("00 02 01 00 10 00 00 00"), wrong);
         assert_eq!(malformed("00 07 7f 01 00 00 00 00"), wrong);

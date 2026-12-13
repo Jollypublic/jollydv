@@ -12,9 +12,10 @@ use jdv_capture::Frame;
 use jdv_capture::x11::X11Capture;
 use jdv_proto::input::WheelMode;
 
-use crate::control::{self, Source};
-use crate::input::{Injector, Res};
-use crate::{Encode, clip_bridge, cursor, file_bridge, io, resize, storage};
+use super::input::{Injector, Res};
+use super::{cursor, file_store, resize};
+use crate::agent_loop::{self, CaptureSource};
+use crate::{Encode, clipboard_bridge, file_bridge, io};
 use crate::{crop_even, make_encoder, openh264_path, probe_codecs};
 
 /// Microseconds on CLOCK_MONOTONIC, the clock jdvd uses for its hop stamps.
@@ -23,7 +24,7 @@ pub fn monotonic_us() -> u64 {
     (t.tv_sec as u64) * 1_000_000 + (t.tv_nsec as u64) / 1_000
 }
 
-impl Source for X11Capture {
+impl CaptureSource for X11Capture {
     fn capture(&mut self) -> Result<Frame, String> {
         X11Capture::capture(self).map_err(|e| e.to_string())
     }
@@ -63,20 +64,20 @@ struct Capturer {
     display: String,
 }
 
-impl Source for Capturer {
+impl CaptureSource for Capturer {
     fn capture(&mut self) -> Result<Frame, String> {
-        let f = crop_even(Source::capture(&mut self.cap)?);
+        let f = crop_even(CaptureSource::capture(&mut self.cap)?);
         self.size.set((f.width.into(), f.height.into()));
         Ok(f)
     }
     fn pause(&mut self) -> Result<(), String> {
-        Source::pause(&mut self.cap)
+        CaptureSource::pause(&mut self.cap)
     }
     fn resume(&mut self) -> Result<(), String> {
-        Source::resume(&mut self.cap)
+        CaptureSource::resume(&mut self.cap)
     }
     fn wait_damage(&mut self, timeout: Duration) -> Result<bool, String> {
-        Source::wait_damage(&mut self.cap, timeout)
+        CaptureSource::wait_damage(&mut self.cap, timeout)
     }
     /// Reconnects to the display, so the new capturer sees the new screen size.
     fn recreate(&mut self) -> Result<(), String> {
@@ -103,8 +104,8 @@ pub fn start(session: &str, display: &str) -> Result<(), String> {
         let (w, h) = size.get();
         make_encoder(c, w, h, bps, &lib)
     };
-    let mut agent: control::Agent<_, _, dyn Encode> =
-        control::Agent::new(src, sock, Box::new(make), codecs);
+    let mut agent: agent_loop::Agent<_, _, dyn Encode> =
+        agent_loop::Agent::new(src, sock, Box::new(make), codecs);
     // The agent's own X connection for injection; without it input is dropped, not fatal.
     match jdv_input::x11::XInjector::connect(Some(display)) {
         Ok(inj) => agent.set_input(Box::new(inj)),
@@ -119,7 +120,7 @@ pub fn start(session: &str, display: &str) -> Result<(), String> {
         Err(e) => eprintln!("jdv-agent: cursor disabled: {e}"),
     }
     // A thread of its own, never the control or frame loop; without X it is off, not fatal.
-    match clip_bridge::spawn(Some(display)) {
+    match clipboard_bridge::spawn(Some(display)) {
         Ok(link) => agent.set_clip(link),
         Err(e) => eprintln!("jdv-agent: clipboard disabled: {e}"),
     }
@@ -127,8 +128,9 @@ pub fn start(session: &str, display: &str) -> Result<(), String> {
     // first `start` with file transfer on; without it, offers are answered `unavailable`.
     let home = std::env::var_os("HOME").ok_or_else(|| "HOME is not set".to_string());
     let euid = rustix::process::geteuid().as_raw();
-    let open =
-        move |h| storage::Storage::open(std::path::Path::new(&h), euid).map_err(|e| e.to_string());
+    let open = move |h| {
+        file_store::Storage::open(std::path::Path::new(&h), euid).map_err(|e| e.to_string())
+    };
     agent.set_files(file_bridge::spawn(Box::new(move || home.and_then(open))));
     // Only a closure: the thread, encoder and sink come at the first `audio_on` 1.
     #[cfg(target_os = "linux")]

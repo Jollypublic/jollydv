@@ -59,7 +59,7 @@ pub struct Link {
 }
 
 /// The sound-server source, as the thread uses it.
-pub trait Source {
+pub trait AudioSource {
     fn cork(&mut self, cork: bool);
 }
 
@@ -69,7 +69,7 @@ pub trait Encoder {
     fn reset(&mut self);
 }
 
-impl Source for Sink {
+impl AudioSource for Sink {
     fn cork(&mut self, cork: bool) {
         Sink::cork(self, cork);
     }
@@ -89,7 +89,7 @@ impl Encoder for OpusEncoder {
 /// `clock` gives CLOCK_MONOTONIC µs. The `AUDIO` line goes to stderr.
 pub fn spawn<S, E, MS, ME, C>(session: String, make_source: MS, make_encoder: ME, clock: C) -> Link
 where
-    S: Source,
+    S: AudioSource,
     E: Encoder,
     MS: FnMut(&str, SyncSender<Chunk>) -> Result<S, String> + Send + 'static,
     ME: FnMut() -> Result<E, String> + Send + 'static,
@@ -109,7 +109,7 @@ fn spawn_logged<S, E, MS, ME, C, L>(
     log: L,
 ) -> Link
 where
-    S: Source,
+    S: AudioSource,
     E: Encoder,
     MS: FnMut(&str, SyncSender<Chunk>) -> Result<S, String> + Send + 'static,
     ME: FnMut() -> Result<E, String> + Send + 'static,
@@ -181,7 +181,7 @@ struct Thread<S, E, MS, ME, C, L> {
 
 impl<S, E, MS, ME, C, L> Thread<S, E, MS, ME, C, L>
 where
-    S: Source,
+    S: AudioSource,
     E: Encoder,
     MS: FnMut(&str, SyncSender<Chunk>) -> Result<S, String>,
     ME: FnMut() -> Result<E, String>,

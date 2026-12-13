@@ -164,7 +164,7 @@ fn read_message(r: &mut impl Read) -> (u16, Vec<u8>) {
 }
 
 #[test]
-fn real_binary_refuses_the_spikes_codec_flag() {
+fn real_binary_refuses_the_no_sign_in_modes_codec_flag() {
     for args in [
         &["--codec", "vp9"][..],
         &["--session", "s", "--display", ":0", "--codec", "vp9"],

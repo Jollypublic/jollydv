@@ -10,7 +10,7 @@ use x11rb::protocol::xproto::{EventMask, PropMode, Property, SELECTION_NOTIFY_EV
 use x11rb::protocol::xproto::{SelectionNotifyEvent, SelectionRequestEvent, Timestamp, Window};
 use x11rb::rust_connection::RustConnection;
 
-use crate::clipboard::{MAX_TEXT, OwnSelection, Reader, err, window};
+use super::clipboard::{MAX_TEXT, OwnSelection, Reader, err, window};
 
 /// Replies above this go by INCR; fixed, not `maximum_request_bytes()` (16 MiB with BIG-REQUESTS).
 const INCR_ABOVE: usize = 256 * 1024;
@@ -216,7 +216,7 @@ impl Owner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clipboard::tests::{Xvfb, start_xvfb};
+    use crate::linux::clipboard::tests::{Xvfb, start_xvfb};
     use std::sync::{Arc, Mutex};
     use x11rb::protocol::xproto::{SELECTION_CLEAR_EVENT, SelectionClearEvent};
 

@@ -1,5 +1,5 @@
 //! Clipboard bridge (spec/protocol.md §4.1, §4.3): a thread of its own
-//! runs the `Reader` and the `Owner` and talks to control.rs through bounded channels only.
+//! runs the `Reader` and the `Owner` and talks to agent_loop.rs through bounded channels only.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use jdv_proto::control::{Bstr, ClipData, ClipOffer, ClipRequest, Control};
 
-#[cfg(unix)]
-use crate::clipboard::Reader;
-#[cfg(unix)]
-use crate::clipboard_owner::Owner;
 use crate::io::Message;
+#[cfg(unix)]
+use crate::linux::clipboard::Reader;
+#[cfg(unix)]
+use crate::linux::clipboard_owner::Owner;
 
 /// Largest clipboard text, in bytes (spec/protocol.md §4.1).
 pub const MAX_TEXT: usize = 16 * 1024 * 1024;
@@ -21,7 +21,7 @@ pub const CLIP_REQUEST: u16 = 0x0401;
 pub const CLIP_DATA: u16 = 0x0402;
 /// Bytes of `data` in one `clip_data` (protocol §4's CDDL).
 const CHUNK: usize = 32768;
-/// Depth of each channel to and from control.rs.
+/// Depth of each channel to and from agent_loop.rs.
 pub(crate) const DEPTH: usize = 64;
 /// Depth of the paste reports' channel (ADR-004 Amendment 1).
 pub(crate) const REPORTS: usize = 4;
@@ -152,7 +152,7 @@ impl Clip {
         Some((CLIP_DATA, chunk(*id, at as u64, last, &text[at..end])))
     }
 
-    /// Hands messages to `tx` until it is full; false once control.rs has gone.
+    /// Hands messages to `tx` until it is full; false once agent_loop.rs has gone.
     pub(crate) fn feed(&mut self, tx: &SyncSender<Out>) -> bool {
         while let Some(m) = self.next_out() {
             match tx.try_send(m) {
@@ -223,7 +223,7 @@ fn run(
                 }
             });
             if let Some(p) = report {
-                // Full or gone: dropped, never waited for; control.rs's 2 s ends the hold.
+                // Full or gone: dropped, never waited for; agent_loop.rs's 2 s ends the hold.
                 let _ = reports.try_send(p);
             }
         }
@@ -385,7 +385,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_marked_paste_is_reported_once_owned_in_x() {
-        use crate::clipboard::{Reader, tests::start_xvfb, window};
+        use crate::linux::clipboard::{Reader, tests::start_xvfb, window};
         use x11rb::protocol::Event;
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, EventMask};
         let Some((_xvfb, name)) = start_xvfb() else {

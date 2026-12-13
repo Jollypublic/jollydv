@@ -222,7 +222,12 @@ fn fake(lag: usize) -> Pipeline<Fake> {
         }))
     };
     let codec = if lag > 0 { Codec::Vp9 } else { Codec::H264 };
-    Pipeline::new(Box::new(make), codec, RateController::new(20_000_000, 30)).unwrap()
+    Pipeline::new(
+        Box::new(make),
+        codec,
+        BitrateController::new(20_000_000, 30),
+    )
+    .unwrap()
 }
 /// A `w`×`h` frame whose pixel at (x, y) holds its own coordinates, so a moved pixel shows.
 fn coded(w: u16, h: u16, damage: Vec<Rect>) -> Frame {
@@ -501,7 +506,7 @@ fn restart_swaps_the_encoder_and_starts_a_clean_epoch() {
     let mut p = fake(3);
     p.step(&frame(&[R]), 0).unwrap(); // held by the lagging VP9 encoder
     p.ctl.on_backpressure(true);
-    p.restart(Codec::H264, RateController::new(20_000_000, 30))
+    p.restart(Codec::H264, BitrateController::new(20_000_000, 30))
         .unwrap();
     assert!(p.pending.is_empty());
     let got = p.step(&frame(&[]), 1).unwrap();
@@ -534,7 +539,7 @@ fn refinement_waits_for_owed_video_and_avoids_frames_in_flight() {
     p.ctl.on_ack(2);
     assert!(p.tiles_ready() && regions(&p).is_empty());
     p.step(&frame(&[R]), 40).unwrap();
-    p.check_stall(io::monotonic_us() + send::STALL_US);
+    p.check_stall(io::monotonic_us() + send_window::STALL_US);
     assert!(regions(&p).is_empty() && !p.refine_ready(), "written off");
 }
 
@@ -545,7 +550,7 @@ fn full_window_stops_encoding() {
     for t in 0..20 {
         n += p.step(&frame(&[R]), t).unwrap().len();
     }
-    assert_eq!(n, send::WINDOW);
+    assert_eq!(n, send_window::WINDOW);
 }
 
 #[test]

@@ -24,7 +24,7 @@ const RISE_US: u64 = 50_000;
 const MIN_WINDOW_US: u64 = 10_000_000;
 
 #[derive(Debug, Default)]
-pub struct RateController {
+pub struct BitrateController {
     max_bps: u32,
     floor_bps: u32,
     max_fps: u32,
@@ -43,7 +43,7 @@ pub struct RateController {
     stepped: Option<Step>,
 }
 
-impl RateController {
+impl BitrateController {
     /// The bounds from `start`, which win over the floors. The frame rate is also capped at the
     /// `FPS` the encoders are built for, so they never get frames faster than they budget for.
     pub fn new(max_bitrate_bps: u64, max_fps: u64) -> Self {
@@ -194,7 +194,7 @@ pub struct Counts {
 
 /// The agent's `RATE` line for one second, the encoder at `applied`; `None` for a second with
 /// nothing sent and no step.
-pub fn rate_line(c: &Counts, rate: &RateController, applied: u32) -> Option<String> {
+pub fn rate_line(c: &Counts, rate: &BitrateController, applied: u32) -> Option<String> {
     if c.frames == 0 && c.tiles == 0 && c.step.is_none() {
         return None;
     }
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn the_first_ticks_numbers() {
-        let mut c = RateController::new(20_000_000, 30);
+        let mut c = BitrateController::new(20_000_000, 30);
         assert_eq!((c.tick(0).0, c.tick(S).0), (START_BPS, START_BPS)); // no ack: held
         c.on_ack(S, S + 10_000, 0); // 10 ms: the minimum
         assert_eq!(
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn backpressure_cuts_and_holds_until_drained_then_the_floor_holds() {
-        let mut c = RateController::new(20_000_000, 30);
+        let mut c = BitrateController::new(20_000_000, 30);
         c.tick(0);
         c.on_backpressure(true);
         assert_eq!(c.tick(S).0, 2_800_000);
@@ -260,9 +260,9 @@ mod tests {
 
     #[test]
     fn bounds_from_start_win_and_frame_rate_follows_the_bitrate() {
-        let c = RateController::new(100_000, 3);
+        let c = BitrateController::new(100_000, 3);
         assert_eq!((c.bps, c.floor_bps, c.fps_for(0)), (100_000, 100_000, 3));
-        let c = RateController::new(20_000_000, 60);
+        let c = BitrateController::new(20_000_000, 60);
         assert_eq!((c.fps_for(20_000_000), c.fps_for(1_000_000)), (FPS, FPS));
         assert_eq!((c.fps_for(500_000), c.fps_for(FLOOR_BPS)), (15, 7));
         // At 7 fps the encoder gets 30/7 of the target, so 7 of its 1/30 s frames make the target.
@@ -271,7 +271,13 @@ mod tests {
     }
 
     /// `run_sized` with every frame the encoder's per-frame budget.
-    fn run(c: &mut RateController, applied: &mut u32, t: &mut u64, cap_bps: u64, secs: u64) -> Log {
+    fn run(
+        c: &mut BitrateController,
+        applied: &mut u32,
+        t: &mut u64,
+        cap_bps: u64,
+        secs: u64,
+    ) -> Log {
         run_sized(c, applied, t, cap_bps, secs, |_, budget| {
             (budget / 8) as u32
         })
@@ -283,7 +289,7 @@ mod tests {
     /// adds its bits less one budget to a debt floored at 0, and a capture skips while the debt
     /// is at least one budget, paying one. Returns `(sent, applied bit/s, delay)` per ack.
     fn run_sized(
-        c: &mut RateController,
+        c: &mut BitrateController,
         applied: &mut u32,
         t: &mut u64,
         cap_bps: u64,
@@ -304,9 +310,9 @@ mod tests {
                 *applied = target;
             }
             let budget = u64::from(c.encoder_bps(*applied) / FPS);
-            if acks.len() < crate::send::WINDOW && debt >= budget {
+            if acks.len() < crate::send_window::WINDOW && debt >= budget {
                 debt -= budget;
-            } else if acks.len() < crate::send::WINDOW {
+            } else if acks.len() < crate::send_window::WINDOW {
                 let size = u64::from(bytes(index, budget));
                 index += 1;
                 debt = (debt + size * 8).saturating_sub(budget);
@@ -324,7 +330,7 @@ mod tests {
     #[test]
     fn a_frames_own_transmit_time_is_no_rise() {
         let rise = |bytes, delay: u64| {
-            let mut c = RateController::new(20_000_000, 30);
+            let mut c = BitrateController::new(20_000_000, 30);
             c.tick(0);
             c.on_ack(0, 36_000, 4_000);
             c.on_ack(100_000, 100_000 + delay, bytes);
@@ -344,7 +350,7 @@ mod tests {
     /// 60 s on a 2 Mbit/s link; from 30 s every ack has applied 0.8–2.6 Mbit/s and none comes
     /// more than 1 s after the one before. Returns the worst delay from 30 s.
     fn on_2_mbit(
-        c: &mut RateController,
+        c: &mut BitrateController,
         applied: &mut u32,
         t: &mut u64,
         bytes: impl Fn(u64, u64) -> u32,
@@ -364,7 +370,7 @@ mod tests {
 
     #[test]
     fn large_frames_with_small_ones_hold_near_the_link() {
-        let mut c = RateController::new(20_000_000, 30);
+        let mut c = BitrateController::new(20_000_000, 30);
         let (mut applied, mut t) = (c.bitrate(), 0);
         let worst = on_2_mbit(&mut c, &mut applied, &mut t, every_4th_small(80_000, 4_000));
         assert!(worst < 700_000, "worst delay {worst} us");
@@ -372,7 +378,7 @@ mod tests {
 
     #[test]
     fn large_frames_alone_hold_near_the_link() {
-        let mut c = RateController::new(20_000_000, 30);
+        let mut c = BitrateController::new(20_000_000, 30);
         let (mut applied, mut t) = (c.bitrate(), 0);
         let worst = on_2_mbit(
             &mut c,
@@ -385,7 +391,7 @@ mod tests {
 
     #[test]
     fn mid_frames_with_small_ones_hold_near_the_link_and_follow_it_down() {
-        let mut c = RateController::new(20_000_000, 30);
+        let mut c = BitrateController::new(20_000_000, 30);
         let (mut applied, mut t) = (c.bitrate(), 0);
         let worst = on_2_mbit(&mut c, &mut applied, &mut t, every_4th_small(20_000, 4_000));
         assert!(worst < 400_000, "worst delay {worst} us");
@@ -403,7 +409,7 @@ mod tests {
     /// The step beside the target; a full that drained before it is still `full`.
     #[test]
     fn tick_reports_its_step() {
-        let mut c = RateController::new(20_000_000, 30);
+        let mut c = BitrateController::new(20_000_000, 30);
         assert_eq!(c.tick(0), (START_BPS, None));
         assert_eq!(c.tick(S), (START_BPS, None), "no ack: held");
         c.on_ack(S, S + 10_000, 0);
@@ -422,7 +428,7 @@ mod tests {
 
     #[test]
     fn converges_on_a_2_mbit_link_and_recovers_when_it_clears() {
-        let mut c = RateController::new(20_000_000, 30);
+        let mut c = BitrateController::new(20_000_000, 30);
         let (mut applied, mut t) = (c.bitrate(), 0);
         let log = run(&mut c, &mut applied, &mut t, 2_000_000, 60);
         let late: Vec<_> = log.iter().filter(|l| l.0 >= 30 * S).collect();
@@ -440,7 +446,7 @@ mod tests {
     /// but still feeds the minimum; an ack of a later frame with no rise does.
     #[test]
     fn only_acks_of_frames_sent_since_the_cut_step_up() {
-        let mut c = RateController::new(20_000_000, 30);
+        let mut c = BitrateController::new(20_000_000, 30);
         c.tick(0);
         c.on_ack(0, 10_000, 0); // 10 ms: the minimum
         c.on_ack(100_000, 200_000, 0); // 90 ms above it
@@ -458,7 +464,7 @@ mod tests {
     /// only frames sent since the cut, it falls to 500 kbit/s and the queue drains.
     #[test]
     fn large_frames_on_a_1_mbit_link_fall_and_drain() {
-        let mut c = RateController::new(2_000_000, 30);
+        let mut c = BitrateController::new(2_000_000, 30);
         let (mut applied, mut t) = (c.bitrate(), 0);
         let log = run_sized(&mut c, &mut applied, &mut t, 1_000_000, 30, |_, _| 80_000);
         let lowest = log.iter().map(|l| l.1).min().unwrap();

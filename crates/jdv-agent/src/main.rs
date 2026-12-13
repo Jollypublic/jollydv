@@ -20,20 +20,18 @@ mod send_window;
 mod tile_router;
 mod windows;
 
-// The moved modules' old names, kept for the files that still use them.
+// The moved modules' old names, kept for the files under `windows/` that still use them.
 use agent_loop as control;
+#[cfg(windows)]
 use bitrate_control as rate;
+#[cfg(any(windows, test))]
 use clipboard_bridge as clip_bridge;
 #[cfg(any(windows, test))]
 use file_upload as files;
+#[cfg(any(windows, test))]
 use linux::file_store as storage;
-#[cfg(unix)]
-use linux::platform;
-#[cfg(unix)]
-use linux::{clipboard, clipboard_owner};
-use linux::{cursor, input, resize};
-use send_window as send;
-use tile_router as tiles;
+#[cfg(any(windows, test))]
+use linux::{cursor, input};
 #[cfg(any(windows, test))]
 use windows::clipboard as win_clipboard;
 #[cfg(any(windows, test))]
@@ -44,10 +42,8 @@ use windows::file_store as win_store;
 use windows::input as win_input;
 #[cfg(windows)]
 use windows::lock as win_lock;
-#[cfg(any(windows, test))]
+#[cfg(test)]
 use windows::main as win_main;
-#[cfg(windows)]
-use windows::platform;
 #[cfg(windows)]
 use windows::selftest as win_selftest;
 #[cfg(any(windows, test))]
@@ -63,9 +59,9 @@ use jdv_codec::vp9::{Vp9Encoder, Vp9Frame as Packet};
 use jdv_proto::local::{Ack, Backpressure, Codec, KeyframeRequest};
 use jdv_proto::media::{Region, VideoFrame};
 
+use bitrate_control::BitrateController;
 use io::Message;
-use rate::RateController;
-use send::SendControl;
+use send_window::SendControl;
 
 const FPS: u32 = 30;
 const MAX_REGIONS: usize = 256;
@@ -74,7 +70,8 @@ const OPENH264: &str = "/usr/lib/jdv/libopenh264.so";
 
 /// The OpenH264 to load. A release agent always loads `OPENH264`, the file whose SHA-256 jdvd's
 /// capability check pinned. Only a debug build honours `JDV_OPENH264_LIB`, for tests: jdvd's
-/// fixed environment never sets it, and only the test-only spike (`--spike`) passes it through.
+/// fixed environment never sets it, and only the test-only no-sign-in mode (`--no-sign-in`)
+/// passes it through.
 fn openh264_path() -> PathBuf {
     #[cfg(debug_assertions)]
     if let Some(p) = std::env::var_os("JDV_OPENH264_LIB") {
@@ -173,7 +170,7 @@ fn make_encoder(
 fn probe_codecs(openh264: &Path) -> Vec<Codec> {
     [Codec::Vp9, Codec::H264]
         .into_iter()
-        .filter(|&c| make_encoder(c, 16, 16, rate::START_BPS, openh264).is_ok())
+        .filter(|&c| make_encoder(c, 16, 16, bitrate_control::START_BPS, openh264).is_ok())
         .collect()
 }
 
@@ -196,7 +193,7 @@ struct Pipeline<E: Encode + ?Sized> {
     carried_full: bool,
     /// Capture time and regions of each input the encoder still holds, oldest first.
     pending: VecDeque<(u64, Vec<Region>)>,
-    rate: RateController,
+    rate: BitrateController,
     /// The target the encoder was built or last set for; capture is paced for it too.
     applied: u32,
     /// frame_seq of the last frame sent this epoch, which `tile` bodies cite; `None` until one is.
@@ -205,7 +202,7 @@ struct Pipeline<E: Encode + ?Sized> {
     /// `ctl.in_flight()` are those of the frames still in flight.
     sent_regions: VecDeque<Vec<Region>>,
     /// This second's `RATE` line; the agent counts what it writes.
-    counts: rate::Counts,
+    counts: bitrate_control::Counts,
     /// Where the pipeline's stderr lines go (tests collect them), and whether a failed in-place
     /// bitrate change was logged this session (it is logged once).
     log: Box<dyn FnMut(&str)>,
@@ -213,7 +210,11 @@ struct Pipeline<E: Encode + ?Sized> {
 }
 
 impl<E: Encode + ?Sized> Pipeline<E> {
-    fn new(mut make: MakeEncoder<E>, codec: Codec, rate: RateController) -> Result<Self, String> {
+    fn new(
+        mut make: MakeEncoder<E>,
+        codec: Codec,
+        rate: BitrateController,
+    ) -> Result<Self, String> {
         Ok(Self {
             enc: make(codec, rate.encoder_bps(rate.bitrate()))?,
             make,
@@ -225,7 +226,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
             rate,
             last_sent: None,
             sent_regions: VecDeque::new(),
-            counts: rate::Counts::default(),
+            counts: bitrate_control::Counts::default(),
             log: Box::new(|l| eprintln!("{l}")),
             bitrate_failure_logged: false,
         })
@@ -233,7 +234,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
 
     /// A new epoch (`start`): a fresh encoder, no window or backpressure, stale inputs and damage
     /// dropped, so the first frame is a full-screen keyframe. Unchanged if the encoder fails.
-    fn restart(&mut self, codec: Codec, rate: RateController) -> Result<(), String> {
+    fn restart(&mut self, codec: Codec, rate: BitrateController) -> Result<(), String> {
         self.enc = (self.make)(codec, rate.encoder_bps(rate.bitrate()))?;
         self.applied = rate.bitrate();
         self.rate = rate;
@@ -243,7 +244,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
         self.carried_full = true;
         self.last_sent = None;
         self.sent_regions.clear();
-        self.counts = rate::Counts::default();
+        self.counts = bitrate_control::Counts::default();
         Ok(())
     }
 
@@ -258,7 +259,8 @@ impl<E: Encode + ?Sized> Pipeline<E> {
         Ok(())
     }
 
-    /// Feeds send.rs from `ack`, `keyframe_request` and `backpressure`; the rest is the control loop's.
+    /// Feeds send_window.rs from `ack`, `keyframe_request` and `backpressure`; the rest is the
+    /// control loop's.
     fn on_message(&mut self, m: &Message) {
         let ok = match m.ty.name {
             "ack" => Ack::decode(&m.body)
@@ -288,7 +290,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
         }
     }
 
-    /// send.rs's stall check, counting the keyframes it forces.
+    /// send_window.rs's stall check, counting the keyframes it forces.
     fn check_stall(&mut self, now_us: u64) {
         self.counts.stall_keys += u64::from(self.ctl.check_stall(now_us));
     }
@@ -426,14 +428,14 @@ impl<E: Encode + ?Sized> Pipeline<E> {
             sent.push((frame_seq, encode_done_us, body, p.key));
         }
         // Both encoders give at most one packet per call, so one check per tick keeps the window.
-        debug_assert!(self.ctl.in_flight() <= send::WINDOW);
+        debug_assert!(self.ctl.in_flight() <= send_window::WINDOW);
         Ok(sent)
     }
 }
 
 /// The display from jdvd's argv, exactly `--session <id> --display :<n>` (spec/local-channel.md
-/// §1), `<n>` being 1 to 5 digits. Anything else is refused, the spike's `--codec` included: the
-/// codec comes from `start`.
+/// §1), `<n>` being 1 to 5 digits. Anything else is refused, the no-sign-in mode's `--codec`
+/// included: the codec comes from `start`.
 #[cfg(any(unix, test))]
 fn parse_args(args: &[String]) -> Result<&str, String> {
     let is_display = |d: &str| {
@@ -486,7 +488,7 @@ fn crop_even(f: Frame) -> Frame {
 
 #[cfg(windows)]
 fn main() {
-    std::process::exit(win_main::main());
+    std::process::exit(windows::main::main());
 }
 
 #[cfg(unix)]
@@ -500,7 +502,7 @@ fn main() {
         }
     };
     // `parse_args` checked that `--session <id>` comes first.
-    if let Err(e) = platform::start(&args[1], display) {
+    if let Err(e) = linux::platform::start(&args[1], display) {
         eprintln!("jdv-agent: {e}");
         std::process::exit(1);
     }

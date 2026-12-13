@@ -1,6 +1,6 @@
 use super::*;
 use crate::Packet;
-use crate::resize::{Geometry, ResizeError};
+use crate::linux::resize::{Geometry, ResizeError};
 use jdv_capture::Rect;
 use jdv_proto::frame::{HEADER_LEN, Header};
 use jdv_proto::local::{self, Ack, Dir};
@@ -63,7 +63,7 @@ impl Script {
         self.changed() || self.once.iter().any(|o| o.0 <= self.now.get())
     }
 }
-impl Source for Script {
+impl CaptureSource for Script {
     fn capture(&mut self) -> Result<Frame, String> {
         if self.captures >= self.limit {
             return Err("script ended".into());
@@ -605,7 +605,7 @@ fn a_seconds_counts_are_what_the_agent_did_and_a_quiet_second_has_no_line() {
         of_ty.map(|g| g.1.len() as u64).sum()
     };
     let (video_bytes, tile_bytes) = (bytes(0x0100), bytes(TYPE_TILE));
-    let want = rate::Counts {
+    let want = bitrate_control::Counts {
         since_us: Some(t0 + 1_100_000),
         frames: 1,
         keys: 1,
@@ -614,13 +614,13 @@ fn a_seconds_counts_are_what_the_agent_did_and_a_quiet_second_has_no_line() {
         video_bytes,
         tiles: 3,
         tile_bytes,
-        ..rate::Counts::default()
+        ..bitrate_control::Counts::default()
     };
     let line = |a: &TestAgent| {
         let p = a.p.as_ref().unwrap();
         (
             p.counts.clone(),
-            rate::rate_line(&p.counts, &p.rate, p.applied),
+            bitrate_control::rate_line(&p.counts, &p.rate, p.applied),
         )
     };
     let text = format!(
@@ -633,9 +633,9 @@ fn a_seconds_counts_are_what_the_agent_did_and_a_quiet_second_has_no_line() {
     a.housekeep(t0 + 2_100_000).unwrap(); // written, and the counts start again
     a.housekeep(t0 + 2_600_000).unwrap();
     assert!(written(&mut a).is_empty());
-    let quiet = rate::Counts {
+    let quiet = bitrate_control::Counts {
         since_us: Some(t0 + 2_100_000),
-        ..rate::Counts::default()
+        ..bitrate_control::Counts::default()
     };
     assert_eq!(line(&a), (quiet, None));
 }
@@ -704,8 +704,8 @@ fn until(a: &mut TestAgent, done: impl Fn(&(u16, Vec<u8>)) -> bool) -> Vec<(u16,
 #[cfg(unix)]
 #[test]
 fn clipboard_both_ways_through_x() {
-    use crate::clip_bridge::{CLIP_DATA, CLIP_OFFER, CLIP_REQUEST, TEXT, spawn, tests::*};
-    use crate::clipboard::{Reader, tests::*};
+    use crate::clipboard_bridge::{CLIP_DATA, CLIP_OFFER, CLIP_REQUEST, TEXT, spawn, tests::*};
+    use crate::linux::clipboard::{Reader, tests::*};
     use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control};
     let Some((_xvfb, name)) = start_xvfb() else {
         return;
@@ -943,7 +943,7 @@ fn at_a_rate_controlled_5_fps_input_never_brings_captures_within_200_ms() {
 #[test]
 fn input_desktop_goes_out_inside_an_epoch_only() {
     let (mut a, _, _) = agent();
-    let desktops = crate::win_source::Desktops::default();
+    let desktops = crate::windows::source::Desktops::default();
     a.set_desktops(Box::new(desktops.clone()));
     a.begin().unwrap();
     written(&mut a);
@@ -1177,7 +1177,7 @@ fn on_a_static_screen_a_cursor_change_is_sent_within_a_period() {
 #[test]
 fn on_a_static_screen_an_unacked_frame_still_trips_the_stall_keyframe() {
     let t0 = io::monotonic_us();
-    let stall = t0 + crate::send::STALL_US;
+    let stall = t0 + crate::send_window::STALL_US;
     let script = vec![(t0, start(1, Codec::Vp9)), (stall + 50_000, shutdown())];
     let mut t = damaged(t0, Some(vec![]), script);
     assert_eq!(run(&mut t), Ok(true));
@@ -1581,8 +1581,8 @@ fn the_loop_wakes_for_a_repeat_and_passes_on_client_messages() {
     assert_eq!(*log.borrow(), want.map(|(t, s)| (t, s.to_string())));
 }
 
-use crate::clip_bridge::Pasted;
-use crate::clip_bridge::tests::{data, marked};
+use crate::clipboard_bridge::Pasted;
+use crate::clipboard_bridge::tests::{data, marked};
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 /// An agent on the fake clock with `Keys` and a stand-in bridge: the agent, the log, the
@@ -1768,15 +1768,15 @@ fn an_unmarked_chunk_holds_nothing() {
 mod files {
     use super::*;
     use crate::file_bridge::{Link, Tagged};
-    use crate::files::{FILE_CANCEL, FILE_OFFER};
-    use crate::storage::Storage;
+    use crate::file_upload::{FILE_CANCEL, FILE_OFFER};
+    use crate::linux::file_store::Storage;
     use jdv_proto::file::{FileCancel, FileOffer};
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc::sync_channel;
     #[cfg(unix)]
     use {
-        crate::files::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE},
+        crate::file_upload::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE},
         jdv_proto::control::Bstr,
         jdv_proto::file::{CHUNK, FileAccept, FileChunk, FileDone},
         sha2::{Digest, Sha256},

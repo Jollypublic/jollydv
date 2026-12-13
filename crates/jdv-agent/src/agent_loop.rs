@@ -1,7 +1,7 @@
 //! The agent's side of the local channel (spec/local-channel.md §1, §3): starts paused, sends
-//! `ready` then `layout_report`, then serves `start`, `pause` and `shutdown` over a `Source`, so
-//! the loop is tested without X. Encoder swaps and the window are `Pipeline::restart` and
-//! `SendControl`'s; damage tracking is the capturer's `pause`/`resume`.
+//! `ready` then `layout_report`, then serves `start`, `pause` and `shutdown` over a
+//! `CaptureSource`, so the loop is tested without X. Encoder swaps and the window are
+//! `Pipeline::restart` and `SendControl`'s; damage tracking is the capturer's `pause`/`resume`.
 //! Startup wiring (fd move, codec probe, encoder sizes) is main.rs's.
 
 use std::collections::VecDeque;
@@ -23,14 +23,14 @@ use jdv_proto::tiles::{ENCODING_ZSTD_BGRA, Tile};
 use crate::audio_bridge;
 #[cfg(target_os = "linux")]
 use crate::audio_gate::{self, Gate};
-use crate::clip_bridge::Link;
-use crate::cursor::CursorSource;
+use crate::bitrate_control::{self, BitrateController};
+use crate::clipboard_bridge::Link;
 use crate::file_bridge::{self, Cmd, Limiter};
-use crate::input::{self, Injector};
 use crate::io::{self, Message};
-use crate::rate::{self, RateController};
-use crate::resize::Resizer;
-use crate::tiles::{FrameRef, Route, Router, TileOut};
+use crate::linux::cursor::CursorSource;
+use crate::linux::input::{self, Injector};
+use crate::linux::resize::Resizer;
+use crate::tile_router::{FrameRef, Route, Router, TileOut};
 use crate::{Encode, FPS, MakeEncoder, Pipeline};
 
 const PROTO: u64 = 1;
@@ -132,7 +132,7 @@ impl Clock for Monotonic {
 }
 
 /// Screen capture behind the loop: the X11 capturer in the agent, a script in tests.
-pub trait Source {
+pub trait CaptureSource {
     fn capture(&mut self) -> Result<Frame, String>;
     /// Stop damage tracking while no client is attached.
     fn pause(&mut self) -> Result<(), String>;
@@ -149,8 +149,11 @@ pub trait Source {
     }
 }
 
+// The trait's old name, for the files under `windows/` that still use it.
+pub use CaptureSource as Source;
+
 /// The input desktop's name owed to jdvd on a Windows host: the followers'
-/// `win_source::Desktops`.
+/// `windows::source::Desktops`.
 pub trait InputDesktops {
     /// A new epoch: the first name read after it is owed, whatever it is.
     fn restart(&self);
@@ -158,7 +161,7 @@ pub trait InputDesktops {
     fn take(&self, now_us: u64) -> Option<String>;
 }
 
-pub struct Agent<S: Source, W: Write, E: Encode + ?Sized> {
+pub struct Agent<S: CaptureSource, W: Write, E: Encode + ?Sized> {
     src: S,
     out: W,
     codecs: Vec<Codec>,
@@ -245,10 +248,10 @@ struct Audio {
 #[cfg(target_os = "linux")]
 impl Audio {
     /// A rate controller tick: its step (a `Full` or `Rise` is a cut), target, floor and ceiling.
-    fn rate(&mut self, now_us: u64, r: &RateController) {
+    fn rate(&mut self, now_us: u64, r: &BitrateController) {
         let step = r.stepped().map(|s| match s {
-            rate::Step::Up => audio_gate::Step::Up,
-            rate::Step::Full | rate::Step::Rise => audio_gate::Step::Cut,
+            bitrate_control::Step::Up => audio_gate::Step::Up,
+            bitrate_control::Step::Full | bitrate_control::Step::Rise => audio_gate::Step::Cut,
         });
         let (floor, max) = r.bounds();
         self.gate.rate(now_us, step, r.bitrate(), floor, max);
@@ -337,7 +340,7 @@ fn write_tile<W: Write>(out: &mut W, frame_seq: u64, t: &TileOut) -> Result<u64,
     Ok(body.len() as u64)
 }
 
-impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
+impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
     pub fn new(src: S, out: W, make: MakeEncoder<E>, codecs: Vec<Codec>) -> Self {
         Self {
             src,
@@ -746,7 +749,7 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         }
         self.src.resume()?;
         let mut f = self.src.capture()?;
-        let rate = RateController::new(s.max_bitrate_bps, s.max_fps);
+        let rate = BitrateController::new(s.max_bitrate_bps, s.max_fps);
         let p = match self.p.as_mut() {
             Some(p) => {
                 p.restart(s.codec, rate)?;
@@ -869,12 +872,12 @@ impl<S: Source, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         if let Some(p) = self.p.as_mut() {
             let since = *p.counts.since_us.get_or_insert(now_us);
             if now_us.saturating_sub(since) >= 1_000_000 {
-                if let Some(line) = rate::rate_line(&p.counts, &p.rate, p.applied) {
+                if let Some(line) = bitrate_control::rate_line(&p.counts, &p.rate, p.applied) {
                     eprintln!("{line}");
                 }
-                p.counts = rate::Counts {
+                p.counts = bitrate_control::Counts {
                     since_us: Some(now_us),
-                    ..rate::Counts::default()
+                    ..bitrate_control::Counts::default()
                 };
             }
             p.check_stall(now_us);
