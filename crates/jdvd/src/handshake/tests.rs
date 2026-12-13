@@ -47,7 +47,7 @@ fn hello_audio(codecs: &[Codec], audio: &[AudioCodec]) -> Message {
         audio: audio.to_vec(),
     }
     .encode();
-    let m = msg(TYPE_HELLO, FLAG_CBOR, &body);
+    let m = msg(message_type::HELLO, FLAG_CBOR, &body);
     assert!(
         matches!(&m, Message::Binary(b) if b.len() > 64),
         "must need auth_done"
@@ -227,7 +227,7 @@ async fn next_frame(c: &mut Client) -> Option<(u16, Vec<u8>)> {
         match c.next().await? {
             Ok(Message::Binary(b)) => {
                 let ty = Header::decode(&b).unwrap().message_type;
-                if ty != TYPE_CLOCK {
+                if ty != message_type::CLOCK_SYNC {
                     return Some((ty, b[HEADER_LEN..].to_vec()));
                 }
             }
@@ -243,7 +243,7 @@ async fn close_code(c: &mut Client) -> u16 {
         match c.next().await {
             Some(Ok(Message::Close(Some(f)))) => return f.code.into(),
             Some(Ok(Message::Binary(b)))
-                if Header::decode(&b).unwrap().message_type == TYPE_CLOCK => {}
+                if Header::decode(&b).unwrap().message_type == message_type::CLOCK_SYNC => {}
             other => panic!("expected a close frame, got {other:?}"),
         }
     }
@@ -257,7 +257,7 @@ async fn refused(cap: Capability, m: Message, code: ErrorCode) {
     let (ty, body) = next_frame(&mut c).await.expect("an error before the close");
     assert_eq!(
         (ty, ErrorMessage::decode(&body).unwrap().code),
-        (TYPE_ERROR, code)
+        (message_type::ERROR, code)
     );
     let want = match code {
         ErrorCode::BadMessage => CloseReason::BadMessage,
@@ -269,7 +269,7 @@ async fn refused(cap: Capability, m: Message, code: ErrorCode) {
 
 async fn welcome(c: &mut Client) -> Welcome {
     let (ty, body) = next_frame(c).await.unwrap();
-    assert_eq!(ty, TYPE_WELCOME);
+    assert_eq!(ty, message_type::WELCOME);
     Welcome::decode(&body).unwrap()
 }
 
@@ -368,8 +368,8 @@ async fn session_select_and_wrong_typed_hello_get_bad_message() {
     let select = b"\xa1\x64role\x65owner"; // session_select {"role": "owner"}
     for (ty, body) in [
         (0x0005, &select[..]),
-        (TYPE_HELLO, &typed[..]),
-        (TYPE_HELLO, &wrong[..]),
+        (message_type::HELLO, &typed[..]),
+        (message_type::HELLO, &wrong[..]),
     ] {
         let m = msg(ty, FLAG_CBOR, body);
         refused(cap(true), m, ErrorCode::BadMessage).await;
@@ -401,7 +401,7 @@ async fn closed_after(m: Message, n: usize) {
     }
     let (ty, body) = next_frame(&mut c).await.expect("an error before the close");
     let code = ErrorMessage::decode(&body).unwrap().code;
-    assert_eq!((ty, code), (TYPE_ERROR, ErrorCode::BadMessage));
+    assert_eq!((ty, code), (message_type::ERROR, ErrorCode::BadMessage));
     assert!(next_frame(&mut c).await.is_none(), "then the close");
     assert!(h.await.unwrap().is_none());
 }
@@ -425,7 +425,7 @@ fn stray_clock() -> Message {
         t2_us: Some(1),
         t3_us: Some(2),
     };
-    msg(TYPE_CLOCK, FLAG_CBOR, &ck.encode())
+    msg(message_type::CLOCK_SYNC, FLAG_CBOR, &ck.encode())
 }
 
 #[tokio::test(start_paused = true)]
@@ -458,7 +458,7 @@ async fn answered_clocks_keep_the_connection_past_ten_seconds() {
         };
         let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
-        c.send(msg(TYPE_CLOCK, FLAG_CBOR, &ck.encode()))
+        c.send(msg(message_type::CLOCK_SYNC, FLAG_CBOR, &ck.encode()))
             .await
             .unwrap();
     }
@@ -513,7 +513,7 @@ async fn bye_logout_after_auth_ok_revokes_and_closes_without_a_reply() {
 
 #[tokio::test(start_paused = true)]
 async fn malformed_clock_reply_gets_bad_message() {
-    let m = msg(TYPE_CLOCK, FLAG_CBOR, &[0xa0]);
+    let m = msg(message_type::CLOCK_SYNC, FLAG_CBOR, &[0xa0]);
     refused(cap(true), m, ErrorCode::BadMessage).await;
 }
 
@@ -528,7 +528,7 @@ async fn refuse_takes_any_client() {
     refuse(&counted, ErrorCode::BadMessage, CloseReason::BadMessage);
     let (ty, body) = next_frame(&mut c).await.expect("an error before the close");
     let code = ErrorMessage::decode(&body).unwrap().code;
-    assert_eq!((ty, code), (TYPE_ERROR, ErrorCode::BadMessage));
+    assert_eq!((ty, code), (message_type::ERROR, ErrorCode::BadMessage));
     assert_eq!(close_code(&mut c).await, CloseReason::BadMessage.code());
     let l = count.take("s", 1.0).unwrap();
     assert!(l.contains(" other=1/"), "{l}");

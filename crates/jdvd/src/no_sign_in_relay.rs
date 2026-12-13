@@ -13,21 +13,16 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use jdv_proto::frame::Header;
-use jdv_proto::local::{self, Ack, Start, Started};
-use jdv_proto::media::{Backpressure, Codec, FrameAck, TYPE_BACKPRESSURE, VideoFrame};
+use jdv_proto::frame::FLAG_CBOR;
+use jdv_proto::local_channel::{Ack, Backpressure, Start, Started, message_type as local};
+use jdv_proto::media::{Codec, FrameAck, VideoFrame};
+use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::Transport;
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 
 use crate::agent_relay::{AgentChannel, ChannelError};
 
-const TYPE_VIDEO_FRAME: u16 = 0x0100;
-const TYPE_FRAME_ACK: u16 = 0x0102;
-/// The local `ack`, jdvd → agent.
-const TYPE_ACK: u16 = 0x7F05;
-const TYPE_START: u16 = 0x7F01;
-const TYPE_STARTED: u16 = 0x7F08;
 /// The spike's one session and epoch, and `start`'s defaults (10 Mbit/s, 30 fps, §3).
 const SESSION: &str = "spike";
 const EPOCH: u64 = 1;
@@ -116,13 +111,18 @@ pub async fn start_agent(agent: &mut AgentChannel, codec: Codec) -> io::Result<(
     }
     .encode();
     agent
-        .send(local::encode_message(TYPE_START, 0, true, &start))
+        .send(encode_message(
+            channel::CONTROL,
+            local::START,
+            FLAG_CBOR,
+            &start,
+        ))
         .await
         .map_err(chan)?;
     let started = async {
         loop {
             let m = agent.next().await.map_err(chan)?;
-            if m.ty.id == TYPE_STARTED {
+            if m.ty.id == local::STARTED {
                 let s = Started::decode(&m.body).map_err(|e| bad(format!("started: {e:?}")))?;
                 return match s.epoch {
                     EPOCH => Ok(()),
@@ -144,24 +144,17 @@ async fn next_frame(agent: &mut AgentChannel) -> Option<io::Result<(u64, Vec<u8>
         let m = match agent.next().await {
             Err(ChannelError::Closed) => return None,
             Err(e) => return Some(Err(chan(e))),
-            Ok(m) if m.ty.id != TYPE_VIDEO_FRAME => continue,
+            Ok(m) if m.ty.id != message_type::VIDEO_FRAME => continue,
             Ok(m) => m,
         };
         let f = VideoFrame::decode(&m.body).map_err(|e| bad(format!("agent video_frame: {e:?}")));
-        let msg = local::encode_message(TYPE_VIDEO_FRAME, 1, false, &m.body);
+        let msg = encode_message(channel::VIDEO, message_type::VIDEO_FRAME, 0, &m.body);
         return Some(f.map(|f| (f.frame_seq, msg)));
     }
 }
 
 fn backpressure_msg(state: Backpressure) -> Vec<u8> {
-    let body = state.encode();
-    let h = Header {
-        channel: 0,
-        message_type: TYPE_BACKPRESSURE,
-        flags: 0,
-        length: body.len() as u32,
-    };
-    [h.encode().as_slice(), body.as_slice()].concat()
+    encode_message(channel::CONTROL, local::BACKPRESSURE, 0, &state.encode())
 }
 
 /// Relays between the started agent and the client until either side ends.
@@ -196,7 +189,7 @@ pub async fn relay<T: Transport>(
             c = client.recv() => match c.map_err(|e| bad(format!("client: {e}")))? {
                 None => return Ok(()),
                 // The client is decoding again, so let the agent resume.
-                Some(inc) if inc.known && inc.header.message_type == TYPE_FRAME_ACK => {
+                Some(inc) if inc.known && inc.header.message_type == message_type::FRAME_ACK => {
                     let a = FrameAck::decode(&inc.body);
                     let a = a.map_err(|e| bad(format!("frame_ack: {e:?}")))?;
                     let ack = Ack {
@@ -204,7 +197,7 @@ pub async fn relay<T: Transport>(
                         client_decoded_us: a.decoded_us,
                         jdvd_recv_us: now_us(),
                     };
-                    let msg = local::encode_message(TYPE_ACK, 0, false, &ack.encode());
+                    let msg = encode_message(channel::CONTROL, local::RELAYED_FRAME_ACK, 0, &ack.encode());
                     agent.send(msg).await.map_err(chan)?;
                     if full {
                         set = Some(Backpressure::Drained);
@@ -223,9 +216,12 @@ pub async fn relay<T: Transport>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jdv_proto::frame::HEADER_LEN;
-    use jdv_proto::local::{LayoutReport, Monitor, Ready};
+    use jdv_proto::frame::{HEADER_LEN, Header};
+    use jdv_proto::local_channel::{
+        LayoutReport, LocalDirection, Ready, ReportedMonitor, validate_message,
+    };
     use jdv_proto::media::Codec;
+    use jdv_proto::testing::{local_message, message};
     use jdv_transport::{Incoming, SendOutcome, TransportError};
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -244,13 +240,7 @@ mod tests {
         }
         .encode()
         .unwrap();
-        let h = Header {
-            channel: 1,
-            message_type: TYPE_VIDEO_FRAME,
-            flags: 0,
-            length: body.len() as u32,
-        };
-        [h.encode().as_slice(), &body].concat()
+        message(message_type::VIDEO_FRAME, &body)
     }
 
     fn ack_incoming(seq: u64) -> Incoming {
@@ -262,8 +252,8 @@ mod tests {
         .to_vec();
         Incoming {
             header: Header {
-                channel: 0,
-                message_type: TYPE_FRAME_ACK,
+                channel: channel::CONTROL,
+                message_type: message_type::FRAME_ACK,
                 flags: 0,
                 length: body.len() as u32,
             },
@@ -305,13 +295,12 @@ mod tests {
     }
 
     fn agent_msg(id: u16, body: &[u8]) -> Vec<u8> {
-        let t = local::AGENT_TO_JDVD.iter().find(|t| t.id == id).unwrap();
-        local::encode_message(id, t.channel, t.cbor, body)
+        local_message(LocalDirection::AgentToJdvd, id, body)
     }
 
     fn ready(codecs: Vec<Codec>) -> Vec<u8> {
         agent_msg(
-            0x7F07,
+            local::READY,
             &Ready {
                 proto: 1,
                 codecs,
@@ -323,7 +312,7 @@ mod tests {
 
     fn report() -> Vec<u8> {
         let (w, h, scale) = (1920, 1080, 1.0);
-        let m = Monitor {
+        let m = ReportedMonitor {
             id: 0,
             w,
             h,
@@ -331,11 +320,14 @@ mod tests {
             x: 0,
             y: 0,
         };
-        agent_msg(0x7F10, &LayoutReport { monitors: vec![m] }.encode())
+        agent_msg(
+            local::LAYOUT_REPORT,
+            &LayoutReport { monitors: vec![m] }.encode(),
+        )
     }
 
     fn started(epoch: u64) -> Vec<u8> {
-        agent_msg(TYPE_STARTED, &Started { epoch }.encode())
+        agent_msg(local::STARTED, &Started { epoch }.encode())
     }
 
     /// jdvd's channel and a scripted agent's end of a socketpair.
@@ -350,7 +342,7 @@ mod tests {
         s.read_exact(&mut m).await.unwrap();
         m.resize(HEADER_LEN + Header::decode(&m).unwrap().length as usize, 0);
         s.read_exact(&mut m[HEADER_LEN..]).await.unwrap();
-        let t = local::validate_message(local::Dir::JdvdToAgent, &m).unwrap();
+        let t = validate_message(LocalDirection::JdvdToAgent, &m).unwrap();
         (t.name, m.split_off(HEADER_LEN))
     }
 
@@ -451,14 +443,14 @@ mod tests {
         let h = Header::decode(&got).unwrap();
         assert_eq!(
             (h.channel, h.message_type, got[HEADER_LEN]),
-            (0, TYPE_BACKPRESSURE, 1)
+            (channel::CONTROL, local::BACKPRESSURE, 1)
         );
 
         // an ack goes back to the agent as the local `ack`, then `Drained` since we were full
         client_tx.send(ack_incoming(1)).unwrap();
         let mut ack = vec![0u8; HEADER_LEN + Ack::LEN];
         agent_far_r.read_exact(&mut ack).await.unwrap();
-        let t = local::validate_message(local::Dir::JdvdToAgent, &ack).unwrap();
+        let t = validate_message(LocalDirection::JdvdToAgent, &ack).unwrap();
         let a = Ack::decode(&ack[HEADER_LEN..]).unwrap();
         let fields = (t.name, a.frame_seq, a.client_decoded_us, a.jdvd_recv_us);
         assert_eq!(fields, ("ack", 1, 9, 5));

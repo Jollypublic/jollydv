@@ -545,7 +545,6 @@ fn connection_path_never_names_the_websocket() {
 
 pub(crate) mod serving {
     use super::*;
-    use crate::auth::TYPE_ERROR;
     use crate::capability::Capability;
     use crate::login::lock;
     use crate::tokens::Tokens;
@@ -578,14 +577,16 @@ pub(crate) mod serving {
     async fn answer(c: &mut Client, b: &[u8]) {
         let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
-        let _ = c.send(msg(TYPE_CLOCK, FLAG_CBOR, &ck.encode())).await;
+        let _ = c
+            .send(msg(message_type::CLOCK_SYNC, FLAG_CBOR, &ck.encode()))
+            .await;
     }
 
     /// Next message but `clock` and an attach's `layout` as (type, body); `None` at the end.
     pub(crate) async fn next_answering(c: &mut Client) -> Option<(u16, Vec<u8>)> {
         loop {
             match c.next().await? {
-                Ok(Message::Binary(b)) if ty(&b) == TYPE_CLOCK => answer(c, &b).await,
+                Ok(Message::Binary(b)) if ty(&b) == message_type::CLOCK_SYNC => answer(c, &b).await,
                 Ok(Message::Binary(b)) if ty(&b) == 0x0006 => {}
                 Ok(Message::Binary(b)) => return Some((ty(&b), b[HEADER_LEN..].to_vec())),
                 Ok(Message::Close(_)) | Err(_) => return None,
@@ -712,7 +713,7 @@ pub(crate) mod serving {
             t2_us: Some(1),
             t3_us: Some(2),
         };
-        msg(TYPE_CLOCK, FLAG_CBOR, &ck.encode())
+        msg(message_type::CLOCK_SYNC, FLAG_CBOR, &ck.encode())
     }
 
     async fn send_n(c: &mut Client, m: &Message, n: usize) {
@@ -726,7 +727,7 @@ pub(crate) mod serving {
         let error = async {
             loop {
                 let (t, body) = next_answering(c).await.expect("an error before the close");
-                if t == TYPE_ERROR {
+                if t == message_type::ERROR {
                     return ErrorMessage::decode(&body).unwrap().code;
                 }
             }
@@ -843,7 +844,7 @@ pub(crate) mod serving {
             let Some(Ok(Message::Binary(b))) = c.next().await else {
                 panic!("connection ended during the create");
             };
-            assert_eq!(ty(&b), TYPE_CLOCK);
+            assert_eq!(ty(&b), message_type::CLOCK_SYNC);
             let seq = ClockSync::decode(&b[HEADER_LEN..]).unwrap().seq;
             assert!(last.is_none_or(|l| seq == l + 1), "one clock per second");
             last = Some(seq);
@@ -854,7 +855,7 @@ pub(crate) mod serving {
         // A newer connection of the same user supersedes this one, whichever attaches first.
         let newer = r.select("alice", ip(), &own()).await;
         let (t, body) = next_answering(&mut c).await.expect("bye");
-        assert_eq!(t, TYPE_BYE);
+        assert_eq!(t, message_type::BYE);
         assert_eq!(Bye::decode(&body).unwrap().reason, "superseded");
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         h.await.unwrap();
@@ -869,7 +870,7 @@ pub(crate) mod serving {
         let (h, mut c) = start(r).await;
         c.send(select("viewer")).await.unwrap();
         let (t, body) = next_answering(&mut c).await.expect("error");
-        assert_eq!(t, TYPE_ERROR);
+        assert_eq!(t, message_type::ERROR);
         assert_eq!(
             ErrorMessage::decode(&body).unwrap().code,
             ErrorCode::Unsupported
@@ -951,7 +952,7 @@ pub(crate) mod serving {
         let body = Bye {
             reason: reason.into(),
         };
-        msg(TYPE_BYE, FLAG_CBOR, &body.encode())
+        msg(message_type::BYE, FLAG_CBOR, &body.encode())
     }
 
     fn valid(tokens: &Mutex<Tokens>, tok: &[u8; 32]) -> bool {
@@ -1037,7 +1038,7 @@ pub(crate) mod serving {
     /// The `error` a refused select gets, then the close.
     pub(crate) async fn error_then_closed(c: &mut Client, h: JoinHandle<()>) -> ErrorCode {
         let (t, body) = next_answering(c).await.expect("an error");
-        assert_eq!(t, TYPE_ERROR);
+        assert_eq!(t, message_type::ERROR);
         assert!(next_answering(c).await.is_none(), "then the close");
         h.await.unwrap();
         ErrorMessage::decode(&body).unwrap().code
@@ -1249,7 +1250,7 @@ pub(crate) mod serving {
         let count = Arc::new(crate::tx_count::TxCount::default());
         superseded(&crate::tx_count::Counted::new(&mut ws, count.clone()));
         let (t, body) = next_answering(&mut c).await.expect("bye");
-        assert_eq!(t, TYPE_BYE);
+        assert_eq!(t, message_type::BYE);
         assert_eq!(Bye::decode(&body).unwrap().reason, "superseded");
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         let l = count.take("s", 1.0).unwrap();
@@ -1266,7 +1267,7 @@ pub(crate) mod serving {
         let counted = crate::tx_count::Counted::new(&mut ws, count.clone());
         refused(&counted, SelectError::Forbidden);
         let (t, body) = next_answering(&mut c).await.expect("error");
-        assert_eq!(t, TYPE_ERROR);
+        assert_eq!(t, message_type::ERROR);
         assert_eq!(
             ErrorMessage::decode(&body).unwrap().code,
             ErrorCode::Forbidden
@@ -1317,7 +1318,9 @@ pub(crate) mod serving {
             loop {
                 match c.next().await.expect("a layout").expect("a message") {
                     Message::Binary(b) if ty(&b) == 0x0006 => break,
-                    Message::Binary(b) if ty(&b) == TYPE_CLOCK => answer(&mut c, &b).await,
+                    Message::Binary(b) if ty(&b) == message_type::CLOCK_SYNC => {
+                        answer(&mut c, &b).await
+                    }
                     _ => {}
                 }
             }

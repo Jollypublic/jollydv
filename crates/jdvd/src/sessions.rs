@@ -13,23 +13,21 @@ use std::time::Duration;
 use std::pin::Pin;
 
 use jdv_proto::control::{Bye, Control, ErrorCode, Role, SessionKind, SessionSelect};
-use jdv_proto::frame::FrameError;
+use jdv_proto::frame::{FLAG_CBOR, FrameError};
+use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::TransportError;
 use jdv_transport::ws::CloseReason;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
 use crate::agent_relay::{AgentChannel, ChannelError};
-use crate::auth::{Revoker, frame};
+use crate::auth::Revoker;
 use crate::handshake::{Negotiated, refuse};
 use crate::lifecycle::Config;
-use crate::liveness::{Answer, Client, TYPE_CLOCK};
+use crate::liveness::{Answer, Client};
 use crate::tokens::WinAccount;
 use crate::win_supervise::{Events, Leaving};
 use jdv_platform_win::membership::Recheck;
-
-const TYPE_SESSION_SELECT: u16 = 0x0005;
-const TYPE_BYE: u16 = 0x000F;
 
 /// How long a user is refused after a failed create.
 const COOL_DOWN: Duration = Duration::from_secs(30);
@@ -721,7 +719,12 @@ pub(crate) fn superseded<C: Client>(ws: &C) {
     let body = Bye {
         reason: "superseded".into(),
     };
-    let _ = ws.send(frame(TYPE_BYE, &body.encode()));
+    let _ = ws.send(encode_message(
+        channel::CONTROL,
+        message_type::BYE,
+        FLAG_CBOR,
+        &body.encode(),
+    ));
     ws.close(CloseReason::Normal);
 }
 
@@ -791,9 +794,9 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
             true
         } else if !m.known {
             false // an unknown type within a known channel is skipped (protocol §1)
-        } else if h.channel == 0 && h.message_type == TYPE_CLOCK {
+        } else if (h.channel, h.message_type) == (channel::CONTROL, message_type::CLOCK_SYNC) {
             n.authed.liveness.answered(h.message_type, &m.body) == Answer::Malformed
-        } else if (h.channel, h.message_type) == (0, TYPE_SESSION_SELECT) {
+        } else if (h.channel, h.message_type) == (channel::CONTROL, message_type::SESSION_SELECT) {
             // One select per connection.
             match SessionSelect::decode(&m.body) {
                 Ok(req) if selecting.is_none() => {

@@ -7,20 +7,17 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
 use jdv_proto::control::{AudioCodec, Bye, Control, ErrorCode, ErrorMessage, Hello, Welcome};
-use jdv_proto::frame::FrameError;
+use jdv_proto::frame::{FLAG_CBOR, FrameError};
 use jdv_proto::media::Codec;
+use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::TransportError;
 use jdv_transport::ws::CloseReason;
 use tokio::sync::oneshot;
 
-use crate::auth::{Authed, TYPE_ERROR, authenticate, frame};
+use crate::auth::{Authed, authenticate};
 use crate::capability::Capability;
-use crate::liveness::{Answer, Client, Origin, TYPE_CLOCK};
+use crate::liveness::{Answer, Client, Origin};
 use crate::tokens::Tokens;
-
-const TYPE_HELLO: u16 = 0x0003;
-const TYPE_WELCOME: u16 = 0x0004;
-const TYPE_BYE: u16 = 0x000F;
 
 /// What the session layer gets once `hello`/`welcome` is done.
 pub struct Negotiated {
@@ -36,16 +33,19 @@ pub struct Negotiated {
 
 /// Queues `error` `code` and closes; the close drains the error first.
 pub(crate) fn refuse<C: Client>(ws: &C, code: ErrorCode, reason: CloseReason) {
-    let _ = ws.send(frame(
-        TYPE_ERROR,
-        &ErrorMessage { code, detail: None }.encode(),
+    let body = ErrorMessage { code, detail: None }.encode();
+    let _ = ws.send(encode_message(
+        channel::CONTROL,
+        message_type::ERROR,
+        FLAG_CBOR,
+        &body,
     ));
     ws.close(reason);
 }
 
 /// Whether a known channel-0 message is a `bye` that decodes with reason `logout`.
 pub(crate) fn is_logout(channel: u8, message_type: u16, body: &[u8]) -> bool {
-    (channel, message_type) == (0, TYPE_BYE)
+    (channel, message_type) == (channel::CONTROL, message_type::BYE)
         && Bye::decode(body).is_ok_and(|b| b.reason == "logout")
 }
 
@@ -112,12 +112,12 @@ pub async fn negotiate<C: Client>(
         }
         if !m.known {
             // An unknown type within a known channel is skipped (protocol §1).
-        } else if h.channel == 0 && h.message_type == TYPE_CLOCK {
+        } else if (h.channel, h.message_type) == (channel::CONTROL, message_type::CLOCK_SYNC) {
             if authed.liveness.answered(h.message_type, &m.body) == Answer::Malformed {
                 bad(&ws);
                 return None;
             }
-        } else if let (0, TYPE_HELLO, Ok(hello)) =
+        } else if let (channel::CONTROL, message_type::HELLO, Ok(hello)) =
             (h.channel, h.message_type, Hello::decode(&m.body))
         {
             break hello;
@@ -152,7 +152,13 @@ pub async fn negotiate<C: Client>(
         // `--clipboard off`: the page learns it from `welcome`.
         clipboard: (!clipboard).then_some(false),
     };
-    if ws.send(frame(TYPE_WELCOME, &welcome.encode())).is_err() {
+    let welcome = encode_message(
+        channel::CONTROL,
+        message_type::WELCOME,
+        FLAG_CBOR,
+        &welcome.encode(),
+    );
+    if ws.send(welcome).is_err() {
         ws.close(CloseReason::Normal);
         return None;
     }
