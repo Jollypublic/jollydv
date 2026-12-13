@@ -9,9 +9,9 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
-use crate::conn_limits::{Admit, Limits};
-use crate::ratelimit::{Conn, Limiter};
+use crate::connection_limits::{Admit, ConnectionLimits};
 use crate::server::Refused;
+use crate::sign_in_rate_limit::{Conn, SignInRateLimit};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -27,8 +27,8 @@ pub fn decide(
     validated: bool,
     src: IpAddr,
     trusted: bool,
-    limiter: &mut Limiter,
-    limits: &mut Limits,
+    limiter: &mut SignInRateLimit,
+    limits: &mut ConnectionLimits,
     now: Instant,
 ) -> Decision {
     if !validated {
@@ -65,7 +65,7 @@ mod tests {
     }
 
     /// A connection admitted as the TCP accept loop admits it: its rate, then a slot.
-    fn tcp(rl: &mut Limiter, l: &mut Limits, src: IpAddr, now: Instant) -> u64 {
+    fn tcp(rl: &mut SignInRateLimit, l: &mut ConnectionLimits, src: IpAddr, now: Instant) -> u64 {
         rl.check_conn(Conn::TlsHandshake, src.into(), false, now)
             .unwrap();
         match l.admit(src.into(), false) {
@@ -76,7 +76,11 @@ mod tests {
 
     #[test]
     fn unvalidated_touches_nothing() {
-        let (now, mut rl, mut l) = (Instant::now(), Limiter::default(), Limits::default());
+        let (now, mut rl, mut l) = (
+            Instant::now(),
+            SignInRateLimit::default(),
+            ConnectionLimits::default(),
+        );
         for _ in 0..1000 {
             assert_eq!(
                 decide(false, ip(1), false, &mut rl, &mut l, now),
@@ -103,7 +107,11 @@ mod tests {
 
     #[test]
     fn over_rate_takes_no_slot() {
-        let (now, mut rl, mut l) = (Instant::now(), Limiter::default(), Limits::default());
+        let (now, mut rl, mut l) = (
+            Instant::now(),
+            SignInRateLimit::default(),
+            ConnectionLimits::default(),
+        );
         // 63 slots held by sources 100..=162; then source 1 takes the 64th.
         for n in 100..163 {
             tcp(&mut rl, &mut l, ip(n), now);
@@ -131,7 +139,11 @@ mod tests {
 
     #[test]
     fn pool_is_shared_with_tcp() {
-        let (now, mut rl, mut l) = (Instant::now(), Limiter::default(), Limits::default());
+        let (now, mut rl, mut l) = (
+            Instant::now(),
+            SignInRateLimit::default(),
+            ConnectionLimits::default(),
+        );
         // Source 1 holds 8, sources 2..=57 one each: 64 slots, all taken by the TCP loop.
         let oldest = tcp(&mut rl, &mut l, ip(1), now);
         for _ in 1..8 {
@@ -155,7 +167,11 @@ mod tests {
 
     #[test]
     fn eight_per_source_across_both() {
-        let (now, mut rl, mut l) = (Instant::now(), Limiter::default(), Limits::default());
+        let (now, mut rl, mut l) = (
+            Instant::now(),
+            SignInRateLimit::default(),
+            ConnectionLimits::default(),
+        );
         for _ in 0..4 {
             tcp(&mut rl, &mut l, ip(1), now);
             admitted(decide(true, ip(1), false, &mut rl, &mut l, now));
@@ -175,8 +191,12 @@ mod tests {
     fn a_trusted_source_skips_the_rate_and_holds_more() {
         let range = format!("{}/24", Ipv4Addr::from(0xc612_0000u32));
         let trusted = Trusted::parse([range]).unwrap();
-        let (now, mut rl, mut l) = (Instant::now(), Limiter::default(), Limits::new(&trusted));
-        let quic = |src: u32, rl: &mut Limiter, l: &mut Limits| {
+        let (now, mut rl, mut l) = (
+            Instant::now(),
+            SignInRateLimit::default(),
+            ConnectionLimits::new(&trusted),
+        );
+        let quic = |src: u32, rl: &mut SignInRateLimit, l: &mut ConnectionLimits| {
             decide(true, ip(src), trusted.contains(ip(src)), rl, l, now)
         };
         assert!(trusted.contains(ip(1)) && !trusted.contains(ip(0x100)));

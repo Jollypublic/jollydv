@@ -1,7 +1,7 @@
 //! Rate limits of spec/protocol.md §3 step 1: no I/O and no clock; the caller passes `now`.
 //!
 //! Every `/login` attempt that isn't refused holds a [`Ticket`] until the caller hands it back
-//! through [`Limiter::finish`], when the attempt completes or its connection drops. Waiting
+//! through [`SignInRateLimit::finish`], when the attempt completes or its connection drops. Waiting
 //! attempts are therefore bounded by live connections (the 64-connection cap), and attempts
 //! still in flight count towards the per-user threshold.
 //!
@@ -22,7 +22,7 @@
 //! source, bounded by live connections.
 //!
 //! The per-user map ([`UserMap`]) holds at most 1024 names and 256 buckets, a name's bucket
-//! picked by a hash keyed per [`Limiter`]. A name counts under its own key or its bucket,
+//! picked by a hash keyed per [`SignInRateLimit`]. A name counts under its own key or its bucket,
 //! whichever is held, else its own key while there's room, else its bucket; none is evicted.
 //! Past 1024 names a minute, one bucket's names queue together, delayed, never refused.
 //!
@@ -38,6 +38,10 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
+
+use jdv_proto::line_throttle::LineThrottle;
+
+use crate::bounded_map::{BoundedMap, Capped};
 
 const WINDOW: Duration = Duration::from_secs(60);
 const DELAY: Duration = Duration::from_secs(2);
@@ -66,25 +70,28 @@ fn grown(count: u32) -> Duration {
 
 /// An IPv4 address or an IPv6 /64. IPv4-mapped IPv6 addresses count as IPv4.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Source {
+pub enum SourceKey {
     V4([u8; 4]),
     V6([u8; 8]),
 }
 
-impl From<IpAddr> for Source {
+/// `server.rs`'s name for [`SourceKey`].
+pub use self::SourceKey as Source;
+
+impl From<IpAddr> for SourceKey {
     fn from(ip: IpAddr) -> Self {
         match ip.to_canonical() {
-            IpAddr::V4(a) => Source::V4(a.octets()),
+            IpAddr::V4(a) => SourceKey::V4(a.octets()),
             IpAddr::V6(a) => {
                 let mut p = [0; 8];
                 p.copy_from_slice(&a.octets()[..8]);
-                Source::V6(p)
+                SourceKey::V6(p)
             }
         }
     }
 }
 
-/// Held by one live `/login` attempt; give it back with [`Limiter::finish`].
+/// Held by one live `/login` attempt; give it back with [`SignInRateLimit::finish`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ticket(u64);
 
@@ -129,9 +136,9 @@ impl Conn {
 
 /// The most recent `limit` event times, enough to tell whether `limit` fell inside the window.
 #[derive(Default)]
-struct Window(VecDeque<Instant>);
+struct SlidingWindow(VecDeque<Instant>);
 
-impl Window {
+impl SlidingWindow {
     /// `Some(retry_after_s)` if `limit` events fell inside the window.
     fn full(&self, now: Instant, limit: usize) -> Option<u64> {
         let oldest = *self.0.front()?;
@@ -170,6 +177,14 @@ enum Key {
 /// The most keys each tier holds, in the order of [`Key::tier`].
 const TIER_CAPS: [usize; 4] = [1024, 256, 1024, 256];
 
+impl Capped for Key {
+    const CAPS: &'static [usize] = &TIER_CAPS;
+
+    fn class(&self) -> usize {
+        self.tier()
+    }
+}
+
 impl Key {
     fn tier(self) -> usize {
         match self {
@@ -183,18 +198,18 @@ impl Key {
     /// An own key's network key; `None` for a network key.
     fn net(self) -> Option<Key> {
         match self {
-            Key::V4(a) => Some(keys(Source::V4(a))[1]),
-            Key::V6(p) => Some(keys(Source::V6(p))[1]),
+            Key::V4(a) => Some(keys(SourceKey::V4(a))[1]),
+            Key::V6(p) => Some(keys(SourceKey::V6(p))[1]),
             Key::V4Net(_) | Key::V6Net(_) => None,
         }
     }
 }
 
 /// A source's own key, then its network's.
-fn keys(source: Source) -> [Key; 2] {
+fn keys(source: SourceKey) -> [Key; 2] {
     match source {
-        Source::V4(a @ [a0, a1, a2, _]) => [Key::V4(a), Key::V4Net([a0, a1, a2])],
-        Source::V6(p @ [p0, p1, p2, p3, p4, p5, ..]) => {
+        SourceKey::V4(a @ [a0, a1, a2, _]) => [Key::V4(a), Key::V4Net([a0, a1, a2])],
+        SourceKey::V6(p @ [p0, p1, p2, p3, p4, p5, ..]) => {
             [Key::V6(p), Key::V6Net([p0, p1, p2, p3, p4, p5])]
         }
     }
@@ -206,9 +221,7 @@ const NET_KEYS: usize = 64;
 /// One per-source map, its tiers capped by [`TIER_CAPS`] and each network by [`NET_KEYS`].
 #[derive(Default)]
 struct SourceMap {
-    windows: HashMap<Key, Window>,
-    /// Keys held per tier.
-    held: [usize; 4],
+    windows: BoundedMap<Key, SlidingWindow>,
     /// Own keys held per /24 or /48 key, for networks holding any.
     nets: HashMap<Key, usize>,
 }
@@ -217,35 +230,30 @@ impl SourceMap {
     /// The window `source` counts under: its most specific key held, else the most specific
     /// with room (its own key only while its network holds fewer than [`NET_KEYS`]). `None`:
     /// every tier it could use is full, and it isn't counted.
-    fn window(&mut self, source: Source) -> Option<&mut Window> {
+    fn window(&mut self, source: SourceKey) -> Option<&mut SlidingWindow> {
         let [own, net] = keys(source);
-        let room = |k: Key| self.held[k.tier()] < TIER_CAPS[k.tier()];
-        let key = if self.windows.contains_key(&own) {
+        let windows = &self.windows;
+        let key = if windows.contains_key(&own) {
             own
-        } else if self.windows.contains_key(&net) {
+        } else if windows.contains_key(&net) {
             net
-        } else if room(own) && self.nets.get(&net).is_none_or(|&n| n < NET_KEYS) {
+        } else if windows.has_room(&own) && self.nets.get(&net).is_none_or(|&n| n < NET_KEYS) {
             own
-        } else if room(net) {
+        } else if windows.has_room(&net) {
             net
         } else {
             return None;
         };
-        if !self.windows.contains_key(&key) {
-            self.held[key.tier()] += 1;
-            if key == own {
-                *self.nets.entry(net).or_default() += 1;
-            }
+        if key == own && !windows.contains_key(&key) {
+            *self.nets.entry(net).or_default() += 1;
         }
-        Some(self.windows.entry(key).or_default())
+        self.windows.get_or_insert(key)
     }
 
     fn prune(&mut self, now: Instant) {
         self.windows.retain(|_, w| !w.stale(now));
-        self.held = [0; 4];
         self.nets.clear();
         for &k in self.windows.keys() {
-            self.held[k.tier()] += 1;
             if let Some(net) = k.net() {
                 *self.nets.entry(net).or_default() += 1;
             }
@@ -258,8 +266,10 @@ impl SourceMap {
     }
 }
 
-/// The most names the per-user map holds; past that a name counts under one of 256 buckets.
+/// The most names the per-user map holds; past that a name counts under one of [`USER_BUCKETS`] buckets.
 const USER_NAMES: usize = 1024;
+/// The per-user map's buckets: a name's is one byte of its keyed hash.
+const USER_BUCKETS: usize = 256;
 
 /// A per-user map's key: a name, or a bucket of names.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -268,10 +278,21 @@ enum UserKey {
     Bucket(u8),
 }
 
+impl Capped for UserKey {
+    const CAPS: &'static [usize] = &[USER_NAMES, USER_BUCKETS];
+
+    fn class(&self) -> usize {
+        match self {
+            UserKey::Name(_) => 0,
+            UserKey::Bucket(_) => 1,
+        }
+    }
+}
+
 /// One per-user key's failures: those in the last minute, and the count since its last success.
 #[derive(Default)]
 struct UserFailures {
-    window: Window,
+    window: SlidingWindow,
     count: u32,
 }
 
@@ -283,13 +304,11 @@ impl UserFailures {
     }
 }
 
-/// The per-user map: at most [`USER_NAMES`] names and 256 buckets.
+/// The per-user map: at most [`USER_NAMES`] names and [`USER_BUCKETS`] buckets.
 #[derive(Default)]
 struct UserMap {
-    windows: HashMap<UserKey, UserFailures>,
-    /// Names held.
-    names: usize,
-    /// Keyed per [`Limiter`], so a peer can't pick the bucket a target's name falls in.
+    windows: BoundedMap<UserKey, UserFailures>,
+    /// Keyed per [`SignInRateLimit`], so a peer can't pick the bucket a target's name falls in.
     hasher: RandomState,
 }
 
@@ -301,19 +320,17 @@ impl UserMap {
         let bucket = UserKey::Bucket(self.hasher.hash_one(name) as u8);
         if self.windows.contains_key(&own) {
             own
-        } else if self.windows.contains_key(&bucket) || self.names >= USER_NAMES {
+        } else if self.windows.contains_key(&bucket) || !self.windows.has_room(&own) {
             bucket
         } else {
             own
         }
     }
 
-    /// Makes `key`'s window if it has none.
+    /// Makes `key`'s window if it has none: [`UserMap::key`] gives only a key that is held or has room.
     fn hold(&mut self, key: &UserKey) {
-        if !self.windows.contains_key(key) {
-            self.names += usize::from(matches!(key, UserKey::Name(_)));
-            self.windows.insert(key.clone(), UserFailures::default());
-        }
+        let held = self.windows.get_or_insert(key.clone());
+        debug_assert!(held.is_some(), "a key with no place");
     }
 
     /// Drops keys with nothing inside the window, but not those a live attempt holds or whose
@@ -322,11 +339,6 @@ impl UserMap {
         self.windows.retain(|k, u| {
             !u.window.stale(now) || u.remembered(now) || live.values().any(|l| l.user == *k)
         });
-        self.names = self
-            .windows
-            .keys()
-            .filter(|k| matches!(k, UserKey::Name(_)))
-            .count();
     }
 
     #[cfg(test)]
@@ -336,7 +348,7 @@ impl UserMap {
 
     #[cfg(test)]
     fn is_empty(&self) -> bool {
-        self.windows.is_empty()
+        self.windows.len() == 0
     }
 }
 
@@ -358,7 +370,7 @@ impl Conns {
 struct Live {
     /// The per-user key the attempt counts under.
     user: UserKey,
-    source: Source,
+    source: SourceKey,
     /// From a trusted source: it takes no source's delayed slot.
     trusted: bool,
     /// When a delayed attempt may proceed; the source's slot is taken until then.
@@ -366,33 +378,25 @@ struct Live {
 }
 
 #[derive(Default)]
-pub struct Limiter {
+pub struct SignInRateLimit {
     next_id: u64,
     live: HashMap<u64, Live>,
     user_failures: UserMap,
-    global_failures: Window,
+    global_failures: SlidingWindow,
     source_attempts: SourceMap,
     conns: Conns,
     last_prune: Option<Instant>,
-    /// When the last refusal's line was logged, and how many refusals have had none since.
-    refusal_lines: (Option<Instant>, u32),
+    /// The refusals' lines, from the first refusal on.
+    refusal_lines: Option<LineThrottle<Instant>>,
 }
 
-impl Limiter {
+impl SignInRateLimit {
     /// Whether a refused sign-in's audit line is due: at most one a minute, so that refusals, which cost the sender
     /// nothing, can't push the earlier lines out of the log. `Some(n)`: due, after `n` refusals with no line.
-    pub fn refusal_line(&mut self, now: Instant) -> Option<u32> {
-        let (last, held) = &mut self.refusal_lines;
-        match *last {
-            Some(at) if now.saturating_duration_since(at) < REFUSAL_LINES => {
-                *held += 1;
-                None
-            }
-            _ => {
-                *last = Some(now);
-                Some(std::mem::take(held))
-            }
-        }
+    pub fn refusal_line(&mut self, now: Instant) -> Option<u64> {
+        self.refusal_lines
+            .get_or_insert_with(|| LineThrottle::new(REFUSAL_LINES))
+            .first_then_count(now)
     }
 
     /// A `/login` attempt for `user` from `source`. A `trusted` source isn't counted in the
@@ -401,7 +405,7 @@ impl Limiter {
     pub fn check_login(
         &mut self,
         user: &str,
-        source: Source,
+        source: SourceKey,
         trusted: bool,
         now: Instant,
     ) -> Login {
@@ -416,7 +420,7 @@ impl Limiter {
 
         // Attempts in flight count as failures until they finish, so parallel attempts
         // can't get past the threshold.
-        let recent = |w: &Window| w.0.iter().filter(|&&t| fresh(now, t)).count();
+        let recent = |w: &SlidingWindow| w.0.iter().filter(|&&t| fresh(now, t)).count();
         let user = self.user_failures.key(user);
         let held = self.user_failures.windows.get(&user);
         let failures = held.map_or(0, |u| recent(&u.window));
@@ -503,7 +507,7 @@ impl Limiter {
     pub fn check_conn(
         &mut self,
         kind: Conn,
-        source: Source,
+        source: SourceKey,
         trusted: bool,
         now: Instant,
     ) -> Result<(), u64> {

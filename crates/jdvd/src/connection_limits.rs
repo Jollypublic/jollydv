@@ -1,6 +1,6 @@
 //! Connection limits of spec/protocol.md §3 step 1. No I/O and no clock: the caller passes `now`.
 //!
-//! [`Limits`] counts every connection from accept until it authenticates. At accept the caller
+//! [`ConnectionLimits`] counts every connection from accept until it authenticates. At accept the caller
 //! makes a `oneshot` pair, hands the sender to `auth::authenticate` (or keeps it for a plain HTTP
 //! connection) and runs [`release_on`] with the receiver: the slot is freed when the signal fires
 //! or the sender is dropped with the connection. [`Timers`] holds one connection's HTTP deadlines;
@@ -29,18 +29,22 @@ const RESPONSE: Duration = Duration::from_secs(10);
 
 /// An IPv4 address or an IPv6 /48. IPv4-mapped IPv6 addresses count as IPv4.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
+pub enum SourceNet {
     V4([u8; 4]),
     V6([u8; 6]),
 }
 
-impl From<IpAddr> for Source {
+/// `wt_server`'s tests' name for [`SourceNet`].
+#[cfg(all(test, feature = "webtransport"))]
+pub use self::SourceNet as Source;
+
+impl From<IpAddr> for SourceNet {
     fn from(ip: IpAddr) -> Self {
         match ip.to_canonical() {
-            IpAddr::V4(a) => Source::V4(a.octets()),
+            IpAddr::V4(a) => SourceNet::V4(a.octets()),
             IpAddr::V6(a) => {
                 let o = a.octets();
-                Source::V6([o[0], o[1], o[2], o[3], o[4], o[5]])
+                SourceNet::V6([o[0], o[1], o[2], o[3], o[4], o[5]])
             }
         }
     }
@@ -62,19 +66,22 @@ pub enum Admit {
 /// trusted range can be narrower, so neither kind uses up the other's room. Only untrusted
 /// connections are ever evicted, and only untrusted counts make a source a large holder.
 #[derive(Default)]
-pub struct Limits {
-    conns: Vec<(u64, Source, bool)>,
+pub struct ConnectionLimits {
+    conns: Vec<(u64, SourceNet, bool)>,
     next_id: u64,
     /// Built with a trusted set that isn't empty: the table holds [`TOTAL_TRUSTED`].
     wide: bool,
 }
 
-impl Limits {
+/// `server.rs`'s name for [`ConnectionLimits`].
+pub use self::ConnectionLimits as Limits;
+
+impl ConnectionLimits {
     /// A table for a server with these trusted sources.
     pub fn new(trusted: &Trusted) -> Self {
-        Limits {
+        ConnectionLimits {
             wide: !trusted.is_empty(),
-            ..Limits::default()
+            ..ConnectionLimits::default()
         }
     }
 
@@ -83,7 +90,7 @@ impl Limits {
         self.conns.len()
     }
 
-    fn held(&self, s: Source, trusted: bool) -> usize {
+    fn held(&self, s: SourceNet, trusted: bool) -> usize {
         self.conns
             .iter()
             .filter(|c| c.1 == s && c.2 == trusted)
@@ -93,7 +100,7 @@ impl Limits {
     /// Admits a connection from `src`, `trusted` if its address is in the trusted set. When the
     /// table is full, the oldest connection of the largest untrusted holder is evicted: for a
     /// trusted arrival always, for an untrusted one if that holder holds more than it does.
-    pub fn admit(&mut self, src: Source, trusted: bool) -> Admit {
+    pub fn admit(&mut self, src: SourceNet, trusted: bool) -> Admit {
         debug_assert!(
             !trusted || self.wide,
             "a trusted arrival in a table built without trust"
@@ -126,7 +133,7 @@ impl Limits {
     }
 
     /// Whether `src` holds half its cap of `trusted` connections or more (4 of 8, 32 of 64).
-    pub fn near_cap(&self, src: Source, trusted: bool) -> bool {
+    pub fn near_cap(&self, src: SourceNet, trusted: bool) -> bool {
         self.held(src, trusted) * 2 >= cap(trusted)
     }
 
@@ -147,7 +154,11 @@ fn cap(trusted: bool) -> usize {
 
 /// Holds `id`'s slot until `authenticate`'s `authenticated_tx` fires, or is dropped because the connection
 /// ended, then frees it.
-pub async fn release_on(limits: Arc<Mutex<Limits>>, id: u64, authenticated: oneshot::Receiver<()>) {
+pub async fn release_on(
+    limits: Arc<Mutex<ConnectionLimits>>,
+    id: u64,
+    authenticated: oneshot::Receiver<()>,
+) {
     let _ = authenticated.await;
     lock(&limits).release(id);
 }
