@@ -1,11 +1,11 @@
 //! The supervisor state machine (`spec/local-channel.md` §1.2).
 //!
 //! No OS call. The caller feeds [`Supervisor::on`] each event with its time (microseconds on the caller's monotonic
-//! clock, as in [`crate::console`]) and does what the [`Output`] says. After [`Input::Exited`] the caller wakes the
-//! tracker, queries it, feeds its [`Seen`] if it reported one, then an [`Input::Tick`]: the next report or tick
-//! decides the exit from the last console reported (none: wait; another: a move; the same: a failure).
+//! clock, as in [`crate::console_tracker`]) and does what the [`Output`] says. After [`Input::Exited`] the caller
+//! wakes the tracker, queries it, feeds its [`Seen`] if it reported one, then an [`Input::Tick`]: the next report or
+//! tick decides the exit from the last console reported (none: wait; another: a move; the same: a failure).
 
-use crate::console::Seen;
+use crate::console_tracker::Seen;
 
 /// The first back-off delay: 100 ms. A draft: `[gate: PA-34]`.
 pub const FIRST_DELAY: u64 = 100_000;
@@ -13,7 +13,7 @@ pub const FIRST_DELAY: u64 = 100_000;
 pub const MAX_DELAY: u64 = 60_000_000;
 /// The run after which an exit resets the back-off: 5 s. A draft: `[gate: PA-34]`.
 pub const RESET_AFTER: u64 = 5_000_000;
-/// Failures in a row for this long fail the attach: 30 s (as `console::GIVE_UP`). A draft: `[gate: PA-34]`.
+/// Failures in a row for this long fail the attach: 30 s (as `console_tracker::GIVE_UP_US`). A draft: `[gate: PA-34]`.
 pub const FAIL_AFTER: u64 = 30_000_000;
 
 /// An event the supervisor is told of.

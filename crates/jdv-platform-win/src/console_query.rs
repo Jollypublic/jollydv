@@ -1,15 +1,18 @@
-//! The console session query and the shared clock.
+//! The console session query, and the host's clock on Windows.
 //!
-//! Two seams, each a trait with a fake that builds on every target for the console tracker's and the agent's tests;
-//! only `Win32Console` and `Win32Clock` are `cfg(windows)`. The console session is asked for each time it is
-//! needed, never remembered. The clock is the host's monotonic clock in microseconds,
-//! `QueryPerformanceCounter`, which `jdvd` and the agent read alike.
+//! The query is a seam with a fake that builds on every target for the console tracker's and the agent's tests; only
+//! `Win32Console` and `Win32Clock` are `cfg(windows)`. The console session is asked for each time it is needed,
+//! never remembered. `Win32Clock` is the host's monotonic clock in microseconds, `QueryPerformanceCounter`, which
+//! `jdvd` and the agent read alike; it implements `jdv_clock::MonotonicClock`, whose fake is `jdv_clock::FakeClock`.
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
+
+// The clock's old paths, kept for their users.
+pub use jdv_clock::FakeClock;
+pub use jdv_clock::MonotonicClock as Clock;
 
 /// `WTSGetActiveConsoleSessionId`'s answer while no session is attached to the console: the ordinary state "no
 /// console session yet".
@@ -21,12 +24,6 @@ pub trait ConsoleQuery {
     fn current(&self) -> Option<u32>;
     /// The session process `pid` runs in.
     fn session_of(&self, pid: u32) -> io::Result<u32>;
-}
-
-/// The host's monotonic clock.
-pub trait Clock {
-    /// Microseconds since an arbitrary start; never goes back.
-    fn now_us(&self) -> u64;
 }
 
 /// A raw console answer as [`ConsoleQuery::current`] gives it: `None` for [`NO_CONSOLE`].
@@ -84,27 +81,6 @@ impl ConsoleQuery for FakeConsole {
     }
 }
 
-/// A clock for tests: it reads what it was set to and moves only when told.
-#[derive(Debug, Default)]
-pub struct FakeClock(AtomicU64);
-
-impl FakeClock {
-    pub fn new(now_us: u64) -> Self {
-        Self(AtomicU64::new(now_us))
-    }
-
-    /// Moves the clock on by `us`.
-    pub fn advance(&self, us: u64) {
-        self.0.fetch_add(us, Ordering::Relaxed);
-    }
-}
-
-impl Clock for FakeClock {
-    fn now_us(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
 #[cfg(windows)]
 pub use win32::{Win32Clock, Win32Console};
 
@@ -118,7 +94,9 @@ mod win32 {
         ProcessIdToSessionId, WTSGetActiveConsoleSessionId,
     };
 
-    use super::{Clock, ConsoleQuery, console, ticks_to_us};
+    use jdv_clock::MonotonicClock;
+
+    use super::{ConsoleQuery, console, ticks_to_us};
     use crate::launch::failure;
 
     /// The console query as Win32 calls: [`WTSGetActiveConsoleSessionId`] and [`ProcessIdToSessionId`]. A failed
@@ -170,7 +148,7 @@ mod win32 {
         }
     }
 
-    impl Clock for Win32Clock {
+    impl MonotonicClock for Win32Clock {
         fn now_us(&self) -> u64 {
             let mut ticks = 0;
             // SAFETY: `ticks` is a live i64 the call writes. Since Windows XP the call always succeeds (Microsoft's

@@ -7,7 +7,7 @@
 
 use std::{thread, time::Duration};
 
-use crate::clip_text::{Next, Retry};
+use crate::clipboard_text::{Next, Retry};
 
 /// Why a clipboard call gave nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,9 +24,9 @@ pub enum ClipError {
 
 /// The clipboard as the agent's bridge uses it.
 pub trait Clipboard {
-    /// The `CF_UNICODETEXT` units the clipboard's allocation holds, for `clip_text::from_clipboard`.
+    /// The `CF_UNICODETEXT` units the clipboard's allocation holds, for `clipboard_text::from_clipboard`.
     fn read(&mut self) -> Result<Vec<u16>, ClipError>;
-    /// Empties the clipboard and places `units`, `clip_text::to_clipboard`'s, kept out of history.
+    /// Empties the clipboard and places `units`, `clipboard_text::to_clipboard`'s, kept out of history.
     fn write(&mut self, units: Vec<u16>) -> Result<(), ClipError>;
     /// Whether the clipboard's owner is the agent's own window: a change that is its own write.
     fn owner_is_self(&self) -> bool;
@@ -106,7 +106,7 @@ mod win32 {
     use windows::{Win32::UI::WindowsAndMessaging::*, core::Error, core::PCWSTR, core::w};
 
     use super::{ClipError, Clipboard, open_with};
-    use crate::{clip_text::MAX_TEXT, userfile::code};
+    use crate::{clipboard_text::MAX_TEXT, userfile::code};
 
     /// `CF_UNICODETEXT`, 13 among Microsoft's standard clipboard formats.
     const TEXT: u32 = 13;
@@ -311,7 +311,7 @@ mod win32 {
         use windows::Win32::{Foundation::ERROR_NO_TOKEN, Security::TOKEN_QUERY};
 
         use super::{super::TESTS, *};
-        use crate::clip_text::{from_clipboard, to_clipboard};
+        use crate::clipboard_text::{from_clipboard, to_clipboard};
 
         fn started() -> (MutexGuard<'static, ()>, Win32Clipboard) {
             let lock = TESTS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -386,7 +386,7 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip_text::OPENS;
+    use crate::clipboard_text::OPENS;
 
     #[test]
     fn the_fake_fails_open_the_scripted_number_of_times() {

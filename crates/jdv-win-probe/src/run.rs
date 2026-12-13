@@ -33,7 +33,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 /// PA-49's timed opens, each bounded at [`OPEN_BOUND`].
 const OPENS: u32 = 20;
 const OPEN_BOUND: Duration = Duration::from_secs(1);
-/// The clipboard retry's 5 tries 5 ms apart (`clip_text`) give up after 20 ms of waits, in microseconds.
+/// The clipboard retry's 5 tries 5 ms apart (`clipboard_text`) give up after 20 ms of waits, in microseconds.
 const BUDGET_US: u32 = 20_000;
 /// What a check that needs a thread off the input desktop prints when its thread is on it.
 const NOT_RUN: &str = "not-run thread is on the input desktop";
