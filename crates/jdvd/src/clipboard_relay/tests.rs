@@ -24,14 +24,17 @@ pub(crate) fn data(id: u64, offset: u64, last: bool, n: usize) -> Vec<u8> {
     }
     .encode()
 }
-fn go(cb: &mut Clipboard, who: Who, ty: u16, body: &[u8]) -> Out {
+fn go(cb: &mut Clipboard, who: Who, ty: u16, body: &[u8]) -> ClipboardVerdict {
     cb.handle(who, Instant::now(), true, ty, body)
 }
 fn ok(cb: &mut Clipboard, who: Who, ty: u16, body: &[u8]) {
-    assert!(matches!(go(cb, who, ty, body), Out::Forward(_)));
+    assert!(matches!(
+        go(cb, who, ty, body),
+        ClipboardVerdict::Forward(_)
+    ));
 }
 fn no(cb: &mut Clipboard, who: Who, ty: u16, body: &[u8]) {
-    assert_eq!(go(cb, who, ty, body), Out::Drop);
+    assert_eq!(go(cb, who, ty, body), ClipboardVerdict::Drop);
 }
 
 #[test]
@@ -67,8 +70,8 @@ fn pasted(id: u64, offset: u64, last: bool, n: usize) -> Vec<u8> {
     };
     d.encode()
 }
-fn forwarded(out: Out) -> Option<bool> {
-    let Out::Forward(b) = out else {
+fn forwarded(out: ClipboardVerdict) -> Option<bool> {
+    let ClipboardVerdict::Forward(b) = out else {
         panic!("not forwarded: {out:?}");
     };
     ClipData::decode(&b).unwrap().paste
@@ -105,7 +108,7 @@ fn a_non_boolean_paste_from_the_client_is_bad() {
     let mut body = pasted(1, 0, true, 1);
     assert_eq!(body.pop(), Some(0xf5)); // `paste` is the last key; true -> integer 1
     body.push(0x01);
-    assert_eq!(go(cb, C, CLIPBOARD_DATA, &body), Out::Body);
+    assert_eq!(go(cb, C, CLIPBOARD_DATA, &body), ClipboardVerdict::Body);
 }
 
 #[test]
@@ -131,8 +134,14 @@ fn a_new_offer_replaces_the_previous_transfer() {
 #[test]
 fn parity_is_checked_first_odd_from_the_client_even_from_the_agent() {
     let (cb, now) = (&mut Clipboard::default(), Instant::now());
-    assert_eq!(go(cb, C, CLIPBOARD_OFFER, &offer(2, 1)), Out::Bad);
-    assert_eq!(go(cb, A, CLIPBOARD_OFFER, &offer(1, 1)), Out::Bad);
+    assert_eq!(
+        go(cb, C, CLIPBOARD_OFFER, &offer(2, 1)),
+        ClipboardVerdict::Bad
+    );
+    assert_eq!(
+        go(cb, A, CLIPBOARD_OFFER, &offer(1, 1)),
+        ClipboardVerdict::Bad
+    );
     ok(cb, C, CLIPBOARD_OFFER, &offer(1, 1));
     ok(cb, A, CLIPBOARD_OFFER, &offer(2, 1));
     // Over the rate, an agent's odd offer is still fatal.
@@ -141,7 +150,7 @@ fn parity_is_checked_first_odd_from_the_client_even_from_the_agent() {
     }
     assert_eq!(
         cb.handle(A, now, true, CLIPBOARD_OFFER, &offer(3, 1)),
-        Out::Bad
+        ClipboardVerdict::Bad
     );
 }
 
@@ -157,7 +166,7 @@ fn a_fault_is_an_error_that_drops_the_transfer_not_a_violation() {
             let cb = &mut Clipboard::default();
             ok(cb, who, CLIPBOARD_OFFER, &offer(id, 10));
             let out = go(cb, who, CLIPBOARD_DATA, &data(id, offset, last, n));
-            assert_eq!(out, Out::Error(code));
+            assert_eq!(out, ClipboardVerdict::Error(code));
             no(cb, who, CLIPBOARD_DATA, &data(id, 0, false, 1)); // the transfer is gone
             ok(cb, who, CLIPBOARD_OFFER, &offer(id + 2, 1));
         }
@@ -171,7 +180,7 @@ fn the_cap_is_16_mib_and_an_offer_over_it_is_an_error_that_replaces() {
     let big = offer(3, MAX_TRANSFER + 1);
     assert_eq!(
         go(cb, C, CLIPBOARD_OFFER, &big),
-        Out::Error(ErrorCode::TooLarge)
+        ClipboardVerdict::Error(ErrorCode::TooLarge)
     );
     no(cb, C, CLIPBOARD_DATA, &data(1, 0, false, 1));
     // Exactly the cap goes through, 32 KiB at a time, a new second every 40 messages.
@@ -182,7 +191,7 @@ fn the_cap_is_16_mib_and_an_offer_over_it_is_an_error_that_replaces() {
         let d = data(5, i * step, (i + 1) * step == MAX_TRANSFER, step as usize);
         assert!(matches!(
             cb.handle(C, now, true, CLIPBOARD_DATA, &d),
-            Out::Forward(_)
+            ClipboardVerdict::Forward(_)
         ));
     }
 }
@@ -197,11 +206,11 @@ fn only_text_plain_is_relayed_and_bodies_are_re_encoded() {
         size: 1,
     }
     .encode();
-    let Out::Forward(b) = go(cb, C, CLIPBOARD_OFFER, &o) else {
+    let ClipboardVerdict::Forward(b) = go(cb, C, CLIPBOARD_OFFER, &o) else {
         panic!("a text offer is relayed");
     };
     assert_eq!(ClipOffer::decode(&b).unwrap().mime, [MIME]);
-    let Out::Forward(b) = go(cb, A, CLIPBOARD_REQUEST, &req(1)) else {
+    let ClipboardVerdict::Forward(b) = go(cb, A, CLIPBOARD_REQUEST, &req(1)) else {
         panic!("the request is relayed");
     };
     assert_eq!(ClipRequest::decode(&b).unwrap().mime, MIME);
@@ -210,7 +219,7 @@ fn only_text_plain_is_relayed_and_bodies_are_re_encoded() {
         (CLIPBOARD_DATA, &[0xa0]),
         (0x0403, &[0xa0]),
     ] {
-        assert_eq!(go(cb, C, ty, body), Out::Body);
+        assert_eq!(go(cb, C, ty, body), ClipboardVerdict::Body);
     }
 }
 
@@ -280,7 +289,7 @@ fn the_agents_messages_outside_an_open_epoch_are_dropped_untouched() {
         (CLIPBOARD_DATA, data(2, 0, false, 4)),
         (CLIPBOARD_REQUEST, req(1)),
     ] {
-        assert_eq!(cb.handle(A, now, false, ty, &body), Out::Drop);
+        assert_eq!(cb.handle(A, now, false, ty, &body), ClipboardVerdict::Drop);
     }
     // Nothing changed: offer 2 is live at offset 0, and offer 1 not yet requested.
     ok(cb, A, CLIPBOARD_DATA, &data(2, 0, false, 4));
@@ -288,9 +297,12 @@ fn the_agents_messages_outside_an_open_epoch_are_dropped_untouched() {
     // The fatal checks still apply.
     assert_eq!(
         cb.handle(A, now, false, CLIPBOARD_OFFER, &offer(3, 1)),
-        Out::Bad
+        ClipboardVerdict::Bad
     );
-    assert_eq!(cb.handle(A, now, false, CLIPBOARD_DATA, &[0xff]), Out::Body);
+    assert_eq!(
+        cb.handle(A, now, false, CLIPBOARD_DATA, &[0xff]),
+        ClipboardVerdict::Body
+    );
 }
 
 #[test]
@@ -300,16 +312,16 @@ fn the_rate_cap_per_direction_on_the_deadline() {
     for _ in 1..MAX_PER_SECOND {
         assert_eq!(
             cb.handle(C, now, true, CLIPBOARD_REQUEST, &req(2)),
-            Out::Drop
+            ClipboardVerdict::Drop
         );
     }
     // The agent's own window, opened a little later.
     let later = now + Duration::from_millis(1);
     let out = cb.handle(A, later, true, CLIPBOARD_OFFER, &offer(2, 1));
-    assert!(matches!(out, Out::Forward(_)));
+    assert!(matches!(out, ClipboardVerdict::Forward(_)));
     assert_eq!(
         cb.handle(C, now, true, CLIPBOARD_REQUEST, &req(2)),
-        Out::Bad
+        ClipboardVerdict::Bad
     );
     assert_eq!(cb.next_deadline(), Some(now + WINDOW));
     cb.on_deadline(now + WINDOW);
@@ -322,10 +334,13 @@ fn the_rate_cap_per_direction_on_the_deadline() {
         cb.handle(A, now, true, CLIPBOARD_REQUEST, &req(9));
     }
     let d = data(2, 0, false, 1);
-    assert_eq!(cb.handle(A, now, true, CLIPBOARD_DATA, &d), Out::Drop);
+    assert_eq!(
+        cb.handle(A, now, true, CLIPBOARD_DATA, &d),
+        ClipboardVerdict::Drop
+    );
     assert_eq!(
         cb.handle(A, now + WINDOW, true, CLIPBOARD_DATA, &d),
-        Out::Drop
+        ClipboardVerdict::Drop
     );
 }
 

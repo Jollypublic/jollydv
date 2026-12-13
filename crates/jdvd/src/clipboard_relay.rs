@@ -1,7 +1,7 @@
 //! The clipboard relay's checks (spec/protocol.md §4.1, §4.3; spec/local-channel.md §2, §3). No
-//! I/O: the attach relay passes each message with `now` and whether the
-//! agent's epoch is open, sends a [`Out::Forward`] body on, runs the rate windows on its
-//! `next_deadline` and `on_deadline`, and calls `overflow` and `reset` (at each attach and detach).
+//! I/O: the attach relay passes each message with `now` and whether the agent's epoch is open,
+//! sends a [`ClipboardVerdict::Forward`] body on, runs the rate windows on its `next_deadline`
+//! and `on_deadline`, and calls `overflow` and `reset` (at each attach and detach).
 
 use std::time::Duration;
 
@@ -26,7 +26,7 @@ pub enum Who {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Out {
+pub enum ClipboardVerdict {
     /// Send this re-encoded body on.
     Forward(Vec<u8>),
     /// Stale, unrequested or not text: nothing is sent and nothing ends (local-channel §2).
@@ -38,6 +38,9 @@ pub enum Out {
     /// Over a cap or out of sequence (§4.1): the transfer is dropped; the client gets `error`.
     Error(ErrorCode),
 }
+
+// The old name, kept for agent_relay.rs.
+pub use ClipboardVerdict as Out;
 
 /// A sender's live offer.
 #[derive(Debug, Default)]
@@ -182,25 +185,32 @@ impl Clipboard {
     /// One clipboard message of type `ty` from `who`. `open` is whether the agent's epoch is
     /// open: the agent's messages outside it belonged to a client that has gone (local-channel
     /// §3), so after the fatal checks they are dropped without touching any state.
-    pub fn handle(&mut self, who: Who, now: Instant, open: bool, ty: u16, body: &[u8]) -> Out {
+    pub fn handle(
+        &mut self,
+        who: Who,
+        now: Instant,
+        open: bool,
+        ty: u16,
+        body: &[u8],
+    ) -> ClipboardVerdict {
         let Some(m) = parse(ty, body) else {
-            return Out::Body;
+            return ClipboardVerdict::Body;
         };
         // Parity first: an agent's odd offer is fatal whatever its rate or epoch.
         if let Msg::Offer(o) = &m
             && (o.id % 2 == 1) != (who == Who::Client)
         {
-            return Out::Bad;
+            return ClipboardVerdict::Bad;
         }
         if who == Who::Agent && !open {
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         }
         if self.side(who).over_cap(now) {
             if who == Who::Client {
-                return Out::Bad; // protocol §1.1: `bad_message` and a close
+                return ClipboardVerdict::Bad; // protocol §1.1: `bad_message` and a close
             }
             self.overflow(now); // local-channel §2: dropped as in Overflow, clipboard
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         }
         match m {
             Msg::Offer(o) => self.offer(who, o),
@@ -210,14 +220,14 @@ impl Clipboard {
     }
 
     /// A new offer replaces the sender's previous one, even one that is refused or not text.
-    fn offer(&mut self, who: Who, o: ClipOffer) -> Out {
+    fn offer(&mut self, who: Who, o: ClipOffer) -> ClipboardVerdict {
         let side = self.side(who);
         side.live = None;
         if !o.mime.iter().any(|m| text(m)) {
-            return Out::Drop; // other types are ignored (protocol §4.3)
+            return ClipboardVerdict::Drop; // other types are ignored (protocol §4.3)
         }
         if o.size > MAX_TRANSFER {
-            return Out::Error(ErrorCode::TooLarge);
+            return ClipboardVerdict::Error(ErrorCode::TooLarge);
         }
         side.live = Some(Live {
             id: o.id,
@@ -225,32 +235,32 @@ impl Clipboard {
             ..Live::default()
         });
         let mime = vec![MIME.into()];
-        Out::Forward(ClipOffer { mime, ..o }.encode())
+        ClipboardVerdict::Forward(ClipOffer { mime, ..o }.encode())
     }
 
     /// A request names the other side's live offer, once, while it is still sending.
-    fn request(&mut self, who: Who, r: ClipRequest) -> Out {
+    fn request(&mut self, who: Who, r: ClipRequest) -> ClipboardVerdict {
         let other = match who {
             Who::Client => &mut self.agent,
             Who::Agent => &mut self.client,
         };
         let Some(l) = other.live.as_mut().filter(|l| l.id == r.id) else {
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         };
         if l.done || l.requested || !text(&r.mime) {
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         }
         l.requested = true;
         let mime = MIME.into();
-        Out::Forward(ClipRequest { mime, ..r }.encode())
+        ClipboardVerdict::Forward(ClipRequest { mime, ..r }.encode())
     }
 
     /// Data names the sender's own live offer, from offset 0 and in sequence, within its `size`;
     /// `last` ends it at exactly `size`. A fault drops the transfer.
-    fn data(&mut self, who: Who, d: ClipData) -> Out {
+    fn data(&mut self, who: Who, d: ClipData) -> ClipboardVerdict {
         let side = self.side(who);
         let Some(l) = side.live.as_mut().filter(|l| l.id == d.id && !l.done) else {
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         };
         let end = d.offset.saturating_add(d.data.0.len() as u64);
         let fault = if d.offset != l.next {
@@ -264,12 +274,12 @@ impl Clipboard {
         };
         if let Some(code) = fault {
             side.live = None;
-            return Out::Error(code);
+            return ClipboardVerdict::Error(code);
         }
         (l.next, l.done) = (end, d.last);
         // `paste` survives only on a client's last chunk (ADR-004 Amendment 1).
         let paste = d.paste.filter(|_| who == Who::Client && d.last);
-        Out::Forward(ClipData { paste, ..d }.encode())
+        ClipboardVerdict::Forward(ClipData { paste, ..d }.encode())
     }
 }
 
