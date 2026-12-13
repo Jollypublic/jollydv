@@ -5,7 +5,7 @@
 //! unknown ones. jdvd checks a header (channel/type pair, flags, length) before it reads or
 //! allocates a body.
 
-use crate::frame::{FLAG_CBOR, FrameError, HEADER_LEN, Header};
+use crate::frame::{FLAG_CBOR, FrameError, Header};
 
 /// Body limit of every local-only type except `layout_report` and `start` (§2).
 pub const LOCAL_LIMIT: u32 = 64;
@@ -167,16 +167,7 @@ pub fn validate_message(dir: LocalDirection, msg: &[u8]) -> Result<&'static Loca
 
 /// Builds a message: header then `body`.
 pub fn encode_message(id: u16, channel: u8, cbor: bool, body: &[u8]) -> Vec<u8> {
-    let h = Header {
-        channel,
-        message_type: id,
-        flags: if cbor { FLAG_CBOR } else { 0 },
-        length: body.len() as u32,
-    };
-    let mut v = Vec::with_capacity(HEADER_LEN + body.len());
-    v.extend_from_slice(&h.encode());
-    v.extend_from_slice(body);
-    v
+    crate::header::encode_message(channel, id, if cbor { FLAG_CBOR } else { 0 }, body)
 }
 
 // Typed bodies (§3). CBOR ones pass the strict profile, then a missing or wrongly typed key (even

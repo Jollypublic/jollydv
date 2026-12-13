@@ -1,5 +1,6 @@
 use super::*;
 use crate::cbor::CborError;
+use crate::header::HEADER_LEN;
 use proptest::prelude::*;
 
 fn hex(s: &str) -> Vec<u8> {

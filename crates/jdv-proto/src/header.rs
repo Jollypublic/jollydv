@@ -104,6 +104,20 @@ impl Header {
     }
 }
 
+/// Builds one message: the header for `channel`, `message_type` and `flags`, with `body`'s length, then `body`.
+pub fn encode_message(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
+    let h = Header {
+        channel,
+        message_type,
+        flags,
+        length: body.len() as u32,
+    };
+    let mut v = Vec::with_capacity(HEADER_LEN + body.len());
+    v.extend_from_slice(&h.encode());
+    v.extend_from_slice(body);
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +164,46 @@ mod tests {
             include_str!("../tests/vectors/header_extension.hex"),
             h(16, 0x8001, 0, 1 << 20),
         );
+    }
+
+    #[test]
+    fn encode_message_gives_a_hand_built_header_and_body() {
+        let vectors = [
+            (include_str!("../tests/vectors/header_auth.hex"), (0, 1, 0)),
+            (
+                include_str!("../tests/vectors/header_video_frame.hex"),
+                (1, 0x0100, 0),
+            ),
+            (
+                include_str!("../tests/vectors/header_pointer_button.hex"),
+                (3, 0x0302, 0),
+            ),
+            (
+                include_str!("../tests/vectors/header_error_cbor.hex"),
+                (0, 0x000E, 1),
+            ),
+            (
+                include_str!("../tests/vectors/header_extension.hex"),
+                (16, 0x8001, 0),
+            ),
+        ];
+        for (s, (channel, message_type, flags)) in vectors {
+            let header = vector(s);
+            let length = Header::decode(&header).unwrap().length;
+            let body: Vec<u8> = (0..length).map(|i| i as u8).collect();
+            let hand_built = Header {
+                channel,
+                message_type,
+                flags,
+                length,
+            };
+            let m = encode_message(channel, message_type, flags, &body);
+            assert_eq!(m, [&hand_built.encode()[..], &body].concat());
+            assert_eq!(
+                (&m[..HEADER_LEN], &m[HEADER_LEN..]),
+                (&header[..], &body[..])
+            );
+        }
     }
 
     #[test]
