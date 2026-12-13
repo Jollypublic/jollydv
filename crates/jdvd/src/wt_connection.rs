@@ -88,13 +88,14 @@ pub(crate) async fn serve<P: Platform>(
 pub(crate) mod tests {
     use super::*;
     use crate::sessions::tests::serving::next_answering;
-    use crate::{auth::TYPE_ERROR, liveness::TYPE_CLOCK, login::lock, platform::Pam, wt_server};
+    use crate::{login::lock, platform::Pam, wt_server};
     use crate::{server::Unsupported, server::tests::TestPam, tokens::MAX_OPEN_PER_USER};
     use data_encoding::BASE64URL_NOPAD;
     use futures_util::SinkExt;
     use jdv_proto::control::{Bye, Control, ErrorCode, ErrorMessage, Hello, Welcome};
-    use jdv_proto::frame::{Dir, FLAG_CBOR, HEADER_LEN, Header};
+    use jdv_proto::frame::{Dir, HEADER_LEN, Header};
     use jdv_proto::media::Codec;
+    use jdv_proto::{message_type, testing::message};
     use jdv_transport::{ws::WsTransport, wt_config::server_config};
     use std::net::{Ipv4Addr, SocketAddr};
     use std::{future::pending, time::Duration};
@@ -106,21 +107,6 @@ pub(crate) mod tests {
 
     const LONG: Duration = Duration::from_secs(10);
     const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    pub(crate) const AUTH: u16 = 0x0001;
-    const AUTH_OK: u16 = 0x0002;
-    const WELCOME: u16 = 0x0004;
-    const BYE: u16 = 0x000F;
-
-    pub(crate) fn msg(message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
-        let length = body.len() as u32;
-        let h = Header {
-            channel: 0,
-            message_type,
-            flags,
-            length,
-        };
-        [&h.encode()[..], body].concat()
-    }
 
     /// One client of either kind: whole messages out, and in as (type, body) until the end.
     pub(crate) trait Peer {
@@ -148,7 +134,7 @@ pub(crate) mod tests {
                 let h = Header::decode(&h).unwrap();
                 let mut body = vec![0; h.length as usize];
                 self.rx.read_exact(&mut body).await.ok()?;
-                if h.message_type != TYPE_CLOCK {
+                if h.message_type != message_type::CLOCK_SYNC {
                     return Some((h.message_type, body));
                 }
             }
@@ -173,7 +159,10 @@ pub(crate) mod tests {
 
     /// `auth_ok`, then `hello` and its `welcome`, with VP9 (the test capability's only codec).
     pub(crate) async fn welcomed<P: Peer>(mut p: P) -> P {
-        assert_eq!(recv(&mut p).await.expect("auth_ok").0, AUTH_OK);
+        assert_eq!(
+            recv(&mut p).await.expect("auth_ok").0,
+            message_type::AUTH_OK
+        );
         let hello = Hello {
             proto: 1,
             codecs: vec![Codec::Vp9],
@@ -182,9 +171,9 @@ pub(crate) mod tests {
             extensions: Default::default(),
             audio: vec![],
         };
-        p.put(msg(0x0003, FLAG_CBOR, &hello.encode())).await;
+        p.put(message(message_type::HELLO, &hello.encode())).await;
         let (ty, body) = recv(&mut p).await.expect("welcome");
-        assert_eq!(ty, WELCOME);
+        assert_eq!(ty, message_type::WELCOME);
         assert_eq!(Welcome::decode(&body).unwrap().default_codec, Codec::Vp9);
         p
     }
@@ -192,7 +181,7 @@ pub(crate) mod tests {
     /// A `bye` with `reason`, then the end.
     async fn bye_then_end(p: &mut impl Peer, reason: &str) {
         let (ty, body) = recv(p).await.expect("bye");
-        assert_eq!(ty, BYE);
+        assert_eq!(ty, message_type::BYE);
         assert_eq!(Bye::decode(&body).unwrap().reason, reason);
         assert!(recv(p).await.is_none(), "then the close");
     }
@@ -267,7 +256,7 @@ pub(crate) mod tests {
             let open = async { c.open_bi().await.unwrap().await.unwrap() };
             let (tx, rx) = timeout(LONG, open).await.unwrap();
             let mut w = Wt { c, tx, rx };
-            w.put(msg(AUTH, 0, tok)).await;
+            w.put(message(message_type::AUTH, tok)).await;
             w
         }
 
@@ -294,7 +283,7 @@ pub(crate) mod tests {
                 }
             });
             let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-            c.put(msg(AUTH, 0, tok)).await;
+            c.put(message(message_type::AUTH, tok)).await;
             c
         }
     }
@@ -353,7 +342,7 @@ pub(crate) mod tests {
         let _real = f.login().await;
         let mut w = f.wt(&[9; 32]).await;
         let (ty, body) = recv(&mut w).await.expect("the error, before the end");
-        assert_eq!(ty, TYPE_ERROR);
+        assert_eq!(ty, message_type::ERROR);
         assert_eq!(
             ErrorMessage::decode(&body).unwrap().code,
             ErrorCode::AuthFailed

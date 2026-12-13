@@ -3,7 +3,7 @@
 use super::SelectError as E;
 use super::*;
 use crate::agent_relay::tests::{msg as agent_msg, report};
-use jdv_proto::local_channel::Ready;
+use jdv_proto::local_channel::{Ready, message_type::READY};
 use jdv_proto::media::Codec;
 use jdv_transport::ws::WsTransport;
 use std::io::Write;
@@ -91,7 +91,7 @@ impl Platform for Arc<Fake> {
         if mode != 3 {
             let codecs = vec![[Codec::Vp9, Codec::H264][usize::from(self.h264_only)]];
             peer.write_all(&agent_msg(
-                0x7F07,
+                READY,
                 &Ready {
                     proto: 1,
                     codecs,
@@ -550,7 +550,8 @@ pub(crate) mod serving {
     use crate::tokens::Tokens;
     use futures_util::{SinkExt, StreamExt};
     use jdv_proto::control::{ClockSync, ErrorMessage, Hello};
-    use jdv_proto::frame::{Dir, FLAG_CBOR, HEADER_LEN, Header};
+    use jdv_proto::frame::{Dir, HEADER_LEN, Header};
+    use jdv_proto::testing::message;
     use tokio::io::{DuplexStream, duplex};
     use tokio::task::JoinHandle;
     use tokio_tungstenite::WebSocketStream;
@@ -559,14 +560,14 @@ pub(crate) mod serving {
 
     pub(crate) type Client = WebSocketStream<DuplexStream>;
 
+    pub(crate) fn binary(m: Vec<u8>) -> Message {
+        Message::Binary(m.into())
+    }
+
+    /// A channel-0 message with the header as given: for a type the registry lacks, and for the lifecycle's
+    /// and the Windows supervisor's tests.
     pub(crate) fn msg(message_type: u16, flags: u8, body: &[u8]) -> Message {
-        let h = Header {
-            channel: 0,
-            message_type,
-            flags,
-            length: body.len() as u32,
-        };
-        Message::Binary([&h.encode()[..], body].concat().into())
+        binary(encode_message(channel::CONTROL, message_type, flags, body))
     }
 
     fn ty(b: &[u8]) -> u16 {
@@ -578,7 +579,7 @@ pub(crate) mod serving {
         let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
         let _ = c
-            .send(msg(message_type::CLOCK_SYNC, FLAG_CBOR, &ck.encode()))
+            .send(binary(message(message_type::CLOCK_SYNC, &ck.encode())))
             .await;
     }
 
@@ -587,7 +588,7 @@ pub(crate) mod serving {
         loop {
             match c.next().await? {
                 Ok(Message::Binary(b)) if ty(&b) == message_type::CLOCK_SYNC => answer(c, &b).await,
-                Ok(Message::Binary(b)) if ty(&b) == 0x0006 => {}
+                Ok(Message::Binary(b)) if ty(&b) == message_type::LAYOUT => {}
                 Ok(Message::Binary(b)) => return Some((ty(&b), b[HEADER_LEN..].to_vec())),
                 Ok(Message::Close(_)) | Err(_) => return None,
                 Ok(_) => {}
@@ -654,7 +655,10 @@ pub(crate) mod serving {
         let (a, b) = duplex(1 << 16);
         let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
         let mut client = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-        client.send(msg(0x0001, 0, &tok)).await.unwrap();
+        client
+            .send(binary(message(message_type::AUTH, &tok)))
+            .await
+            .unwrap();
         let cap = Capability::with_h264(codec == Codec::H264);
         let (tx, _rx) = oneshot::channel();
         let h = tokio::spawn(async move {
@@ -664,7 +668,10 @@ pub(crate) mod serving {
                 .unwrap();
             serve(ws, n, reg).await;
         });
-        assert_eq!(next_answering(&mut client).await.unwrap().0, 0x0002);
+        assert_eq!(
+            next_answering(&mut client).await.unwrap().0,
+            message_type::AUTH_OK
+        );
         send_n(&mut client, &stray_clock(), strays).await;
         let hello = Hello {
             proto: 1,
@@ -674,11 +681,12 @@ pub(crate) mod serving {
             extensions: Default::default(),
             audio: vec![],
         };
-        client
-            .send(msg(0x0003, FLAG_CBOR, &hello.encode()))
-            .await
-            .unwrap();
-        assert_eq!(next_answering(&mut client).await.unwrap().0, 0x0004);
+        let hello = binary(message(message_type::HELLO, &hello.encode()));
+        client.send(hello).await.unwrap();
+        assert_eq!(
+            next_answering(&mut client).await.unwrap().0,
+            message_type::WELCOME
+        );
         (h, client)
     }
 
@@ -691,16 +699,13 @@ pub(crate) mod serving {
     }
 
     pub(crate) fn select(role: &str) -> Message {
-        msg(
-            0x0005,
-            FLAG_CBOR,
-            &[
-                &b"\xa1\x64role"[..],
-                &[0x60 + role.len() as u8],
-                role.as_bytes(),
-            ]
-            .concat(),
-        )
+        let body = [
+            &b"\xa1\x64role"[..],
+            &[0x60 + role.len() as u8],
+            role.as_bytes(),
+        ]
+        .concat();
+        binary(message(message_type::SESSION_SELECT, &body))
     }
 
     // One control-rate window (`ControlRate`) for the whole connection.
@@ -713,7 +718,7 @@ pub(crate) mod serving {
             t2_us: Some(1),
             t3_us: Some(2),
         };
-        msg(message_type::CLOCK_SYNC, FLAG_CBOR, &ck.encode())
+        binary(message(message_type::CLOCK_SYNC, &ck.encode()))
     }
 
     async fn send_n(c: &mut Client, m: &Message, n: usize) {
@@ -751,7 +756,7 @@ pub(crate) mod serving {
     }
 
     fn stats() -> Message {
-        msg(0x0009, FLAG_CBOR, b"\xa0")
+        binary(message(message_type::STATS, b"\xa0"))
     }
 
     /// `serve` answers a `TokenDead` select `bye expired`, not `error internal`.
@@ -765,7 +770,7 @@ pub(crate) mod serving {
         let (t, body) = next_answering(&mut c).await.expect("a bye");
         assert_eq!(
             (t, Bye::decode(&body).unwrap().reason.as_str()),
-            (0x000F, "expired")
+            (message_type::BYE, "expired")
         );
         assert!(next_answering(&mut c).await.is_none(), "then the close");
     }
@@ -820,12 +825,18 @@ pub(crate) mod serving {
             decoded_us: 0,
         };
         send_n(&mut c, &stats(), 200).await;
-        send_n(&mut c, &msg(0x0102, 0, &fa.encode()), 50).await;
-        send_n(&mut c, &msg(0x0201, FLAG_CBOR, &ta.encode()), 50).await;
+        let fa = binary(message(message_type::FRAME_ACK, &fa.encode()));
+        send_n(&mut c, &fa, 50).await;
+        send_n(
+            &mut c,
+            &binary(message(message_type::TILE_ACK, &ta.encode())),
+            50,
+        )
+        .await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(!h.is_finished(), "acks are not control messages");
         // The 101st ignored ack in the window goes over the cap.
-        send_n(&mut c, &msg(0x0102, 0, &fa.encode()), 1).await;
+        send_n(&mut c, &fa, 1).await;
         bad_then_closed(&mut c, h).await;
     }
 
@@ -952,7 +963,7 @@ pub(crate) mod serving {
         let body = Bye {
             reason: reason.into(),
         };
-        msg(message_type::BYE, FLAG_CBOR, &body.encode())
+        binary(message(message_type::BYE, &body.encode()))
     }
 
     fn valid(tokens: &Mutex<Tokens>, tok: &[u8; 32]) -> bool {
@@ -1300,8 +1311,13 @@ pub(crate) mod serving {
             serve(counted, n, r.clone()).await;
         };
         let client = async {
-            c.send(msg(0x0001, 0, &tok)).await.unwrap();
-            assert_eq!(next_answering(&mut c).await.unwrap().0, 0x0002);
+            c.send(binary(message(message_type::AUTH, &tok)))
+                .await
+                .unwrap();
+            assert_eq!(
+                next_answering(&mut c).await.unwrap().0,
+                message_type::AUTH_OK
+            );
             let hello = Hello {
                 proto: 1,
                 codecs: vec![Codec::Vp9],
@@ -1310,14 +1326,17 @@ pub(crate) mod serving {
                 extensions: Default::default(),
                 audio: vec![],
             };
-            let hello = msg(0x0003, FLAG_CBOR, &hello.encode());
+            let hello = binary(message(message_type::HELLO, &hello.encode()));
             c.send(hello).await.unwrap();
-            assert_eq!(next_answering(&mut c).await.unwrap().0, 0x0004);
+            assert_eq!(
+                next_answering(&mut c).await.unwrap().0,
+                message_type::WELCOME
+            );
             c.send(select("owner")).await.unwrap();
             // `next_answering` passes over `layout`: wait for it here.
             loop {
                 match c.next().await.expect("a layout").expect("a message") {
-                    Message::Binary(b) if ty(&b) == 0x0006 => break,
+                    Message::Binary(b) if ty(&b) == message_type::LAYOUT => break,
                     Message::Binary(b) if ty(&b) == message_type::CLOCK_SYNC => {
                         answer(&mut c, &b).await
                     }

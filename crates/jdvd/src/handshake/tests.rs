@@ -3,7 +3,8 @@ use crate::login::lock;
 use futures_util::{SinkExt, StreamExt};
 use jdv_proto::control::AudioCodec;
 use jdv_proto::control::ClockSync;
-use jdv_proto::frame::{Dir, FLAG_CBOR, HEADER_LEN, Header};
+use jdv_proto::frame::{Dir, HEADER_LEN, Header};
+use jdv_proto::testing::message;
 use jdv_transport::ServerConnection;
 use jdv_transport::ws::WsTransport;
 use sha2::{Digest, Sha256};
@@ -19,18 +20,13 @@ use tokio_tungstenite::tungstenite::protocol::Role as WsRole;
 type Client = WebSocketStream<DuplexStream>;
 type Outcome = Option<(WsTransport<DuplexStream>, Negotiated)>;
 
-fn msg(message_type: u16, flags: u8, body: &[u8]) -> Message {
-    msg_on(0, message_type, flags, body)
+fn msg(message_type: u16, body: &[u8]) -> Message {
+    Message::Binary(message(message_type, body).into())
 }
 
+/// A message with the header as given, for the types and channels the registry doesn't hold.
 fn msg_on(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Message {
-    let h = Header {
-        channel,
-        message_type,
-        flags,
-        length: body.len() as u32,
-    };
-    Message::Binary([&h.encode()[..], body].concat().into())
+    Message::Binary(encode_message(channel, message_type, flags, body).into())
 }
 
 fn hello(codecs: &[Codec]) -> Message {
@@ -47,7 +43,7 @@ fn hello_audio(codecs: &[Codec], audio: &[AudioCodec]) -> Message {
         audio: audio.to_vec(),
     }
     .encode();
-    let m = msg(message_type::HELLO, FLAG_CBOR, &body);
+    let m = msg(message_type::HELLO, &body);
     assert!(
         matches!(&m, Message::Binary(b) if b.len() > 64),
         "must need auth_done"
@@ -107,14 +103,17 @@ async fn start_clip(
     let mut client = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let tok = lock(&tokens).issue("alice", 1000, std::time::Instant::now());
     let tok = tok.unwrap();
-    client.send(msg(0x0001, 0, &tok)).await.unwrap();
+    client.send(msg(message_type::AUTH, &tok)).await.unwrap();
     let (tx, _rx) = oneshot::channel();
     let peer = IpAddr::from([192, 0, 2, 1]);
     let h =
         tokio::spawn(
             async move { run(ws, &tokens, cap, true, clip, tx, Instant::now(), peer).await },
         );
-    assert_eq!(next_frame(&mut client).await.unwrap().0, 0x0002);
+    assert_eq!(
+        next_frame(&mut client).await.unwrap().0,
+        message_type::AUTH_OK
+    );
     (h, client, tok)
 }
 
@@ -178,7 +177,9 @@ async fn audio_case(offered: bool, on: bool, carried: bool) -> (Option<AudioCode
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let tokens = Arc::new(Mutex::new(Tokens::default()));
     let tok = lock(&tokens).issue("alice", 1000, std::time::Instant::now());
-    c.send(msg(0x0001, 0, &tok.unwrap())).await.unwrap();
+    c.send(msg(message_type::AUTH, &tok.unwrap()))
+        .await
+        .unwrap();
     let (tx, _rx) = oneshot::channel();
     let peer = IpAddr::from([192, 0, 2, 1]);
     let h = tokio::spawn(async move {
@@ -191,7 +192,7 @@ async fn audio_case(offered: bool, on: bool, carried: bool) -> (Option<AudioCode
             n.map(|(_, n)| n)
         }
     });
-    assert_eq!(next_frame(&mut c).await.unwrap().0, 0x0002);
+    assert_eq!(next_frame(&mut c).await.unwrap().0, message_type::AUTH_OK);
     let audio: &[AudioCodec] = if offered { &[AudioCodec::Opus] } else { &[] };
     c.send(hello_audio(&[Codec::Vp9], audio)).await.unwrap();
     let w = welcome(&mut c).await;
@@ -367,11 +368,11 @@ async fn session_select_and_wrong_typed_hello_get_bad_message() {
     let wrong = [&b"\xa2\x65proto\x61x\x63pad\x78\x50"[..], &[b'a'; 80]].concat();
     let select = b"\xa1\x64role\x65owner"; // session_select {"role": "owner"}
     for (ty, body) in [
-        (0x0005, &select[..]),
+        (message_type::SESSION_SELECT, &select[..]),
         (message_type::HELLO, &typed[..]),
         (message_type::HELLO, &wrong[..]),
     ] {
-        let m = msg(ty, FLAG_CBOR, body);
+        let m = msg(ty, body);
         refused(cap(true), m, ErrorCode::BadMessage).await;
     }
 }
@@ -380,14 +381,21 @@ async fn session_select_and_wrong_typed_hello_get_bad_message() {
 async fn registry_failures_get_bad_message_then_close() {
     // 0x7F00/0x7FFF: local; 0x0002: auth_ok is server to client; 0x0300: channel 3's on 0.
     for ty in [0x7F00u16, 0x7FFF, 0x0002, 0x0300] {
-        refused(cap(true), msg(ty, 0, &[0; 80]), ErrorCode::BadMessage).await;
+        refused(
+            cap(true),
+            msg_on(channel::CONTROL, ty, 0, &[0; 80]),
+            ErrorCode::BadMessage,
+        )
+        .await;
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn unknown_channel_zero_type_is_skipped() {
     let (h, mut c) = start(cap(true)).await;
-    c.send(msg(0x00F0, 0, &[0; 80])).await.unwrap();
+    c.send(msg_on(channel::CONTROL, 0x00F0, 0, &[0; 80]))
+        .await
+        .unwrap();
     c.send(hello(&[Codec::Vp9])).await.unwrap();
     assert_eq!(welcome(&mut c).await.default_codec, Codec::Vp9);
     h.await.unwrap().unwrap();
@@ -425,7 +433,7 @@ fn stray_clock() -> Message {
         t2_us: Some(1),
         t3_us: Some(2),
     };
-    msg(message_type::CLOCK_SYNC, FLAG_CBOR, &ck.encode())
+    msg(message_type::CLOCK_SYNC, &ck.encode())
 }
 
 #[tokio::test(start_paused = true)]
@@ -433,19 +441,19 @@ async fn control_cap_before_hello() {
     // `stats` before `hello` is refused at the first one, so the cap is exercised with clocks.
     welcomed_after(stray_clock(), 199).await; // 199 clocks and hello: 200 in the window
     closed_after(stray_clock(), 201).await;
-    closed_after(msg(0x0009, FLAG_CBOR, b"\xa0"), 1).await;
+    closed_after(msg(message_type::STATS, b"\xa0"), 1).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn skipped_cap_on_channel_three_before_hello() {
-    let unknown = msg_on(3, 0x03F0, 0, &[0; 8]);
+    let unknown = msg_on(channel::INPUT, 0x03F0, 0, &[0; 8]);
     welcomed_after(unknown.clone(), 100).await;
     closed_after(unknown, 101).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn unknown_type_on_channel_four_is_skipped() {
-    welcomed_after(msg_on(4, 0x04F0, 0, &[0; 80]), 1).await;
+    welcomed_after(msg_on(channel::CLIPBOARD, 0x04F0, 0, &[0; 80]), 1).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -458,7 +466,7 @@ async fn answered_clocks_keep_the_connection_past_ten_seconds() {
         };
         let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
-        c.send(msg(message_type::CLOCK_SYNC, FLAG_CBOR, &ck.encode()))
+        c.send(msg(message_type::CLOCK_SYNC, &ck.encode()))
             .await
             .unwrap();
     }
@@ -482,7 +490,7 @@ async fn a_revoke_after_auth_ok_gets_bye_expired_then_close() {
     revoke();
     let (ty, body) = next_frame(&mut c).await.expect("a bye before the close");
     let reason = jdv_proto::control::Bye::decode(&body).unwrap().reason;
-    assert_eq!((ty, reason.as_str()), (0x000F, "expired"));
+    assert_eq!((ty, reason.as_str()), (message_type::BYE, "expired"));
     assert_eq!(close_code(&mut c).await, CloseReason::Normal.code());
     assert!(h.await.unwrap().is_none());
 }
@@ -491,7 +499,7 @@ fn bye(reason: &str) -> Message {
     let body = jdv_proto::control::Bye {
         reason: reason.into(),
     };
-    msg(0x000F, FLAG_CBOR, &body.encode())
+    msg(message_type::BYE, &body.encode())
 }
 
 /// `bye logout` after `auth_ok` revokes the token and closes, with
@@ -507,13 +515,13 @@ async fn bye_logout_after_auth_ok_revokes_and_closes_without_a_reply() {
     let open = lock(&tokens).open(&tok, std::time::Instant::now());
     assert!(matches!(open, crate::tokens::Open::Unknown), "revoked");
     refused(cap(true), bye("x"), ErrorCode::BadMessage).await;
-    let undecodable = msg(0x000F, FLAG_CBOR, b"\xa0");
+    let undecodable = msg(message_type::BYE, b"\xa0");
     refused(cap(true), undecodable, ErrorCode::BadMessage).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn malformed_clock_reply_gets_bad_message() {
-    let m = msg(message_type::CLOCK_SYNC, FLAG_CBOR, &[0xa0]);
+    let m = msg(message_type::CLOCK_SYNC, &[0xa0]);
     refused(cap(true), m, ErrorCode::BadMessage).await;
 }
 
@@ -549,8 +557,8 @@ async fn run_takes_any_client() {
     let (tx, _rx) = oneshot::channel();
     let peer = IpAddr::from([192, 0, 2, 1]);
     let client = async {
-        c.send(msg(0x0001, 0, &tok)).await.unwrap();
-        assert_eq!(next_frame(&mut c).await.unwrap().0, 0x0002);
+        c.send(msg(message_type::AUTH, &tok)).await.unwrap();
+        assert_eq!(next_frame(&mut c).await.unwrap().0, message_type::AUTH_OK);
         c.send(hello(&[Codec::H264, Codec::Vp9])).await.unwrap();
         welcome(&mut c).await.default_codec
     };

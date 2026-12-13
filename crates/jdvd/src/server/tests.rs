@@ -960,7 +960,8 @@ async fn op_hash(f: &Fx) -> wtransport::tls::Sha256Digest {
 #[cfg(feature = "webtransport")]
 #[cfg(unix)]
 async fn welcome_pinned(f: &Fx, tok: &[u8; 32], hash: wtransport::tls::Sha256Digest) {
-    use crate::wt_connection::tests::{AUTH, Wt, msg, welcomed};
+    use crate::wt_connection::tests::{Wt, welcomed};
+    use jdv_proto::{message_type, testing::message};
     use wtransport::{ClientConfig, endpoint::ConnectOptions};
     let cfg = ClientConfig::builder().with_bind_address("127.0.0.1:0".parse().unwrap());
     let client = Endpoint::client(cfg.with_server_certificate_hashes([hash]).build()).unwrap();
@@ -971,7 +972,9 @@ async fn welcome_pinned(f: &Fx, tok: &[u8; 32], hash: wtransport::tls::Sha256Dig
     let c = c.unwrap().unwrap();
     let live = async { c.open_bi().await.unwrap().await.unwrap() };
     let (mut tx, rx) = tokio::time::timeout(wait, live).await.unwrap();
-    tx.write_all(&msg(AUTH, 0, tok)).await.unwrap();
+    tx.write_all(&message(message_type::AUTH, tok))
+        .await
+        .unwrap();
     welcomed(Wt { c, tx, rx }).await;
 }
 
@@ -1479,17 +1482,16 @@ async fn class_client(f: &Fx, i: usize) -> Result<(), String> {
         .then_some(())
         .ok_or(format!("{i} ws: {h}"))?;
     // The auth message in one masked binary frame.
-    let head = jdv_proto::frame::Header {
-        channel: 0,
-        message_type: 1,
-        flags: 0,
-        length: 32,
-    };
+    let payload = jdv_proto::testing::message(jdv_proto::message_type::AUTH, &token);
     let mask = [1u8, 2, 3, 4];
     let mut frame = vec![0x82, 0x80 | 40];
     frame.extend(mask);
-    let payload = head.encode().into_iter().chain(token);
-    frame.extend(payload.enumerate().map(|(k, b)| b ^ mask[k % 4]));
+    frame.extend(
+        payload
+            .into_iter()
+            .enumerate()
+            .map(|(k, b)| b ^ mask[k % 4]),
+    );
     t.write_all(&frame).await.map_err(at("auth"))?;
     let mut fh = [0u8; 2];
     t.read_exact(&mut fh).await.map_err(at("auth_ok"))?;
@@ -1500,7 +1502,7 @@ async fn class_client(f: &Fx, i: usize) -> Result<(), String> {
     let mut msg = vec![0; len];
     t.read_exact(&mut msg).await.map_err(at("auth_ok"))?;
     let got = jdv_proto::frame::Header::decode(&msg).map(|h| h.message_type);
-    (fh[0] == 0x82 && got == Ok(2))
+    (fh[0] == 0x82 && got == Ok(jdv_proto::message_type::AUTH_OK))
         .then_some(())
         .ok_or(format!("{i} auth_ok: {fh:?} {got:?}"))
 }
