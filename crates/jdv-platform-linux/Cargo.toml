@@ -1,6 +1,6 @@
 [package]
 name = "jdv-platform-linux"
-description = "Linux virtual sessions (Xvfb/Xorg-dummy), RandR, PAM"
+description = "logind sessions, Xorg (dummy driver), PAM"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -177,7 +177,7 @@ struct Lib {
     getenvlist: GetEnvListFn,
 }
 
-/// The login session's transaction: a child of this module, so it shares `Lib`
+/// The logind session's transaction: a child of this module, so it shares `Lib`
 /// and the PAM types; lib.rs re-exports it as `pam_session`.
 #[path = "pam_session.rs"]
 pub mod pam_session;

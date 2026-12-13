@@ -6,7 +6,7 @@
 //! desktop, Xorg, then `cgroup.kill` for stragglers. Right after Xorg starts, launch opens a pidfd for it
 //! while it is unreaped, which [`Session::xorg_exit`] hands out so jdvd can notice Xorg exiting (#572 item 1).
 //!
-//! Inside a login session ([`LaunchSpec::login`]), usually with no cgroup: `XDG_RUNTIME_DIR`
+//! Inside a logind session ([`LaunchSpec::login`]), usually with no cgroup: `XDG_RUNTIME_DIR`
 //! is logind's, Xorg, `setxkbmap` and the desktop get the PAM environment plus `XDG_CURRENT_DESKTOP=XFCE`,
 //! the desktop is `/etc/X11/Xsession /usr/bin/xfce4-session` on the user bus, and the agent keeps
 //! local-channel §1's list. [`Session::pidfds`] hands out pidfds of Xorg, the desktop and the agent.
@@ -29,7 +29,7 @@ const XFCE4_SESSION: &str = "/usr/bin/xfce4-session";
 const JDV_XDG_DIR: &str = "/usr/share/jdv/xdg";
 const XKB_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The login session the programs run in; the worker fills it from its
+/// The logind session the programs run in; the worker fills it from its
 /// PAM session.
 #[derive(Clone)]
 pub struct Login {
@@ -50,7 +50,7 @@ pub struct LaunchSpec<'a> {
     pub agent_path: &'a Path,
     /// jdvd's `--xkb-layout`.
     pub xkb_layout: &'a str,
-    /// Set: the programs run inside this login session; `None`: no login session (with `launch`'s cgroup).
+    /// Set: the programs run inside this logind session; `None`: no logind session (with `launch`'s cgroup).
     pub login: Option<Login>,
 }
 

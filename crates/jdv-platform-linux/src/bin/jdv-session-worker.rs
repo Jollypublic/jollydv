@@ -14,8 +14,8 @@ fn main() {} // Linux only
 mod linux {
     use jdv_platform_linux::pam_session::{PamError, PamSession};
     use jdv_platform_linux::session::{LaunchSpec, Login, Session};
-    use jdv_platform_linux::worker::{Action, Child, Event, GRACE, Machine};
-    use jdv_platform_linux::{logind, spawn::SpawnSpec, worker_args as checks};
+    use jdv_platform_linux::session_worker::{Action, Child, Event, GRACE, Machine};
+    use jdv_platform_linux::{logind, session_worker_args as checks, spawn::SpawnSpec};
     use std::ffi::{c_int, c_short, c_ulong};
     use std::fmt::Display;
     use std::fs::File;

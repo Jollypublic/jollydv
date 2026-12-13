@@ -1,4 +1,4 @@
-//! Linux virtual sessions (Xvfb/Xorg-dummy), RandR, PAM
+//! logind sessions, Xorg (dummy driver), PAM
 //!
 //! Every module is `cfg(unix)`: on Windows this crate is an empty library, so
 //! `cargo check --workspace` can pass there.

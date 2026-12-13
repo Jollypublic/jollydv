@@ -112,7 +112,7 @@ homepage=$(workspace_field repository)
 # The package's own dependencies, after dpkg-shlibdeps' shlibs:Depends (below).
 depends='xserver-xorg-core, xserver-xorg-video-dummy, x11-xkb-utils, xfce4, xfce4-terminal, dbus-x11, dbus-daemon, systemd'
 depends+=', init-system-helpers (>= 1.54~), debconf (>= 0.5) | debconf-2.0, curl, bzip2, passwd'
-# For the login session: pam_systemd.so, the user bus of systemd --user, /etc/X11/Xsession.
+# For the logind session: pam_systemd.so, the user bus of systemd --user, /etc/X11/Xsession.
 depends+=', libpam-systemd, dbus-user-session, x11-common'
 
 stage=$(mktemp -d)

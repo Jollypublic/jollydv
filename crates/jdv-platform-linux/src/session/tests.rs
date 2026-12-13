@@ -316,7 +316,7 @@ fn xorg_exit_is_readable_once_xorg_is_killed() {
     assert!(exited && took < Duration::from_secs(2), "{took:?}");
 }
 
-/// A launch in a login session (no cgroup, a scratch runtime directory, a stand-in
+/// A launch in a logind session (no cgroup, a scratch runtime directory, a stand-in
 /// agent); each pidfd turns readable within 2 s of killing its program.
 #[test]
 fn login_launch_pidfds_are_readable_once_each_program_is_killed() {

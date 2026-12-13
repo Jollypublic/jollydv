@@ -297,7 +297,7 @@ impl Cgroup {
     }
 }
 
-/// Spawns `spec` as its user, inside `cg` if given, else in the caller's own cgroup (a login session's
+/// Spawns `spec` as its user, inside `cg` if given, else in the caller's own cgroup (a logind session's
 /// scope). fds 0–2 of the child are `stdio`; all others are closed at exec.
 pub fn spawn_as_user(
     spec: &SpawnSpec,
