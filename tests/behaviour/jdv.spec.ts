@@ -3,7 +3,7 @@
 //   cd tests/behaviour && npm install
 //   DISPLAY=:99 JDV_URL=https://host:port/ JDV_TEST_USER=.. JDV_TEST_PASSWORD=.. node jdv.spec.ts [--host linux|windows] [--dry-run] [--only <test>[,<test>]] (or --only file-quota) [--skip <test>[,<test>]]
 //
-// `--host windows` runs login, input, reconnect, supersede and toolbar in Chrome and then Edge
+// `--host windows` runs sign-in, input, reconnect, supersede and toolbar in Chrome and then Edge
 // (`channel: 'msedge'`, Chrome's context options), and codec's Chrome cases, labelled `chrome`; `linux`, the default,
 // runs the plan below. input (Windows only) clicks the stream's centre once and types
 // INPUT_WORD; its PASS means only that the page shows no error notice and the sign-in card did not return: whether
@@ -14,7 +14,7 @@
 // `sudo -n tc` on JDV_NETIF. For direct invocation, set JDV_NETIF if eth0 (the suite default) is wrong.
 // selftest-client.sh validates an explicit JDV_NETIF or the detected default-route device and passes the same
 // device to the suite and cleanup timer. Clipboard opens xfce4-terminal with Control+Alt+T and pastes into it.
-// login, resize, reconnect and supersede run in Chrome and in Firefox, clipboard in Chrome only; codec opens both
+// sign-in, resize, reconnect and supersede run in Chrome and in Firefox, clipboard in Chrome only; codec opens both
 // itself, per codec.ts's CODEC_CASES: Chrome with no override (H.264) first, then Firefox (VP9), then Chrome with
 // `?codec=h264` and `?codec=vp9`; on `--host windows`, Chrome's two H.264 cases alone. supersede signs a second browser of the same kind in with the same account and checks the first is told
 // it was superseded while the second keeps the session. toolbar checks
@@ -25,10 +25,10 @@
 // file-quota (Linux, Chrome only) needs a jdvd started with `--file-quota-transfers 3`, so only `--only file-quota`
 // runs it, never the whole suite, and `--dry-run` lists it on an `opt-in` line of its own: four 1 KiB uploads, the
 // first three stored, the fourth refused `quota` with 59 or 60 min to wait.
-// sound (Chrome and Firefox, on the page's own transport) plays a 5 s tone in xfce4-terminal with python3 and paplay,
-// then again with Sound off, then switches it back on; sound.ts judges the hook's audio.
+// audio (Chrome and Firefox, on the page's own transport) plays a 5 s tone in xfce4-terminal with python3 and paplay,
+// then again with Sound off, then switches it back on; audio.ts judges the hook's audio.
 // Each run prints `PASS <test> <browser>` or `FAIL <test> <browser>: <first line>`;
-// sound's line also names the page's transport (`over webtransport` or `over websocket`).
+// audio's line also names the page's transport (`over webtransport` or `over websocket`).
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,8 +39,8 @@ import { painted, tiled, type Hook } from "./frames.ts";
 import { pace } from "./pace.ts";
 import { recovered, type Sample } from "./reconnect.ts";
 import { resized, type Size } from "./resize.ts";
-import { loginReal, sessionLine } from "./session.ts";
-import { CLEANUP_LINE, REPLAY_LINE, judge, strokes, toneLine, type AudioSample, type Phase } from "./sound.ts";
+import { loginReal, sessionLine } from "./logind_session.ts";
+import { CLEANUP_LINE, REPLAY_LINE, judge, strokes, toneLine, type AudioSample, type Phase } from "./audio.ts";
 import { withTempFile } from "./temp_file.ts";
 import { NOTICE, superseded } from "./supersede.ts";
 import { BLOCKED_MS, SIGN_IN_MS, blockedVerdict, dropUdp, undropUdp, verdict, withTransport, type THook } from "./transport.ts";
@@ -48,7 +48,7 @@ import { BLOCKED_MS, SIGN_IN_MS, blockedVerdict, dropUdp, undropUdp, verdict, wi
 type Page = import("playwright").Page;
 type Ctx = { url: string; user: string; password: string; shots: string; host: string };
 
-const TESTS = ["login", "input", "resize", "clipboard", "reconnect", "codec", "supersede", "toolbar", "files", "transport", "sound", "session"] as const;
+const TESTS = ["sign-in", "input", "resize", "clipboard", "reconnect", "codec", "supersede", "toolbar", "files", "transport", "audio", "session"] as const;
 /** Thrown by a test that does not apply on this jdvd; printed as `SKIP`. */
 class Skip extends Error {}
 /** The word input types: letters QWERTY, QWERTZ and AZERTY all place alike. The host's `browser-key` line checks it. */
@@ -61,9 +61,9 @@ const BOTH = ["chrome", "firefox"] as const;
 const WIN = ["chrome", "edge"] as const;
 /** Each host's tests, in run order, with their browsers (Windows has no Firefox). */
 const HOSTS: Record<string, Partial<Record<Name, readonly string[]>>> = {
-  linux: { login: BOTH, resize: BOTH, clipboard: ["chrome"], reconnect: BOTH, codec: ["chrome+firefox"], supersede: BOTH,
-    toolbar: BOTH, files: BOTH, transport: BOTH, sound: BOTH, session: ["chrome"] },
-  windows: { login: WIN, input: WIN, reconnect: WIN, supersede: WIN, toolbar: WIN, codec: ["chrome"] },
+  linux: { "sign-in": BOTH, resize: BOTH, clipboard: ["chrome"], reconnect: BOTH, codec: ["chrome+firefox"], supersede: BOTH,
+    toolbar: BOTH, files: BOTH, transport: BOTH, audio: BOTH, session: ["chrome"] },
+  windows: { "sign-in": WIN, input: WIN, reconnect: WIN, supersede: WIN, toolbar: WIN, codec: ["chrome"] },
 };
 /** Each host's OPT_IN cases with their browsers: file-quota in Chrome only. */
 const HOSTS_OPT_IN: Record<string, Partial<Record<Name, readonly string[]>>> = {
@@ -206,19 +206,19 @@ const tc = (...a: string[]) => execFileSync("sudo", ["-n", "tc", ...a], { stdio:
 const netem = (dev: string) => ["qdisc", "add", "dev", dev, "root", "netem", "loss", "100%"];
 const uncut = (dev: string) => { try { tc("qdisc", "del", "dev", dev, "root"); } catch { /* none present */ } };
 
-/** The hook's audio fields the sound test reads. */
+/** The hook's audio fields the audio test reads. */
 type AHook = THook & { audio?: { offered?: boolean; running?: boolean; played?: number; level?: number } };
 
-/** Runs one test; a note it returns follows its PASS line (sound's transport). */
+/** Runs one test; a note it returns follows its PASS line (audio's transport). */
 async function run(name: Name, browserName: string, pw: typeof import("playwright"), c: Ctx): Promise<string | void> {
   const kind = browserName as Kind; // codec ignores it and opens its own browsers
-  if (name === "login") {
+  if (name === "sign-in") {
     const { browser, page } = await open(pw, kind, c);
     try {
       await firstFrame(page);
       // The first keyframe's screen is refined 500 ms after its ack.
       if (!(await poll(page, tiled, 15_000)).ok) throw new Error("no lossless tile drawn");
-      await shotDiff(page, c, `login-${kind}`); // one baseline per browser: their renders differ
+      await shotDiff(page, c, `sign-in-${kind}`); // one baseline per browser: their renders differ
     } finally { await browser.close(); }
   } else if (name === "input") {
     // The console's own record is the verdict (its `browser-key` and `browser-click` lines); here only the page is checked.
@@ -484,7 +484,7 @@ async function run(name: Name, browserName: string, pw: typeof import("playwrigh
         }
       }
     } finally { await browser.close(); }
-  } else if (name === "sound") {
+  } else if (name === "audio") {
     // The page picks its transport (no `transport=ws`), named on the line.
     const { browser, page } = await open(pw, kind, c, "", false);
     const sound = page.getByRole("button", { name: "Sound", exact: true });
@@ -513,7 +513,7 @@ async function run(name: Name, browserName: string, pw: typeof import("playwrigh
       await sound.click();
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     };
-    /** Types `s` and Enter. Shifted characters go as Shift chords: the page sends physical keys (sound.ts). */
+    /** Types `s` and Enter. Shifted characters go as Shift chords: the page sends physical keys (audio.ts). */
     const line = async (s: string) => {
       for (const k of strokes(s)) await ("press" in k ? page.keyboard.press(k.press) : page.keyboard.type(k.type));
       await page.keyboard.press("Enter");
@@ -612,7 +612,7 @@ function hostSet(argv: string[]) {
 }
 
 /** The host's tests `--only` names, in its order then its opt-in cases'; the tests alone without it. `--skip` then
- *  leaves out the tests it names (added while the selftest left sound out; it no longer passes it). Exits 2 on a name outside both. */
+ *  leaves out the tests it names (added while the selftest left audio out; it no longer passes it). Exits 2 on a name outside both. */
 function selected(argv: string[], host: string, set: Partial<Record<Name, readonly string[]>>,
   optIn: Partial<Record<Name, readonly string[]>>): Name[] {
   const all = Object.keys(set) as Name[];

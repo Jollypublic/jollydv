@@ -5,7 +5,7 @@
   "description": "Playwright behaviour scaffold for jdv",
   "scripts": {
     "test": "node jdv.spec.ts",
-    "unit": "node --test clipboard.test.ts codec.test.ts corner.test.ts frames.test.ts pace.test.ts reconnect.test.ts resize.test.ts session.test.ts sound.test.ts suite.test.ts supersede.test.ts temp_file.test.ts"
+    "unit": "node --test audio.test.ts clipboard.test.ts codec.test.ts corner.test.ts frames.test.ts logind_session.test.ts pace.test.ts reconnect.test.ts resize.test.ts suite.test.ts supersede.test.ts temp_file.test.ts"
   },
   "dependencies": {
     "playwright": "1.65.0"

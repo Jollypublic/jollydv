@@ -1,8 +1,8 @@
-// The `sound` test's pure parts: `judge` and the shell lines it types.
+// The `audio` test's pure parts: `judge` and the shell lines it types.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CLEANUP_LINE, REPLAY_LINE, judge, strokes, toneLine, type AudioSample, type Phase } from "./sound.ts";
+import { CLEANUP_LINE, REPLAY_LINE, judge, strokes, toneLine, type AudioSample, type Phase } from "./audio.ts";
 
 const at = (phase: Phase, played: number, level: number, pressed = phase === "muted" ? "false" : "true"): AudioSample =>
   ({ phase, played, level, pressed });
@@ -85,12 +85,12 @@ test("toneLine writes a 5 s, 440 Hz, 0.25, 48 kHz stereo WAV with python3 and pl
   assert.equal(REPLAY_LINE, 'paplay "$f"');
 });
 
-// Regression test: jdv.spec.ts once imported `type Sample` from reconnect.ts and from sound.ts.
+// Regression test: jdv.spec.ts once imported `type Sample` from reconnect.ts and from audio.ts.
 test("jdv.spec.ts imports each name once", () => {
   const src = readFileSync(new URL("./jdv.spec.ts", import.meta.url), "utf8");
   const names = [...src.matchAll(/^import\s*\{([^}]*)\}\s*from/gm)].flatMap((m) => m[1].split(","))
     .map((n) => n.trim().replace(/^type\s+/, "").split(/\s+as\s+/).at(-1)!).filter(Boolean);
   const twice = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepEqual(twice, [], `imported more than once: ${twice.join(", ")}`);
-  assert.ok(names.includes("judge") && names.includes("toneLine"), "jdv.spec.ts does not import the sound helper");
+  assert.ok(names.includes("judge") && names.includes("toneLine"), "jdv.spec.ts does not import the audio helper");
 });

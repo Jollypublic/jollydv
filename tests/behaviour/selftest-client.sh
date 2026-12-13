@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-test client step, run as root on the client machine by the job wrapper. JDV_STEP picks the run:
-#   2  the suite's `login` and `sound` tests only (or $JDV_SELFTEST_ONLY's);   4  the whole suite.   Any other step exits 2.
+#   2  the suite's `sign-in` and `audio` tests only (or $JDV_SELFTEST_ONLY's);   4  the whole suite.   Any other step exits 2.
 # Installs the suite's pinned Playwright and its Firefox when missing, starts Xvfb on a free display with a fresh
 # cookie, points the suite at the peer and at JDV_NETIF (or the default route's device), arms a transient timer that deletes
 # that device's root qdisc after 15 minutes (a killed run cannot leave the box cut off), and runs the suite with the
@@ -25,9 +25,9 @@ if [[ -n $win ]]; then
 else
   peer=$lin
   case ${JDV_STEP:-} in
-  # empty reads as unset. `sound` too, so a browser has asked for sound before the server step's audio check
+  # empty reads as unset. `audio` too, so a browser has asked for sound before the server step's audio check
   # (the client plays sound, so every result is fatal)
-  2) only=(--only "${JDV_SELFTEST_ONLY:-login,sound}") ;;
+  2) only=(--only "${JDV_SELFTEST_ONLY:-sign-in,audio}") ;;
   4) only=() ;;
   *) echo "selftest-client: unknown step ${JDV_STEP:-}" >&2; exit 2 ;;
   esac

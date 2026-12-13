@@ -1,4 +1,4 @@
-// The `sound` test's pure parts: the shell lines it types into xfce4-terminal and
+// The `audio` test's pure parts: the shell lines it types into xfce4-terminal and
 // `judge`, its verdict on the samples of `window.__jdv.audio` it polls every 100 ms. The test needs `python3` and
 // `paplay` (pulseaudio-utils) in the session.
 
