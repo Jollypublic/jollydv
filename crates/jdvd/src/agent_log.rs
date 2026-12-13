@@ -11,6 +11,8 @@
 
 use std::time::{Duration, Instant};
 
+use jdv_proto::line_throttle::LineThrottle;
+
 #[cfg(unix)]
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -33,8 +35,8 @@ pub struct Drain<F: FnMut(&str)> {
     refilled: Instant,
     hour_start: Instant,
     hour_bytes: usize,
-    suppressed: u64,
-    last_report: Instant,
+    /// The lines suppressed, reported at most once each [`REPORT_EVERY`].
+    suppressed: LineThrottle<Instant>,
     /// The session, for the Debug lines, which bypass the sink.
     tag: String,
     hop: Budget,
@@ -82,8 +84,7 @@ impl<F: FnMut(&str)> Drain<F> {
             refilled: now,
             hour_start: now,
             hour_bytes: 0,
-            suppressed: 0,
-            last_report: now,
+            suppressed: LineThrottle::starting_at(REPORT_EVERY, now),
             tag: String::new(),
             hop: Budget {
                 tokens: HOP_BURST,
@@ -128,7 +129,7 @@ impl<F: FnMut(&str)> Drain<F> {
             if self.hop.take(now, text.len()) {
                 log::debug!(target: "jdv::agent", "[{}] {text}", self.tag);
             } else {
-                self.suppressed += 1;
+                self.suppressed.add();
             }
             self.report(now, false);
             return;
@@ -142,7 +143,7 @@ impl<F: FnMut(&str)> Drain<F> {
         }
         let text = escape(raw);
         if self.tokens < 1.0 || self.hour_bytes + text.len() > BYTES_PER_HOUR {
-            self.suppressed += 1;
+            self.suppressed.add();
         } else {
             self.tokens -= 1.0;
             self.hour_bytes += text.len();
@@ -152,15 +153,8 @@ impl<F: FnMut(&str)> Drain<F> {
     }
 
     fn report(&mut self, now: Instant, force: bool) {
-        if self.suppressed > 0
-            && (force || now.saturating_duration_since(self.last_report) >= REPORT_EVERY)
-        {
-            (self.sink)(&format!(
-                "{} agent stderr lines suppressed",
-                self.suppressed
-            ));
-            self.suppressed = 0;
-            self.last_report = now;
+        if let Some(n) = self.suppressed.summary(now, force) {
+            (self.sink)(&format!("{n} agent stderr lines suppressed"));
         }
     }
 }

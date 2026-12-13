@@ -10,12 +10,14 @@ use std::time::{Duration, Instant};
 use jdv_proto::input::{Key, PointerButton, PointerMove, Touch, Wheel, evdev_for};
 use jdv_proto::local::Monitor;
 use jdv_proto::message_type;
+use jdv_proto::rate_window::RateWindow;
 
 // The old paths, kept for agent_relay.rs.
 pub use jdv_proto::message_type::{KEY, TOUCH};
 
 /// Input events a second, per connection (protocol §1.1).
 pub const MAX_PER_SECOND: u32 = 2000;
+const WINDOW: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -30,16 +32,14 @@ pub enum Verdict {
 pub struct InputGate {
     /// `(id, w, h)` of each monitor in the latest layout.
     monitors: Vec<(u16, u32, u32)>,
-    window_start: Option<Instant>,
-    count: u32,
+    rate: RateWindow<Instant>,
 }
 
 impl InputGate {
     pub fn new(monitors: &[Monitor]) -> InputGate {
         let mut g = InputGate {
             monitors: Vec::new(),
-            window_start: None,
-            count: 0,
+            rate: RateWindow::with_length(MAX_PER_SECOND, WINDOW),
         };
         g.set_layout(monitors);
         g
@@ -57,21 +57,9 @@ impl InputGate {
         Some((x.clamp(0, hi(w)), y.clamp(0, hi(h))))
     }
 
-    fn over_cap(&mut self, now: Instant) -> bool {
-        match self.window_start {
-            Some(t) if now.saturating_duration_since(t) < Duration::from_secs(1) => {}
-            _ => {
-                self.window_start = Some(now);
-                self.count = 0;
-            }
-        }
-        self.count += 1;
-        self.count > MAX_PER_SECOND
-    }
-
     /// Check one input message (`ty` 0x0300–0x0304) and its body.
     pub fn check(&mut self, now: Instant, ty: u16, body: &[u8]) -> Verdict {
-        if self.over_cap(now) {
+        if self.rate.is_over_cap(now) {
             return Verdict::BadMessage;
         }
         let out = match ty {

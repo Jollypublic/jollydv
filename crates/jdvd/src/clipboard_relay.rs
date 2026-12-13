@@ -6,7 +6,9 @@
 use std::time::Duration;
 
 use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control, ErrorCode};
+use jdv_proto::line_throttle::LineThrottle;
 use jdv_proto::message_type;
+use jdv_proto::rate_window::RateWindow;
 use tokio::time::Instant;
 
 /// The one MIME type v0.1 relays, and the form it is re-encoded to (protocol §4.3).
@@ -48,25 +50,32 @@ struct Live {
     done: bool,
 }
 
-/// One sender's live offer and its rate window (start, messages in it).
-#[derive(Debug, Default)]
+/// One sender's live offer and its rate window.
+#[derive(Debug)]
 struct Side {
     live: Option<Live>,
-    window: Option<(Instant, u32)>,
+    window: RateWindow<std::time::Instant>,
+}
+
+impl Default for Side {
+    fn default() -> Self {
+        Side {
+            live: None,
+            window: RateWindow::with_length(MAX_PER_SECOND, WINDOW),
+        }
+    }
 }
 
 impl Side {
     /// Counts one message; true when it is over the cap.
     fn over_cap(&mut self, now: Instant) -> bool {
-        self.expire(now);
-        let (_, n) = self.window.get_or_insert((now, 0));
-        *n += 1;
-        *n > MAX_PER_SECOND
+        self.window.is_over_cap(now.into_std())
     }
 
+    /// Closes the rate window if it has ended at `now`.
     fn expire(&mut self, now: Instant) {
-        if self.window.is_some_and(|(t, _)| now >= t + WINDOW) {
-            self.window = None;
+        if self.window.has_ended(now.into_std()) {
+            self.window = RateWindow::with_length(MAX_PER_SECOND, WINDOW);
         }
     }
 }
@@ -95,27 +104,30 @@ fn text(m: &str) -> bool {
         .any(|t| m.eq_ignore_ascii_case(t))
 }
 
-/// When `overflow` last printed its line, and how many it has not printed since.
-#[derive(Debug, Default)]
-struct Log {
-    last: Option<Instant>,
-    suppressed: u32,
-}
-
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Clipboard {
     client: Side,
     agent: Side,
-    log: Log,
+    /// `overflow`'s line, at most one a second, and how many it has not printed since.
+    log: LineThrottle<std::time::Instant>,
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Clipboard {
+            client: Side::default(),
+            agent: Side::default(),
+            log: LineThrottle::new(WINDOW),
+        }
+    }
 }
 
 impl Clipboard {
     /// Forgets both offers and both rate windows: a new client starts with nothing in flight.
     /// The log's rate limit stays.
     pub fn reset(&mut self) {
-        let log = std::mem::take(&mut self.log);
         *self = Clipboard {
-            log,
+            log: self.log,
             ..Clipboard::default()
         };
     }
@@ -131,13 +143,7 @@ impl Clipboard {
     /// `overflow`'s work: its line, at most one a second; the next says how many were not.
     fn dropped(&mut self, now: Instant) -> Option<String> {
         self.agent.live.take()?;
-        let log = &mut self.log;
-        if log.last.is_some_and(|t| now < t + WINDOW) {
-            log.suppressed += 1;
-            return None;
-        }
-        log.last = Some(now);
-        let more = match std::mem::take(&mut log.suppressed) {
+        let more = match self.log.first_then_count(now.into_std())? {
             0 => String::new(),
             n => format!("; {n} more since the last line"),
         };
@@ -156,7 +162,7 @@ impl Clipboard {
 
     /// When the earliest rate window ends, if one is open (for the relay's `next_deadline`).
     pub fn next_deadline(&self) -> Option<Instant> {
-        let ends = [&self.client, &self.agent].map(|s| s.window.map(|(t, _)| t + WINDOW));
+        let ends = [&self.client, &self.agent].map(|s| s.window.ends_at().map(Instant::from_std));
         ends.into_iter().flatten().min()
     }
 
