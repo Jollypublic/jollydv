@@ -1,6 +1,7 @@
 use super::*;
 use crate::control::Bstr;
 use crate::file_quota::{QUOTA_BYTES, QUOTA_TRANSFERS, QuotaLimits};
+use crate::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
 use std::time::Duration;
 
 const ID: u64 = 3;
