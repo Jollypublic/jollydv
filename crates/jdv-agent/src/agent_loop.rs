@@ -30,7 +30,7 @@ use crate::audio_bridge;
 use crate::audio_gate::{self, Gate};
 use crate::bitrate_control::{self, BitrateController};
 use crate::clipboard_bridge::Link;
-use crate::file_bridge::{self, Cmd, Limiter};
+use crate::file_bridge::{self, Cmd, HeldMessages};
 use crate::geometry::{damage_from_pixel_rect, pixel_rect_from_region};
 use crate::io::{self, Message};
 use crate::linux::cursor::CursorSource;
@@ -96,7 +96,7 @@ fn hop_line(frame_seq: u64, encode_done_us: u64, body: &[u8]) -> String {
 }
 
 /// The loop's clock and its wait on jdvd's messages: CLOCK_MONOTONIC in the agent, a fake in tests.
-pub trait Clock {
+pub trait LoopClock {
     fn now_us(&mut self) -> u64;
     /// The next message, waiting until `due_us` at most. A queued message is returned even when
     /// `due_us` has passed.
@@ -109,9 +109,9 @@ pub trait Clock {
     fn sleep_until(&mut self, due_us: u64);
 }
 
-pub struct Monotonic;
+pub struct MonotonicLoopClock;
 
-impl Clock for Monotonic {
+impl LoopClock for MonotonicLoopClock {
     fn now_us(&mut self) -> u64 {
         io::monotonic_us()
     }
@@ -127,6 +127,12 @@ impl Clock for Monotonic {
         std::thread::sleep(Duration::from_micros(due_us.saturating_sub(self.now_us())));
     }
 }
+
+// The old names, for the files under `windows/` that still use them.
+#[cfg(any(windows, test))]
+pub use LoopClock as Clock;
+#[cfg(windows)]
+pub use MonotonicLoopClock as Monotonic;
 
 /// Screen capture behind the loop: the X11 capturer in the agent, a script in tests.
 pub trait CaptureSource {
@@ -186,7 +192,7 @@ pub struct Agent<S: CaptureSource, W: Write, E: Encode + ?Sized> {
     files: Option<file_bridge::Link>,
     /// The latest `start`, `pause` or `shutdown` the bridge had no room for, sent first.
     ctl: Option<Cmd>,
-    limiter: Limiter,
+    limiter: HeldMessages,
     /// The epoch of the last `start`; the bridge's messages tagged with another are dropped.
     epoch: u64,
     /// The paste waiting for its outcome, if any.
@@ -197,7 +203,7 @@ pub struct Agent<S: CaptureSource, W: Write, E: Encode + ?Sized> {
     clip_sent: VecDeque<u64>,
     /// RandR; `None` refuses `resize`.
     resizer: Option<Box<dyn Resizer>>,
-    clock: Box<dyn Clock>,
+    clock: Box<dyn LoopClock>,
     /// When the last frame was captured for sending: by `start`, `resize` or `tick`.
     captured_us: u64,
     /// Tiles or video per frame; one per session, so `tile_seq` keeps rising across epochs.
@@ -333,13 +339,13 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             clip: None,
             files: None,
             ctl: None,
-            limiter: Limiter::default(),
+            limiter: HeldMessages::default(),
             epoch: 0,
             paste: None,
             mods: 0,
             clip_sent: VecDeque::new(),
             resizer: None,
-            clock: Box::new(Monotonic),
+            clock: Box::new(MonotonicLoopClock),
             captured_us: 0,
             router: Router::new(),
             last: None,
@@ -420,7 +426,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
     }
 
     #[cfg(test)]
-    pub fn set_clock(&mut self, c: Box<dyn Clock>) {
+    pub fn set_clock(&mut self, c: Box<dyn LoopClock>) {
         self.clock = c;
     }
 

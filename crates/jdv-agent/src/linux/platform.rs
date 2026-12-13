@@ -1,5 +1,5 @@
-//! Linux: X11 capture and injection, the local socket on fds 0 and 1, CLOCK_MONOTONIC, and
-//! `start`, which wires them into the agent.
+//! Linux: X11 capture and injection, the local socket on fds 0 and 1, and `start`, which wires
+//! them into the agent.
 
 use std::cell::Cell;
 use std::fs::File;
@@ -17,12 +17,6 @@ use super::{cursor, file_store, resize};
 use crate::agent_loop::{self, CaptureSource};
 use crate::{Encode, clipboard_bridge, file_bridge, io};
 use crate::{crop_even, make_encoder, openh264_path, probe_codecs};
-
-/// Microseconds on CLOCK_MONOTONIC, the clock jdvd uses for its hop stamps.
-pub fn monotonic_us() -> u64 {
-    let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    (t.tv_sec as u64) * 1_000_000 + (t.tv_nsec as u64) / 1_000
-}
 
 impl CaptureSource for X11Capture {
     fn capture(&mut self) -> Result<CapturedFrame, String> {
@@ -137,7 +131,8 @@ pub fn start(session: &str, display: &str) -> Result<(), String> {
     {
         use jdv_capture::audio_pulse::Sink;
         let (s, enc) = (session.to_string(), jdv_codec::opus::OpusEncoder::new);
-        let spawn = move || crate::audio_bridge::spawn(s.clone(), Sink::open, enc, monotonic_us);
+        let spawn =
+            move || crate::audio_bridge::spawn(s.clone(), Sink::open, enc, jdv_clock::monotonic_us);
         agent.set_audio(Box::new(spawn));
     }
     agent.begin()?;

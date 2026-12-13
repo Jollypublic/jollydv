@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use jdv_proto::file;
 use jdv_proto::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE};
+use jdv_proto::rate_window::RateWindow;
 
 use crate::clipboard_bridge::Out;
 use crate::file_download::DownloadSender;
@@ -220,20 +221,27 @@ pub const PER_SECOND: u32 = 100;
 /// Held messages beyond which agent_loop.rs stops taking from the bridge. A rescan gives at most 64
 /// withdrawals and 64 offers, so this fills only under a flood the client keeps up.
 const HELD: usize = 2 * DEPTH;
-const SECOND_US: u64 = 1_000_000;
 
 /// What agent_loop.rs writes from the bridge (protocol §1.1): at most `PER_SECOND` messages a
 /// second other than chunks and acks (`file_accept`s with an offset past 0), in order; the rest
 /// wait for the next second. Chunks are bounded by the window and acks by one per `ACK_EVERY`
 /// stored, so neither is ever held, nor queued behind a held message.
-#[derive(Default)]
-pub struct Limiter {
-    /// The current second's start and the messages counted in it.
-    second: Option<(u64, u32)>,
+pub struct HeldMessages {
+    /// The messages counted in the current second, against `PER_SECOND`.
+    window: RateWindow<u64>,
     held: VecDeque<Tagged>,
 }
 
-impl Limiter {
+impl Default for HeldMessages {
+    fn default() -> Self {
+        Self {
+            window: RateWindow::new(PER_SECOND),
+            held: VecDeque::new(),
+        }
+    }
+}
+
+impl HeldMessages {
     /// Hands `write` the held messages whose turn has come, then what `rx` has, holding those over
     /// the cap; at `HELD` held it leaves the rest in `rx`.
     pub fn drain<E>(
@@ -242,35 +250,19 @@ impl Limiter {
         now: u64,
         mut write: impl FnMut(Tagged) -> Result<(), E>,
     ) -> Result<(), E> {
-        if self
-            .second
-            .is_some_and(|(t, _)| now.saturating_sub(t) >= SECOND_US)
-        {
-            self.second = None;
-        }
-        while !self.held.is_empty() && self.count(now) {
+        while !self.held.is_empty() && !self.window.is_over_cap(now) {
             write(self.held.pop_front().expect("not empty"))?;
         }
         while self.held.len() < HELD {
             let Ok(m) = rx.try_recv() else { break };
             // An other behind a held one waits too, so the others keep their order.
-            if exempt(&m.1) || (self.held.is_empty() && self.count(now)) {
+            if exempt(&m.1) || (self.held.is_empty() && !self.window.is_over_cap(now)) {
                 write(m)?;
             } else {
                 self.held.push_back(m);
             }
         }
         Ok(())
-    }
-
-    /// Counts one message in the second; false when the second's `PER_SECOND` are spent.
-    fn count(&mut self, now: u64) -> bool {
-        let (_, n) = self.second.get_or_insert((now, 0));
-        if *n >= PER_SECOND {
-            return false;
-        }
-        *n += 1;
-        true
     }
 }
 

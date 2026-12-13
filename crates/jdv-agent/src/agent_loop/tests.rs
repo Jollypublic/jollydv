@@ -746,12 +746,12 @@ fn clipboard_both_ways_through_x() {
 
 /// Fake time: jdvd's messages arrive at scripted times, and a wait jumps to the next arrival
 /// or to its deadline. The end of the script closes the channel.
-struct FakeClock {
+struct FakeLoopClock {
     now: Now,
     script: VecDeque<(u64, Message)>,
     waits: Rc<Cell<usize>>,
 }
-impl Clock for FakeClock {
+impl LoopClock for FakeLoopClock {
     fn now_us(&mut self) -> u64 {
         self.now.get()
     }
@@ -829,7 +829,7 @@ fn timed(cost_us: u64, script: Vec<(u64, Message)>) -> Timed {
     a.src.limit = 200; // a loop that never serves `rx` fails instead of hanging
     let (injected, waits) = (Rc::default(), Rc::default());
     a.set_input(Box::new(Pointer(now.clone(), Rc::clone(&injected))));
-    a.set_clock(Box::new(FakeClock {
+    a.set_clock(Box::new(FakeLoopClock {
         now: now.clone(),
         script: script.into(),
         waits: Rc::clone(&waits),
@@ -2505,12 +2505,12 @@ mod audio {
     /// The fake clock, whose thread queues packets up to `n`, stamped now, as each input
     /// message arrives (`every`: at every wait), before the loop has handled it.
     struct Feed {
-        clock: FakeClock,
+        clock: FakeLoopClock,
         f: Shared,
         n: u8,
         every: bool,
     }
-    impl Clock for Feed {
+    impl LoopClock for Feed {
         fn now_us(&mut self) -> u64 {
             self.clock.now_us()
         }
@@ -2576,7 +2576,7 @@ mod audio {
         let mut t = timed(0, script());
         let (spawn, f) = ready_spawner(depth);
         t.a.set_audio(spawn);
-        let clock = FakeClock {
+        let clock = FakeLoopClock {
             now: t.now.clone(),
             script: script().into(),
             waits: t.waits.clone(),

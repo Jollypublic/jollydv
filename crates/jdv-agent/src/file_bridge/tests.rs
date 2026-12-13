@@ -325,12 +325,14 @@ fn an_ack(id: u64, offset: u64) -> Tagged {
     (1, (FILE_ACCEPT, FileAccept { id, offset }.encode()))
 }
 
+const SECOND_US: u64 = 1_000_000;
+
 /// The channel from the bridge, a limiter, and the ids it writes at `now` after `sent`.
-struct Lim(SyncSender<Tagged>, Receiver<Tagged>, Limiter);
+struct Lim(SyncSender<Tagged>, Receiver<Tagged>, HeldMessages);
 impl Lim {
     fn new() -> Lim {
         let (tx, rx) = sync_channel(1024);
-        Lim(tx, rx, Limiter::default())
+        Lim(tx, rx, HeldMessages::default())
     }
     fn drain(&mut self, now: u64, sent: impl IntoIterator<Item = Tagged>) -> Vec<(u16, u64)> {
         sent.into_iter().for_each(|m| self.0.send(m).unwrap());

@@ -144,10 +144,10 @@ pub(crate) fn msg(id: u16, body: Vec<u8>) -> Message {
     Message { ty, body }
 }
 
-#[cfg(unix)]
-pub use crate::linux::platform::monotonic_us;
 #[cfg(windows)]
 pub use crate::windows::platform::monotonic_us;
+#[cfg(unix)]
+pub use jdv_clock::monotonic_us;
 
 #[cfg(test)]
 mod tests {
