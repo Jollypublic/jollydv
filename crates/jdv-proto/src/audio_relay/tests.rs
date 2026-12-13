@@ -25,11 +25,11 @@ fn on() -> AudioRelay {
 fn off_at_every_start() {
     let mut r = on();
     r.on_start();
-    assert_eq!(r.agent_audio(&body(1, 0), 0), Outcome::Drop);
+    assert_eq!(r.agent_audio(&body(1, 0), 0), AudioVerdict::Drop);
     assert_eq!(r.client_request(true), Some(true));
     r.on_pause();
     r.on_start();
-    assert_eq!(r.agent_audio(&body(2, 0), 0), Outcome::Drop);
+    assert_eq!(r.agent_audio(&body(2, 0), 0), AudioVerdict::Drop);
     assert_eq!(r.client_request(false), None);
     assert_eq!(r.client_request(true), Some(true));
 }
@@ -53,7 +53,7 @@ fn a_request_outside_an_epoch_is_ignored() {
     r.on_start();
     r.on_pause();
     assert_eq!(r.client_request(true), None);
-    assert_eq!(r.agent_audio(&body(1, 0), 0), Outcome::Drop);
+    assert_eq!(r.agent_audio(&body(1, 0), 0), AudioVerdict::Drop);
 }
 
 #[test]
@@ -64,24 +64,30 @@ fn an_agent_that_cannot_gets_no_audio_on() {
     assert_eq!(r.client_request(true), None);
     assert_eq!(r.client_request(false), None);
     assert_eq!(r.client_request(true), None);
-    assert_eq!(r.agent_audio(&body(1, 0), 0), Outcome::Drop);
+    assert_eq!(r.agent_audio(&body(1, 0), 0), AudioVerdict::Drop);
 }
 
 #[test]
 fn packets_forward_only_while_on() {
     let mut r = AudioRelay::new(true);
     r.set_agent(true);
-    assert_eq!(r.agent_audio(&body(1, 0), 0), Outcome::Drop);
+    assert_eq!(r.agent_audio(&body(1, 0), 0), AudioVerdict::Drop);
     r.on_start();
-    assert_eq!(r.agent_audio(&body(2, 0), 0), Outcome::Drop);
+    assert_eq!(r.agent_audio(&body(2, 0), 0), AudioVerdict::Drop);
     r.client_request(true);
-    assert_eq!(r.agent_audio(&body(3, 1), 0), Outcome::Forward(body(3, 1)));
+    assert_eq!(
+        r.agent_audio(&body(3, 1), 0),
+        AudioVerdict::Forward(body(3, 1))
+    );
     r.client_request(false);
-    assert_eq!(r.agent_audio(&body(4, 0), 0), Outcome::Drop);
+    assert_eq!(r.agent_audio(&body(4, 0), 0), AudioVerdict::Drop);
     r.client_request(true);
-    assert_eq!(r.agent_audio(&body(5, 0), 0), Outcome::Forward(body(5, 0)));
+    assert_eq!(
+        r.agent_audio(&body(5, 0), 0),
+        AudioVerdict::Forward(body(5, 0))
+    );
     r.on_pause();
-    assert_eq!(r.agent_audio(&body(6, 0), 0), Outcome::Drop);
+    assert_eq!(r.agent_audio(&body(6, 0), 0), AudioVerdict::Drop);
     assert_eq!(r.take_dropped(), 0);
 }
 
@@ -90,20 +96,20 @@ fn forward_clears_the_reserved_flag_bits() {
     let mut r = on();
     assert_eq!(
         r.agent_audio(&body(1, 0xFF), 0),
-        Outcome::Forward(body(1, 1))
+        AudioVerdict::Forward(body(1, 1))
     );
 }
 
 #[test]
 fn a_refused_body_is_fatal() {
     let mut r = AudioRelay::new(false);
-    assert_eq!(r.agent_audio(&[], 0), Outcome::Fatal("audio"));
+    assert_eq!(r.agent_audio(&[], 0), AudioVerdict::Fatal("audio"));
     let mut b = body(1, 0);
     b[16] = 2;
-    assert_eq!(r.agent_audio(&b, 0), Outcome::Fatal("audio"));
+    assert_eq!(r.agent_audio(&b, 0), AudioVerdict::Fatal("audio"));
     assert_eq!(
         r.agent_audio(&body(1, 0)[..AUDIO_HEADER], 0),
-        Outcome::Fatal("audio")
+        AudioVerdict::Fatal("audio")
     );
 }
 
@@ -111,19 +117,37 @@ fn a_refused_body_is_fatal() {
 fn an_equal_or_lower_seq_is_fatal_even_while_off() {
     let mut r = AudioRelay::new(true);
     r.set_agent(true);
-    assert_eq!(r.agent_audio(&body(5, 0), 0), Outcome::Drop);
-    assert_eq!(r.agent_audio(&body(5, 0), 0), Outcome::Fatal("audio_seq"));
-    assert_eq!(r.agent_audio(&body(4, 0), 0), Outcome::Fatal("audio_seq"));
+    assert_eq!(r.agent_audio(&body(5, 0), 0), AudioVerdict::Drop);
+    assert_eq!(
+        r.agent_audio(&body(5, 0), 0),
+        AudioVerdict::Fatal("audio_seq")
+    );
+    assert_eq!(
+        r.agent_audio(&body(4, 0), 0),
+        AudioVerdict::Fatal("audio_seq")
+    );
     // Kept across epochs.
     r.on_start();
     r.client_request(true);
-    assert_eq!(r.agent_audio(&body(3, 0), 0), Outcome::Fatal("audio_seq"));
-    assert_eq!(r.agent_audio(&body(9, 0), 0), Outcome::Forward(body(9, 0)));
+    assert_eq!(
+        r.agent_audio(&body(3, 0), 0),
+        AudioVerdict::Fatal("audio_seq")
+    );
+    assert_eq!(
+        r.agent_audio(&body(9, 0), 0),
+        AudioVerdict::Forward(body(9, 0))
+    );
     r.on_pause();
-    assert_eq!(r.agent_audio(&body(9, 0), 0), Outcome::Fatal("audio_seq"));
+    assert_eq!(
+        r.agent_audio(&body(9, 0), 0),
+        AudioVerdict::Fatal("audio_seq")
+    );
     let mut d = AudioRelay::new(false);
-    assert_eq!(d.agent_audio(&body(0, 0), 0), Outcome::Drop);
-    assert_eq!(d.agent_audio(&body(0, 0), 0), Outcome::Fatal("audio_seq"));
+    assert_eq!(d.agent_audio(&body(0, 0), 0), AudioVerdict::Drop);
+    assert_eq!(
+        d.agent_audio(&body(0, 0), 0),
+        AudioVerdict::Fatal("audio_seq")
+    );
 }
 
 #[test]
@@ -133,16 +157,22 @@ fn the_101st_packet_in_a_second_drops() {
     for i in 0..AUDIO_PER_SECOND as u64 {
         assert!(matches!(
             r.agent_audio(&body(i + 1, 0), t0 + i * 9_000),
-            Outcome::Forward(_)
+            AudioVerdict::Forward(_)
         ));
     }
-    assert_eq!(r.agent_audio(&body(101, 0), t0 + 999_999), Outcome::Drop);
-    assert_eq!(r.agent_audio(&body(102, 0), t0 + 999_999), Outcome::Drop);
+    assert_eq!(
+        r.agent_audio(&body(101, 0), t0 + 999_999),
+        AudioVerdict::Drop
+    );
+    assert_eq!(
+        r.agent_audio(&body(102, 0), t0 + 999_999),
+        AudioVerdict::Drop
+    );
     assert_eq!(r.take_dropped(), 2);
     assert_eq!(r.take_dropped(), 0);
     assert_eq!(
         r.agent_audio(&body(103, 0), t0 + SECOND_US),
-        Outcome::Forward(body(103, 0))
+        AudioVerdict::Forward(body(103, 0))
     );
 }
 
@@ -155,7 +185,7 @@ fn disabled_never_forwards_and_never_returns_a_request() {
     assert_eq!(r.client_request(false), None);
     assert_eq!(r.client_request(true), None);
     for i in 1..=200 {
-        assert_eq!(r.agent_audio(&body(i, 0), 0), Outcome::Drop);
+        assert_eq!(r.agent_audio(&body(i, 0), 0), AudioVerdict::Drop);
     }
     assert_eq!(r.take_dropped(), 0);
 }
@@ -168,21 +198,21 @@ fn stat_for_each_state() {
     assert_eq!(r.stat(), AudioStat::Off);
     assert_eq!(
         r.agent_state(&[1], 0),
-        StateOutcome::Keep(AudioState::Capturing)
+        StateVerdict::Keep(AudioState::Capturing)
     );
     assert_eq!(r.stat(), AudioStat::Off);
     r.client_request(true);
     assert_eq!(r.stat(), AudioStat::On);
     assert_eq!(
         r.agent_state(&[0], 1),
-        StateOutcome::Keep(AudioState::NoSource)
+        StateVerdict::Keep(AudioState::NoSource)
     );
     assert_eq!(r.stat(), AudioStat::None);
-    assert_eq!(r.agent_state(&[2], 2), StateOutcome::Keep(AudioState::Shed));
+    assert_eq!(r.agent_state(&[2], 2), StateVerdict::Keep(AudioState::Shed));
     assert_eq!(r.stat(), AudioStat::Shed);
     assert_eq!(
         r.agent_state(&[1], 3),
-        StateOutcome::Keep(AudioState::Capturing)
+        StateVerdict::Keep(AudioState::Capturing)
     );
     assert_eq!(r.stat(), AudioStat::On);
     r.client_request(false);
@@ -211,14 +241,14 @@ fn the_11th_state_in_a_second_drops() {
     for i in 0..STATE_PER_SECOND as u64 - 1 {
         assert_eq!(
             r.agent_state(&[1], t0 + i),
-            StateOutcome::Keep(AudioState::Capturing)
+            StateVerdict::Keep(AudioState::Capturing)
         );
     }
     assert_eq!(
         r.agent_state(&[2], t0 + 500_000),
-        StateOutcome::Keep(AudioState::Shed)
+        StateVerdict::Keep(AudioState::Shed)
     );
-    assert_eq!(r.agent_state(&[0], t0 + 999_999), StateOutcome::Drop);
+    assert_eq!(r.agent_state(&[0], t0 + 999_999), StateVerdict::Drop);
     assert_eq!(r.stat(), AudioStat::Shed);
     // Not counted: `audio_drops` counts `audio` packets alone.
     for i in 1..=AUDIO_PER_SECOND as u64 + 1 {
@@ -227,7 +257,7 @@ fn the_11th_state_in_a_second_drops() {
     assert_eq!(r.take_dropped(), 1);
     assert_eq!(
         r.agent_state(&[0], t0 + SECOND_US),
-        StateOutcome::Keep(AudioState::NoSource)
+        StateVerdict::Keep(AudioState::NoSource)
     );
     assert_eq!(r.stat(), AudioStat::None);
 }
@@ -236,7 +266,10 @@ fn the_11th_state_in_a_second_drops() {
 fn drop_n(r: &mut AudioRelay, seq: u64, n: u64, now_us: u64) -> u64 {
     for i in 0..AUDIO_PER_SECOND as u64 + n {
         let out = r.agent_audio(&body(seq + i, 0), now_us);
-        assert_eq!(matches!(out, Outcome::Drop), i >= AUDIO_PER_SECOND as u64);
+        assert_eq!(
+            matches!(out, AudioVerdict::Drop),
+            i >= AUDIO_PER_SECOND as u64
+        );
     }
     seq + AUDIO_PER_SECOND as u64 + n
 }
@@ -278,12 +311,12 @@ fn early_packets_take_no_place_in_the_rate() {
     let mut r = on();
     let t0 = 3_000_000;
     for i in 0..200 {
-        assert_eq!(r.agent_audio_early(&body(i + 1, 0)), Outcome::Drop);
+        assert_eq!(r.agent_audio_early(&body(i + 1, 0)), AudioVerdict::Drop);
     }
     for i in 0..AUDIO_PER_SECOND as u64 {
         assert_eq!(
             r.agent_audio(&body(201 + i, 0), t0 + i),
-            Outcome::Forward(body(201 + i, 0))
+            AudioVerdict::Forward(body(201 + i, 0))
         );
     }
     assert_eq!(r.take_dropped(), 0);
@@ -293,40 +326,46 @@ fn early_packets_take_no_place_in_the_rate() {
 #[test]
 fn an_early_packet_gets_a4s_checks() {
     let mut r = on();
-    assert_eq!(r.agent_audio_early(&body(5, 0)), Outcome::Drop);
+    assert_eq!(r.agent_audio_early(&body(5, 0)), AudioVerdict::Drop);
     assert_eq!(
         r.agent_audio_early(&body(5, 0)),
-        Outcome::Fatal("audio_seq")
+        AudioVerdict::Fatal("audio_seq")
     );
     assert_eq!(
         r.agent_audio_early(&body(4, 0)),
-        Outcome::Fatal("audio_seq")
+        AudioVerdict::Fatal("audio_seq")
     );
-    assert_eq!(r.agent_audio_early(&[]), Outcome::Fatal("audio"));
+    assert_eq!(r.agent_audio_early(&[]), AudioVerdict::Fatal("audio"));
     // `last_seq` is kept: the early 5 stays seen.
-    assert_eq!(r.agent_audio(&body(5, 0), 0), Outcome::Fatal("audio_seq"));
-    assert_eq!(r.agent_audio(&body(6, 0), 0), Outcome::Forward(body(6, 0)));
+    assert_eq!(
+        r.agent_audio(&body(5, 0), 0),
+        AudioVerdict::Fatal("audio_seq")
+    );
+    assert_eq!(
+        r.agent_audio(&body(6, 0), 0),
+        AudioVerdict::Forward(body(6, 0))
+    );
     assert_eq!(
         r.agent_audio_early(&body(6, 0)),
-        Outcome::Fatal("audio_seq")
+        AudioVerdict::Fatal("audio_seq")
     );
 }
 
 #[test]
 fn a_bad_state_is_fatal() {
     let mut r = on();
-    assert_eq!(r.agent_state(&[3], 0), StateOutcome::Fatal("audio_state"));
-    assert_eq!(r.agent_state(&[], 0), StateOutcome::Fatal("audio_state"));
+    assert_eq!(r.agent_state(&[3], 0), StateVerdict::Fatal("audio_state"));
+    assert_eq!(r.agent_state(&[], 0), StateVerdict::Fatal("audio_state"));
     assert_eq!(
         r.agent_state(&[1, 0], 0),
-        StateOutcome::Fatal("audio_state")
+        StateVerdict::Fatal("audio_state")
     );
     assert_eq!(r.stat(), AudioStat::On);
     // Fatal even past the rate.
     for _ in 0..20 {
         r.agent_state(&[1], 0);
     }
-    assert_eq!(r.agent_state(&[3], 0), StateOutcome::Fatal("audio_state"));
+    assert_eq!(r.agent_state(&[3], 0), StateVerdict::Fatal("audio_state"));
 }
 
 #[test]
@@ -415,7 +454,7 @@ proptest! {
                 }
                 Event::Audio { body, dt } => {
                     now += dt;
-                    if let Outcome::Forward(f) = r.agent_audio(&body, now) {
+                    if let AudioVerdict::Forward(f) = r.agent_audio(&body, now) {
                         prop_assert!(enabled && epoch && wish && can);
                         let a = Audio::decode(&f).unwrap();
                         prop_assert_eq!(f[AUDIO_HEADER - 1] & !1, 0);
@@ -426,7 +465,7 @@ proptest! {
                     now += dt;
                     let out = r.agent_state(&body, now);
                     prop_assert_eq!(
-                        matches!(out, StateOutcome::Fatal(_)),
+                        matches!(out, StateVerdict::Fatal(_)),
                         AudioState::decode(&body).is_err()
                     );
                 }

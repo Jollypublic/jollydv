@@ -15,6 +15,9 @@ use sha2::{Digest, Sha256};
 use crate::control::Control;
 use crate::file_name;
 use crate::file_quota::Quota;
+use crate::line_throttle::LineThrottle;
+use crate::message_type;
+use crate::rate_window::RateWindow;
 
 use crate::file::{
     ACK_EVERY, BAD_HASH, BAD_NAME, BUSY, CANCELLED, CHUNK, DENIED, EXISTS, FileAccept, FileCancel,
@@ -40,57 +43,6 @@ pub const IGNORED_PER_SECOND: u32 = 100;
 /// A second's cap on the agent's file messages other than chunks and the upload's
 /// acks advancing ≥ 262144 bytes or to all the bytes sent; over it, dropped and counted.
 pub const AGENT_PER_SECOND: u32 = 200;
-
-/// A fixed one-second window of counted messages: its start and the count in it.
-#[derive(Debug, Default)]
-struct Rate(Option<(Instant, u32)>);
-
-impl Rate {
-    /// Counts one message at `now`; true when it is over `cap` in its second.
-    fn over(&mut self, now: Instant, cap: u32) -> bool {
-        self.over_in(now, cap, Duration::from_secs(1))
-    }
-
-    /// As [`Rate::over`], in a window `len` long from its first message.
-    fn over_in(&mut self, now: Instant, cap: u32, len: Duration) -> bool {
-        if self
-            .0
-            .is_some_and(|(t, _)| now.saturating_duration_since(t) >= len)
-        {
-            self.0 = None;
-        }
-        let (_, n) = self.0.get_or_insert((now, 0));
-        *n = n.saturating_add(1);
-        *n > cap
-    }
-}
-
-/// A count written as one audit line at most once every `SUMMARY_EVERY`.
-#[derive(Debug, Default)]
-struct Tally {
-    n: u64,
-    /// When the last line was written.
-    last: Option<Instant>,
-}
-
-impl Tally {
-    fn add(&mut self) {
-        self.n = self.n.saturating_add(1);
-    }
-
-    /// The count, taken, when it is non-zero and the line is due at `now` (or `now_anyway`).
-    fn take(&mut self, now: Instant, now_anyway: bool) -> Option<u64> {
-        let due = now_anyway
-            || self
-                .last
-                .is_none_or(|t| now.saturating_duration_since(t) >= SUMMARY_EVERY);
-        if self.n == 0 || !due {
-            return None;
-        }
-        self.last = Some(now);
-        Some(std::mem::take(&mut self.n))
-    }
-}
 
 /// The outcome of a transfer that ended with its receipt (the audit line's `outcome=done`).
 pub const DONE: &str = "done";
@@ -478,12 +430,8 @@ impl Transfer {
     }
 }
 
-/// The file-channel message types (protocol §2).
-pub const FILE_OFFER: u16 = 0x0500;
-pub const FILE_ACCEPT: u16 = 0x0501;
-pub const FILE_CHUNK: u16 = 0x0502;
-pub const FILE_DONE: u16 = 0x0503;
-pub const FILE_CANCEL: u16 = 0x0504;
+// The old paths of the file-channel message types, kept for their users.
+pub use crate::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
 
 /// What jdvd does with one file message; [`FileRelay`] returns them in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -517,11 +465,11 @@ enum Body {
 impl Body {
     fn decode(ty: u16, body: &[u8]) -> Option<Body> {
         match ty {
-            FILE_OFFER => FileOffer::decode(body).ok().map(Body::Offer),
-            FILE_ACCEPT => FileAccept::decode(body).ok().map(Body::Accept),
-            FILE_CHUNK => FileChunk::decode(body).ok().map(Body::Chunk),
-            FILE_DONE => FileDone::decode(body).ok().map(Body::Done),
-            FILE_CANCEL => FileCancel::decode(body).ok().map(Body::Cancel),
+            message_type::FILE_OFFER => FileOffer::decode(body).ok().map(Body::Offer),
+            message_type::FILE_ACCEPT => FileAccept::decode(body).ok().map(Body::Accept),
+            message_type::FILE_CHUNK => FileChunk::decode(body).ok().map(Body::Chunk),
+            message_type::FILE_DONE => FileDone::decode(body).ok().map(Body::Done),
+            message_type::FILE_CANCEL => FileCancel::decode(body).ok().map(Body::Cancel),
             _ => None,
         }
     }
@@ -567,18 +515,18 @@ pub struct FileRelay {
     /// The download in flight, from the client's accept of a live offer: one at a time.
     download: Option<Transfer>,
     /// Agent file messages dropped since their last [`Action::Summary`].
-    dropped: Tally,
+    dropped: LineThrottle<Instant>,
     /// The client's refused offers in the current window, and those past `RECORDED_REFUSALS` in it,
     /// folded since their last [`Action::Summary`].
-    refusals: Rate,
-    folded: Tally,
+    refusals: RateWindow<Instant>,
+    folded: LineThrottle<Instant>,
     /// The session's quota, handed from one attach's relay to the next.
     quota: Quota,
     /// The client's counted file messages, its ignored ones, and the agent's file messages
     /// other than chunks and the upload's acks advancing ≥ 262144 bytes or to all the bytes sent.
-    client_rate: Rate,
-    client_ignored: Rate,
-    agent_rate: Rate,
+    client_rate: RateWindow<Instant>,
+    client_ignored: RateWindow<Instant>,
+    agent_rate: RateWindow<Instant>,
 }
 
 impl FileRelay {
@@ -590,13 +538,13 @@ impl FileRelay {
             upload: None,
             offers: Vec::new(),
             download: None,
-            dropped: Tally::default(),
-            refusals: Rate::default(),
-            folded: Tally::default(),
+            dropped: LineThrottle::new(SUMMARY_EVERY),
+            refusals: RateWindow::with_length(RECORDED_REFUSALS, SUMMARY_EVERY),
+            folded: LineThrottle::new(SUMMARY_EVERY),
             quota: Quota::default(),
-            client_rate: Rate::default(),
-            client_ignored: Rate::default(),
-            agent_rate: Rate::default(),
+            client_rate: RateWindow::new(CLIENT_PER_SECOND),
+            client_ignored: RateWindow::new(IGNORED_PER_SECOND),
+            agent_rate: RateWindow::new(AGENT_PER_SECOND),
         }
     }
 
@@ -650,12 +598,12 @@ impl FileRelay {
         let id = t.id();
         self.withdraw(id);
         let mut rec = t.finish(reason, &self.session, &self.user, now);
-        if refused == Some(FILE_CHUNK) {
+        if refused == Some(message_type::FILE_CHUNK) {
             rec.relay_sha256 = None;
         }
         vec![
-            Action::ToClient(FILE_CANCEL, cancel_body(id, reason)),
-            Action::ToAgent(FILE_CANCEL, cancel_body(id, reason)),
+            Action::ToClient(message_type::FILE_CANCEL, cancel_body(id, reason)),
+            Action::ToAgent(message_type::FILE_CANCEL, cancel_body(id, reason)),
             Action::Record(rec),
         ]
     }
@@ -686,14 +634,17 @@ impl FileRelay {
             .flatten()
         {
             self.withdraw(t.id());
-            out.push(Action::ToClient(FILE_CANCEL, cancel_body(t.id(), IO)));
+            out.push(Action::ToClient(
+                message_type::FILE_CANCEL,
+                cancel_body(t.id(), IO),
+            ));
             out.push(Action::Record(t.finish(IO, &self.session, &self.user, now)));
         }
         let offers = std::mem::take(&mut self.offers);
         out.extend(
             offers
                 .iter()
-                .map(|o| Action::ToClient(FILE_CANCEL, cancel_body(o.id, GONE))),
+                .map(|o| Action::ToClient(message_type::FILE_CANCEL, cancel_body(o.id, GONE))),
         );
         out
     }
@@ -725,7 +676,7 @@ impl FileRelay {
             return self.drop_agent(now);
         }
         self.offers.push(o.clone());
-        vec![Action::ToClient(FILE_OFFER, o.encode())]
+        vec![Action::ToClient(message_type::FILE_OFFER, o.encode())]
     }
 
     /// Counts a dropped agent message, with the summary line at most once a minute.
@@ -739,7 +690,7 @@ impl FileRelay {
     /// The audit line for the agent's dropped messages, if there are any and a minute has passed since
     /// the last, or at once when `detached`.
     fn summary(&mut self, now: Instant, detached: bool) -> Option<Action> {
-        let n = self.dropped.take(now, detached)?;
+        let n = self.dropped.summary(now, detached)?;
         let line = format!("agent[{}]: {n} file messages dropped", self.session);
         Some(Action::Summary(line))
     }
@@ -747,7 +698,7 @@ impl FileRelay {
     /// The fold line for the client's refused offers past `RECORDED_REFUSALS` a minute, if there
     /// are any and a minute has passed since the last, or at once when `detached`.
     fn fold(&mut self, now: Instant, detached: bool) -> Option<Action> {
-        let n = self.folded.take(now, detached)?;
+        let n = self.folded.summary(now, detached)?;
         let line = format!("client[{}]: {n} refused file offers folded", self.session);
         Some(Action::Summary(line))
     }
@@ -755,7 +706,7 @@ impl FileRelay {
     /// A refused client offer's, or quota-refused client accept's, Record; past `RECORDED_REFUSALS` in
     /// its minute none, and it is folded.
     fn refusal(&mut self, mut t: Transfer, r: &'static str, now: Instant) -> Option<Action> {
-        if self.refusals.over_in(now, RECORDED_REFUSALS, SUMMARY_EVERY) {
+        if self.refusals.is_over_cap(now) {
             self.folded.add();
             return None;
         }
@@ -767,7 +718,7 @@ impl FileRelay {
     /// caller puts last, outside the fold.
     fn quota_refused(&mut self, id: u64, size: u64, now: Instant) -> (Action, Option<Action>) {
         let retry_s = self.quota.retry_s(now, size);
-        let cancel = Action::ToClient(FILE_CANCEL, quota_cancel(id, retry_s));
+        let cancel = Action::ToClient(message_type::FILE_CANCEL, quota_cancel(id, retry_s));
         let reached = self.quota.reached(now).then(|| {
             let (q, l) = (&self.quota, self.quota.limits());
             Action::Summary(format!(
@@ -803,11 +754,17 @@ impl FileRelay {
         };
         self.withdraw(a.id);
         let (client, reached) = if r == BUSY {
-            (Action::ToClient(FILE_CANCEL, cancel_body(a.id, r)), None)
+            (
+                Action::ToClient(message_type::FILE_CANCEL, cancel_body(a.id, r)),
+                None,
+            )
         } else {
             self.quota_refused(a.id, t.size(), now)
         };
-        let mut out = vec![client, Action::ToAgent(FILE_CANCEL, cancel_body(a.id, r))];
+        let mut out = vec![
+            client,
+            Action::ToAgent(message_type::FILE_CANCEL, cancel_body(a.id, r)),
+        ];
         if r == BUSY {
             out.push(Action::Record(t.finish(
                 BUSY,
@@ -838,7 +795,7 @@ impl FileRelay {
             Body::Cancel(c) if !from_client && self.live(c.id) => {
                 self.withdraw(c.id);
                 let body = cancel_body(c.id, reason(&c.reason));
-                vec![Action::ToClient(FILE_CANCEL, body)]
+                vec![Action::ToClient(message_type::FILE_CANCEL, body)]
             }
             _ => vec![Action::Ignored],
         }
@@ -852,7 +809,7 @@ impl FileRelay {
         };
         // The client acks only downloads.
         let exempt = matches!(m, Body::Chunk(_)) || self.full_ack(&m, false);
-        if !exempt && self.client_rate.over(now, CLIENT_PER_SECOND) {
+        if !exempt && self.client_rate.is_over_cap(now) {
             return vec![Action::BadMessage];
         }
         let out = match &mut m {
@@ -864,7 +821,7 @@ impl FileRelay {
             }
             _ => self.step(ty, &m, true, now),
         };
-        if out == [Action::Ignored] && self.client_ignored.over(now, IGNORED_PER_SECOND) {
+        if out == [Action::Ignored] && self.client_ignored.is_over_cap(now) {
             return vec![Action::BadMessage];
         }
         out
@@ -882,7 +839,7 @@ impl FileRelay {
             // counted. The agent acks only uploads.
             Body::Chunk(_) => {}
             _ if self.full_ack(&m, true) => {}
-            _ if self.agent_rate.over(now, AGENT_PER_SECOND) => return self.drop_agent(now),
+            _ if self.agent_rate.is_over_cap(now) => return self.drop_agent(now),
             _ => {}
         }
         match &mut m {
@@ -929,13 +886,16 @@ impl FileRelay {
             let (cancel, reached) = if r == QUOTA {
                 self.quota_refused(o.id, o.size, now)
             } else {
-                (Action::ToClient(FILE_CANCEL, cancel_body(o.id, r)), None)
+                (
+                    Action::ToClient(message_type::FILE_CANCEL, cancel_body(o.id, r)),
+                    None,
+                )
             };
             let rec = self.refusal(Transfer::new(o, now), r, now);
             return [cancel].into_iter().chain(rec).chain(reached).collect();
         }
         self.upload = Some(Transfer::new(o, now));
-        vec![Action::ToAgent(FILE_OFFER, o.encode())]
+        vec![Action::ToAgent(message_type::FILE_OFFER, o.encode())]
     }
 
     /// Passes `m` to the transfer it names, an upload (odd id, sent by the client) or a download (even
@@ -968,10 +928,13 @@ impl FileRelay {
             Verdict::Forward { .. } => (vec![to(ty, m.encode())], None),
             Verdict::Ignore => (vec![Action::Ignored], None),
             Verdict::Cancel(r) => {
-                let client = Action::ToClient(FILE_CANCEL, c(r));
-                (vec![client, Action::ToAgent(FILE_CANCEL, c(r))], Some(r))
+                let client = Action::ToClient(message_type::FILE_CANCEL, c(r));
+                (
+                    vec![client, Action::ToAgent(message_type::FILE_CANCEL, c(r))],
+                    Some(r),
+                )
             }
-            Verdict::Ended(r) => (vec![to(FILE_CANCEL, c(r))], Some(r)),
+            Verdict::Ended(r) => (vec![to(message_type::FILE_CANCEL, c(r))], Some(r)),
             Verdict::Done => (vec![to(ty, m.encode())], Some(DONE)),
         };
         if let Some(outcome) = ended {
