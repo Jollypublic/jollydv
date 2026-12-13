@@ -121,13 +121,14 @@ mod win32 {
 
     impl Trusted for Win32 {
         fn facts(&self, path: &Path) -> Result<DirFacts, u32> {
-            datadir::Win32.facts(path)
+            datadir::Win32DataDir.facts(path)
         }
 
         fn read(&self, path: &Path, max: u64) -> Result<(DirFacts, Vec<u8>), u32> {
             // Reading is all that is shared: a file another handle holds open for writing or delete fails with 32,
             // and none can be opened for either while this handle is open.
-            let (handle, facts) = datadir::Win32::opened(path, FILE_READ_DATA.0, FILE_SHARE_READ)?;
+            let (handle, facts) =
+                datadir::Win32DataDir::opened(path, FILE_READ_DATA.0, FILE_SHARE_READ)?;
             let (mut bytes, mut chunk) = (Vec::new(), vec![0; 65_536]);
             // Nothing is read from a reparse point or a directory: `judge` refuses these facts for a file.
             if facts.reparse_point || facts.directory {
@@ -196,7 +197,10 @@ mod win32 {
         fn tree(name: &str, users: Option<&str>) -> Tree {
             let name = format!("jdv-trusted-{name}-{}", std::process::id());
             let tree = Tree(std::env::temp_dir().join(name));
-            assert_eq!(datadir::Win32.create(&tree.0), Ok(datadir::Created::New));
+            assert_eq!(
+                datadir::Win32DataDir.create(&tree.0),
+                Ok(datadir::Created::New)
+            );
             if let Some(rights) = users {
                 let users = format!("*S-1-5-32-545:(OI)(CI){rights}");
                 system32("icacls.exe", &[], &tree.0, &["/grant", &users, "/Q"]);

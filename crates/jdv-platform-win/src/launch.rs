@@ -77,9 +77,10 @@ const INVALID: Code = Code::Win32(ERROR_INVALID_PARAMETER.0);
 
 /// The Win32 launcher. Each error carries a [`Failure`] naming its call, for `downcast`.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Win32;
+pub struct Win32Launch;
+pub use Win32Launch as Win32;
 
-impl Launch for Win32 {
+impl Launch for Win32Launch {
     fn launch(&self, spawn: &Spawn<'_>) -> io::Result<OwnedHandle> {
         // A NUL anywhere, or a quote in the program, which no command line can carry.
         let invalid = || fail("CreateProcessAsUserW", INVALID);
@@ -103,7 +104,7 @@ impl Launch for Win32 {
     }
 }
 
-impl Win32 {
+impl Win32Launch {
     /// [`Launch::agent`], with the token moved into `session`; `None`, the tests', leaves it in the caller's.
     fn start(session: Option<u32>, plan: &Plan, ends: Ends<'_>) -> io::Result<OwnedHandle> {
         let (process, thread, pid) = Self::suspended(session, plan, ends)?;
@@ -488,7 +489,7 @@ mod tests {
     use std::time::Duration;
     use std::{env, process, thread};
 
-    use super::{Ends, Inheritable, OwnedHandle, Unresumed, Win32, is_inheritable, raw};
+    use super::{Ends, Inheritable, OwnedHandle, Unresumed, Win32Launch, is_inheritable, raw};
     use crate::console_query::{ConsoleQuery, Win32Console};
     use crate::desktop::{self, Desktop};
     use crate::launch_plan::{self, Flag, Host, Pipes, Plan, WrongSession};
@@ -500,7 +501,7 @@ mod tests {
     /// this session, on this thread's desktop, changed by `edit`. No end may be inheritable once the launch is
     /// over, failed or not. Returns the child's exit code, what it wrote, the plan, and what it wrote to stderr.
     fn launch(edit: impl FnOnce(&mut Plan)) -> io::Result<(u32, String, Plan, String)> {
-        launch_by(edit, |plan, ends| Win32::start(None, plan, ends))
+        launch_by(edit, |plan, ends| Win32Launch::start(None, plan, ends))
     }
 
     /// [`launch`], with the launch itself left to `start`.
@@ -530,7 +531,7 @@ mod tests {
             launch_plan::plan(exe.to_str().unwrap(), pipes, session, &host, "", None).unwrap();
         let line = String::from_utf16(&plan.command_line).unwrap();
         plan.command_line = line.replacen(" --read", CHILD, 1).encode_utf16().collect();
-        let desktop = desktop::Win32.thread_name()?;
+        let desktop = desktop::Win32Desktop.thread_name()?;
         plan.desktop = desktop.encode_utf16().chain([0]).collect();
         edit(&mut plan);
         let pipes = [
@@ -662,7 +663,7 @@ mod tests {
         let (exit, written, _, _) = launch_by(
             |plan| plan.flags[3] = Flag::CreateNoWindow,
             |plan, ends| {
-                let (process, _thread, _pid) = Win32::suspended(None, plan, ends)?;
+                let (process, _thread, _pid) = Win32Launch::suspended(None, plan, ends)?;
                 // Suspended: running, it would have written its environment and exited by now.
                 assert_eq!(super::wait(&process, Duration::from_secs(2))?, None);
                 drop(Unresumed(&process));

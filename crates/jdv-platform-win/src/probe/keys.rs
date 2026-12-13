@@ -48,7 +48,7 @@ pub(super) fn keys(steps: &[Step]) -> Keyed {
         thread::sleep(STEP);
     }
     drop(reader);
-    let desktop = desktop::Win32.input_name();
+    let desktop = desktop::Win32Desktop.input_name();
     let desktop = desktop.map_err(|e| Failure::from_io("OpenInputDesktop", &e));
     Keyed {
         layout,
@@ -166,7 +166,7 @@ impl Drop for Reader {
 /// The reader's set-up: the input desktop with [`Rights::ALL`], then its message queue, which `AttachThreadInput`
 /// needs.
 fn attach() -> Result<(), Failure> {
-    let attached = desktop::Win32.attach_with(Rights::ALL);
+    let attached = desktop::Win32Desktop.attach_with(Rights::ALL);
     attached.map_err(|e| Failure::from_io("OpenInputDesktop", &e))?;
     let mut msg = MSG::default();
     // SAFETY: `msg` is a live MSG the call may write; `PM_NOREMOVE` leaves in the queue anything there, and the call

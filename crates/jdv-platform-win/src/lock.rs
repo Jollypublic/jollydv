@@ -10,7 +10,7 @@
 //! `Default` or 5 s have passed. PA-37: after the call from a thread on `Default`, never
 //! attached, the lock flag read locked with the Ctrl+Alt+Del screen and with a UAC prompt as the input desktop.
 //!
-//! The seam and its fake build on every target; only `Win32` is `cfg(windows)`. No test calls the real function,
+//! The seam and its fake build on every target; only `Win32Locker` is `cfg(windows)`. No test calls the real function,
 //! which would lock the runner's own session (the lock is checked on a Windows host).
 //!
 //! [`Confirm::on_reply`]: crate::lock_confirm::Confirm::on_reply
@@ -78,7 +78,7 @@ impl Locker for FakeLocker {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::{Win32Locker, Win32Locker as Win32};
 
 #[cfg(windows)]
 mod win32 {
@@ -91,9 +91,9 @@ mod win32 {
     ///
     /// [`LockWorkStation`]: windows::Win32::System::Shutdown::LockWorkStation
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32Locker;
 
-    impl Locker for Win32 {
+    impl Locker for Win32Locker {
         fn request(&self) -> (bool, u32) {
             // SAFETY: the call takes no argument; on a zero return the binding reads GetLastError at once.
             let called = unsafe { LockWorkStation() };

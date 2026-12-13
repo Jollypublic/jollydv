@@ -97,8 +97,8 @@ fn text(probe: &mut Parent, spawner: &mut Fake, argv: &str) -> (String, Summary)
         packets: 3,
         ..audio_probe::Read::default()
     });
-    let unsupported = audio_probe::Fake::unsupported();
-    let mut sound = audio_probe::Fake {
+    let unsupported = audio_probe::FakeAudioProbe::unsupported();
+    let mut sound = audio_probe::FakeAudioProbe {
         init: [Ok(mix); 2],
         read,
         ..unsupported

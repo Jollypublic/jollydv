@@ -27,7 +27,7 @@ pub(super) fn lock(wait: Duration) -> Locked {
         code: code_of(&e),
     });
     let mut read = || {
-        let desktop = desktop::Win32.input_name();
+        let desktop = desktop::Win32Desktop.input_name();
         let desktop = desktop.map_err(|e| Failure::from_io("OpenInputDesktop", &e));
         (desktop, flags())
     };

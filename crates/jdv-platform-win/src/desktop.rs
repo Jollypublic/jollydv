@@ -1,8 +1,8 @@
 //! Following the input desktop: Default, or Winlogon for logon, lock and UAC.
 //!
-//! The [`Desktop`] trait, the access rights it opens the input desktop with and its [`Fake`] build on every target;
-//! only `Win32`, its `windows` imports and its handle are `cfg(windows)`. It also holds the rights a following thread
-//! opens it with, [`FOLLOW_RIGHTS`], and [`Desktop::follow`].
+//! The [`Desktop`] trait, the access rights it opens the input desktop with and its [`FakeDesktop`] build on every
+//! target; only `Win32Desktop`, its `windows` imports and its handle are `cfg(windows)`. It also holds the rights a
+//! following thread opens it with, [`FOLLOW_RIGHTS`], and [`Desktop::follow`].
 
 use std::io;
 use std::sync::Mutex;
@@ -126,9 +126,9 @@ pub trait Desktop {
 }
 
 /// A desktop for tests, on every target: the names and the failures scripted, each attach's rights recorded. A
-/// scripted failure is carried in the `io::Error`, as `Win32`'s are.
+/// scripted failure is carried in the `io::Error`, as `Win32Desktop`'s are.
 #[derive(Debug)]
-pub struct Fake {
+pub struct FakeDesktop {
     /// The input desktop's name, or the failure that reading it (or opening it, for an attach) gives.
     pub input: Result<String, Failure>,
     /// `SetThreadDesktop`'s scripted failure; the thread then stays where it was.
@@ -144,7 +144,9 @@ pub struct Fake {
     pub closed: Mutex<Vec<usize>>,
 }
 
-impl Fake {
+pub use FakeDesktop as Fake;
+
+impl FakeDesktop {
     /// A thread on `thread` (`station\desktop`) while `input` receives input; no call fails.
     pub fn new(thread: &str, input: &str) -> Self {
         Self {
@@ -158,7 +160,7 @@ impl Fake {
     }
 }
 
-impl Desktop for Fake {
+impl Desktop for FakeDesktop {
     fn input_name(&self) -> io::Result<String> {
         self.input.clone().map_err(io::Error::other)
     }
@@ -192,16 +194,18 @@ impl Desktop for Fake {
 /// The Win32 desktop. Each error carries a [`Failure`] naming its call, for `downcast`.
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Win32;
+pub struct Win32Desktop;
+#[cfg(windows)]
+pub use Win32Desktop as Win32;
 
 #[cfg(windows)]
 thread_local! {
-    /// The desktop [`Win32::attach_with`] last attached this thread to, kept open while the thread is on it.
+    /// The desktop [`Win32Desktop::attach_with`] last attached this thread to, kept open while the thread is on it.
     static ATTACHED: Cell<Option<HDESK>> = const { Cell::new(None) };
 }
 
 #[cfg(windows)]
-impl Desktop for Win32 {
+impl Desktop for Win32Desktop {
     fn input_name(&self) -> io::Result<String> {
         let desktop = open_input(DESKTOP_READOBJECTS)?;
         let name = name(HANDLE(desktop.0));
@@ -235,11 +239,11 @@ impl Desktop for Win32 {
     }
 }
 
-/// The handle rule ([`Desktop::follow`]'s), kept here alone for `Win32` and [`Fake`]. `new` is the input desktop,
-/// just opened, and `set` names it and puts the thread on it (`SetThreadDesktop`). Only once `set` succeeded does
-/// `new` replace `owned` and the handle owned before get closed, since the thread has left it; a failure closes `new`
-/// alone and leaves `owned` as it was. `owned` only ever holds a handle an attach opened, never the thread's initial
-/// one, so that one is never closed.
+/// The handle rule ([`Desktop::follow`]'s), kept here alone for `Win32Desktop` and [`FakeDesktop`]. `new` is the input
+/// desktop, just opened, and `set` names it and puts the thread on it (`SetThreadDesktop`). Only once `set` succeeded
+/// does `new` replace `owned` and the handle owned before get closed, since the thread has left it; a failure closes
+/// `new` alone and leaves `owned` as it was. `owned` only ever holds a handle an attach opened, never the thread's
+/// initial one, so that one is never closed.
 fn hand_over<H: Copy>(
     owned: &mut Option<H>,
     new: H,
@@ -301,7 +305,7 @@ mod tests {
 
     #[test]
     fn the_fake_fails_set_thread_desktop_when_scripted() {
-        let mut fake = Fake::new(r"WinSta0\Default", "Winlogon");
+        let mut fake = FakeDesktop::new(r"WinSta0\Default", "Winlogon");
         fake.set_thread_desktop = Some(BUSY);
         let rights = Rights::READ_OBJECTS.with(Rights::SWITCH_DESKTOP);
         let refused = fake.attach_with(rights).unwrap_err();
@@ -320,7 +324,7 @@ mod tests {
 
     #[test]
     fn the_fake_gives_a_scripted_open_failure_and_stays_put() {
-        let mut fake = Fake::new(r"WinSta0\Default", "Default");
+        let mut fake = FakeDesktop::new(r"WinSta0\Default", "Default");
         let call = "OpenInputDesktop";
         let denied = Failure {
             call,
@@ -354,14 +358,14 @@ mod tests {
             list.into_iter().fold(Rights(0), Rights::with)
         );
         assert_eq!(FOLLOW_RIGHTS, Rights(0x01a1));
-        let fake = Fake::new(r"WinSta0\Default", "Winlogon");
+        let fake = FakeDesktop::new(r"WinSta0\Default", "Winlogon");
         assert_eq!(fake.follow().unwrap(), "Winlogon");
         assert_eq!(*fake.rights.lock().unwrap(), [FOLLOW_RIGHTS]);
     }
 
     #[test]
     fn a_refused_open_leaves_the_thread_where_it_was() {
-        let mut fake = Fake::new(r"WinSta0\Default", "Winlogon");
+        let mut fake = FakeDesktop::new(r"WinSta0\Default", "Winlogon");
         assert_eq!(fake.follow().unwrap(), "Winlogon");
         let denied = Failure {
             call: "OpenInputDesktop",
@@ -378,7 +382,7 @@ mod tests {
 
     #[test]
     fn a_refused_set_thread_desktop_closes_only_the_new_handle() {
-        let mut fake = Fake::new(r"WinSta0\Default", "Winlogon");
+        let mut fake = FakeDesktop::new(r"WinSta0\Default", "Winlogon");
         assert_eq!(fake.follow().unwrap(), "Winlogon");
         // The thread left its initial desktop, whose handle is never closed.
         assert!(fake.closed.lock().unwrap().is_empty());
@@ -449,7 +453,7 @@ mod win32_tests {
 
     #[test]
     fn the_thread_name_is_the_station_and_desktop() {
-        let (desktop, seen) = on_own_desktop("name", || Win32.thread_name().unwrap());
+        let (desktop, seen) = on_own_desktop("name", || Win32Desktop.thread_name().unwrap());
         let (station, own) = seen.split_once('\\').expect(r"station\desktop");
         assert!(!station.is_empty() && !station.contains('\\'), "{seen}");
         assert_eq!(own, desktop);
@@ -457,22 +461,24 @@ mod win32_tests {
 
     #[test]
     fn attach_on_the_current_desktop_changes_nothing() {
-        two_on_the_current_desktop(|| [Win32.attach_with(Rights::ALL), Win32.attach()]);
+        two_on_the_current_desktop(|| {
+            [Win32Desktop.attach_with(Rights::ALL), Win32Desktop.attach()]
+        });
     }
 
     #[test]
     fn follow_on_the_current_desktop_changes_nothing() {
-        two_on_the_current_desktop(|| [Win32.follow(), Win32.follow()]);
+        two_on_the_current_desktop(|| [Win32Desktop.follow(), Win32Desktop.follow()]);
     }
 
     /// Runs `attach`'s two attaches on a new thread, which starts on its initial desktop, and checks that they
     /// leave it there.
     fn two_on_the_current_desktop(attach: fn() -> [io::Result<String>; 2]) {
         let seen = thread::spawn(move || {
-            let before = Win32.thread_name().unwrap();
-            let input = Win32.input_name();
+            let before = Win32Desktop.thread_name().unwrap();
+            let input = Win32Desktop.input_name();
             let attached = attach();
-            (before, input, attached, Win32.thread_name().unwrap())
+            (before, input, attached, Win32Desktop.thread_name().unwrap())
         });
         let (before, input, attached, after) = seen.join().unwrap();
         assert_eq!(after, before);
@@ -495,8 +501,8 @@ mod win32_tests {
     #[test]
     fn the_thread_name_still_reads_after_two_follows() {
         let (desktop, (followed, after)) = on_own_desktop("follow", || {
-            let followed = [Win32.follow(), Win32.follow()];
-            (followed, Win32.thread_name())
+            let followed = [Win32Desktop.follow(), Win32Desktop.follow()];
+            (followed, Win32Desktop.thread_name())
         });
         let after = after.expect("the thread's desktop handle is open");
         if let [Err(e), Err(_)] = &followed {
@@ -530,9 +536,9 @@ mod win32_tests {
                 )
             }
             .expect("CreateWindowExW");
-            let input = Win32.input_name();
-            let refused = Win32.attach_with(Rights::ALL);
-            let after = Win32.thread_name().unwrap();
+            let input = Win32Desktop.input_name();
+            let refused = Win32Desktop.attach_with(Rights::ALL);
+            let after = Win32Desktop.thread_name().unwrap();
             // SAFETY: `window` is this thread's own and is destroyed once, here.
             let _ = unsafe { DestroyWindow(window) };
             (input, refused, after)

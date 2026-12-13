@@ -127,11 +127,11 @@ fn watch(
 /// first frame with an update ([`first_copy`]). A failure ends the attempt with the failed call.
 fn attempt((a, o): (usize, usize)) -> Attempt {
     let seam = |e: std::io::Error| Failure::from_io("OpenInputDesktop", &e);
-    let name = match desktop::Win32.input_name() {
+    let name = match desktop::Win32Desktop.input_name() {
         Ok(name) => name,
         Err(e) => return (None, Err(seam(e))),
     };
-    match desktop::Win32.attach_with(Rights::ALL) {
+    match desktop::Win32Desktop.attach_with(Rights::ALL) {
         Ok(now) => (Some(now), first_copy(a, o)),
         Err(e) => (Some(name), Err(seam(e))),
     }

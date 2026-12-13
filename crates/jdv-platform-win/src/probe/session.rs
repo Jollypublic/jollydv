@@ -64,7 +64,7 @@ impl Probe for Win32 {
             .map_err(failed("ProcessIdToSessionId"));
         // SAFETY: the call takes no argument and can't fail; 0xFFFFFFFF means no session is on the console.
         let console = unsafe { WTSGetActiveConsoleSessionId() };
-        let desk = desktop::Win32;
+        let desk = desktop::Win32Desktop;
         Ok(Identity {
             session,
             console: Ok((console != u32::MAX).then_some(console)),
@@ -75,11 +75,13 @@ impl Probe for Win32 {
     }
 
     fn attach(&mut self) -> Result<String, Failure> {
-        desktop::Win32.attach().map_err(seam("OpenInputDesktop"))
+        desktop::Win32Desktop
+            .attach()
+            .map_err(seam("OpenInputDesktop"))
     }
 
     fn attach_with(&mut self, rights: Rights) -> Result<String, Failure> {
-        desktop::Win32
+        desktop::Win32Desktop
             .attach_with(rights)
             .map_err(seam("OpenInputDesktop"))
     }

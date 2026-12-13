@@ -375,7 +375,7 @@ fn probe_main(args: &[String], out: &mut dyn Write) -> io::Result<u8> {
 #[cfg(windows)]
 fn windows(args: &Args, out: &mut dyn Write) -> io::Result<u8> {
     let mut probe = jdv_platform_win::probe::Win32::new();
-    let sound = &mut jdv_platform_win::audio_probe::Win32;
+    let sound = &mut jdv_platform_win::audio_probe::Win32AudioProbe;
     let Args::Child { read, write, .. } = *args else {
         let spawner = &mut relaunch::win32::Win32;
         let summary = relaunch::parent(&mut probe, sound, spawner, args, &nonce(), out);
@@ -401,7 +401,7 @@ fn windows(args: &Args, out: &mut dyn Write) -> io::Result<u8> {
 #[cfg(not(windows))]
 fn windows(args: &Args, out: &mut dyn Write) -> io::Result<u8> {
     let (probe, spawner) = (&mut run::Unsupported, &mut relaunch::Unsupported);
-    let sound = &mut jdv_platform_win::audio_probe::Fake::unsupported();
+    let sound = &mut jdv_platform_win::audio_probe::FakeAudioProbe::unsupported();
     Ok(relaunch::parent(probe, sound, spawner, args, &nonce(), out).exit_code())
 }
 

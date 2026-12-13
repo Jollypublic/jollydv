@@ -3,7 +3,7 @@
 //! The typed name can't say it: on a Windows host, `X\u` for an unknown `X`, and `FQDN\u`, log on to the local
 //! account `u`. The account's SID can. A local account's SID is the
 //! host's account-domain SID (`LsaQueryInformationPolicy`, `PolicyAccountDomainInformation`) followed by one more
-//! sub-authority, its RID. The `Domain` seam, its fake and [`is_local`] build on every target; only `Win32` is
+//! sub-authority, its RID. The `Domain` seam, its fake and [`is_local`] build on every target; only `Win32Domain` is
 //! `cfg(windows)`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -76,7 +76,7 @@ impl Domain for FakeDomain {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::{Win32Domain, Win32Domain as Win32};
 
 #[cfg(windows)]
 mod win32 {
@@ -97,9 +97,9 @@ mod win32 {
     /// [`LsaOpenPolicy`]: windows::Win32::Security::Authentication::Identity::LsaOpenPolicy
     /// [`LsaQueryInformationPolicy`]: windows::Win32::Security::Authentication::Identity::LsaQueryInformationPolicy
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32Domain;
 
-    impl Domain for Win32 {
+    impl Domain for Win32Domain {
         fn read(&self) -> Result<Vec<u8>, u32> {
             let attributes = LSA_OBJECT_ATTRIBUTES::default();
             let mut handle = LSA_HANDLE::default();
@@ -166,7 +166,7 @@ mod win32 {
         /// On any host (a hosted CI runner too) the account domain is an S-1-5-21 domain.
         #[test]
         fn the_host_has_an_account_domain() {
-            let domain = Win32.local_domain().expect("the account domain");
+            let domain = Win32Domain.local_domain().expect("the account domain");
             let b = domain.as_bytes();
             assert_eq!(&b[..2], &[1, 4], "S-1-5-21-a-b-c: {b:?}");
             assert_eq!(&b[2..12], &[0, 0, 0, 0, 0, 5, 21, 0, 0, 0]);

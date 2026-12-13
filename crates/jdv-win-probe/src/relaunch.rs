@@ -435,7 +435,7 @@ pub mod win32 {
                 desktop,
                 pipes,
             };
-            let launched = launch::Win32.launch(&spawn);
+            let launched = launch::Win32Launch.launch(&spawn);
             // The child holds its own copies now; with ours closed, its exit ends the read below.
             drop((their_read, their_write));
             let process = launched.map_err(|e| {
