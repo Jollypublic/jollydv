@@ -108,7 +108,10 @@ fn a_non_boolean_paste_from_the_client_is_bad() {
     let mut body = pasted(1, 0, true, 1);
     assert_eq!(body.pop(), Some(0xf5)); // `paste` is the last key; true -> integer 1
     body.push(0x01);
-    assert_eq!(go(cb, C, CLIPBOARD_DATA, &body), ClipboardVerdict::Body);
+    assert_eq!(
+        go(cb, C, CLIPBOARD_DATA, &body),
+        ClipboardVerdict::BadMessage
+    );
 }
 
 #[test]
@@ -136,11 +139,11 @@ fn parity_is_checked_first_odd_from_the_client_even_from_the_agent() {
     let (cb, now) = (&mut Clipboard::default(), Instant::now());
     assert_eq!(
         go(cb, C, CLIPBOARD_OFFER, &offer(2, 1)),
-        ClipboardVerdict::Bad
+        ClipboardVerdict::BadMessage
     );
     assert_eq!(
         go(cb, A, CLIPBOARD_OFFER, &offer(1, 1)),
-        ClipboardVerdict::Bad
+        ClipboardVerdict::Fatal(ChannelError::Clipboard)
     );
     ok(cb, C, CLIPBOARD_OFFER, &offer(1, 1));
     ok(cb, A, CLIPBOARD_OFFER, &offer(2, 1));
@@ -150,7 +153,7 @@ fn parity_is_checked_first_odd_from_the_client_even_from_the_agent() {
     }
     assert_eq!(
         cb.handle(A, now, true, CLIPBOARD_OFFER, &offer(3, 1)),
-        ClipboardVerdict::Bad
+        ClipboardVerdict::Fatal(ChannelError::Clipboard)
     );
 }
 
@@ -219,7 +222,7 @@ fn only_text_plain_is_relayed_and_bodies_are_re_encoded() {
         (CLIPBOARD_DATA, &[0xa0]),
         (0x0403, &[0xa0]),
     ] {
-        assert_eq!(go(cb, C, ty, body), ClipboardVerdict::Body);
+        assert_eq!(go(cb, C, ty, body), ClipboardVerdict::BadMessage);
     }
 }
 
@@ -297,11 +300,11 @@ fn the_agents_messages_outside_an_open_epoch_are_dropped_untouched() {
     // The fatal checks still apply.
     assert_eq!(
         cb.handle(A, now, false, CLIPBOARD_OFFER, &offer(3, 1)),
-        ClipboardVerdict::Bad
+        ClipboardVerdict::Fatal(ChannelError::Clipboard)
     );
     assert_eq!(
         cb.handle(A, now, false, CLIPBOARD_DATA, &[0xff]),
-        ClipboardVerdict::Body
+        ClipboardVerdict::Fatal(ChannelError::ClipboardBody)
     );
 }
 
@@ -321,7 +324,7 @@ fn the_rate_cap_per_direction_on_the_deadline() {
     assert!(matches!(out, ClipboardVerdict::Forward(_)));
     assert_eq!(
         cb.handle(C, now, true, CLIPBOARD_REQUEST, &req(2)),
-        ClipboardVerdict::Bad
+        ClipboardVerdict::BadMessage
     );
     assert_eq!(cb.next_deadline(), Some(now + WINDOW));
     cb.on_deadline(now + WINDOW);

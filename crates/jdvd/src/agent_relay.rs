@@ -34,7 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jdv_proto::audio::AudioRequest;
-use jdv_proto::audio_relay::{AudioRelay, Outcome, StateOutcome};
+use jdv_proto::audio_relay::{AudioRelay, AudioVerdict, StateVerdict};
 use jdv_proto::control::{self, AudioCodec, Layout, SessionKind};
 use jdv_proto::control::{Bye, Stats};
 use jdv_proto::control::{
@@ -54,9 +54,9 @@ use jdv_transport::slots::{SendVideo, SlotState};
 use jdv_transport::ws::CloseReason;
 use jdv_transport::{ServerConnection, Transport, TransportError};
 
-use crate::clipboard::{Clipboard, Out, Who};
+use crate::clipboard::{Clipboard, ClipboardVerdict, Who};
 use crate::control_rate::ControlRate;
-use crate::input::{self, InputGate, Verdict};
+use crate::input::{InputGate, InputVerdict};
 use crate::liveness::{AlivePacer, Answer, Liveness, SendStamped};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
@@ -998,10 +998,10 @@ impl AgentChannel {
                                         let _ = self.send(r).await;
                                     }
                                 }
-                                ty @ input::KEY..=input::TOUCH => {
+                                ty @ message_type::KEY..=message_type::TOUCH => {
                                     let now = Instant::now().into_std();
                                     match self.gate.check(now, ty, &m.body) {
-                                        Verdict::Forward(b) => {
+                                        InputVerdict::Forward(b) => {
                                             #[cfg(any(windows, test))]
                                             if !self.sas_forwards(ty, &b, now) {
                                                 continue;
@@ -1010,8 +1010,8 @@ impl AgentChannel {
                                             let _ = self.send(b).await;
                                         }
                                         // Before the first `layout` too: no monitor exists yet.
-                                        Verdict::Drop => {}
-                                        Verdict::BadMessage => {
+                                        InputVerdict::Drop => {}
+                                        InputVerdict::BadMessage => {
                                             bad_message(client, "malformed input or over its rate");
                                             return Ok(());
                                         }
@@ -1208,7 +1208,7 @@ impl AgentChannel {
     /// Whether a validated input event goes on to the agent: Ctrl+Alt+Del is the sequence's.
     #[cfg(any(windows, test))]
     fn sas_forwards(&mut self, ty: u16, b: &[u8], now: std::time::Instant) -> bool {
-        let sas = self.sas.as_mut().filter(|_| ty == input::KEY);
+        let sas = self.sas.as_mut().filter(|_| ty == message_type::KEY);
         sas.is_none_or(|sas| sas.on_key(b, now))
     }
 
@@ -1368,8 +1368,8 @@ impl AgentChannel {
     ) -> Result<(), ChannelError> {
         let (ty, open, now) = (m.ty.id, self.open.is_some(), Instant::now());
         match self.clip.handle(Who::Agent, now, open, ty, &m.body) {
-            Out::Forward(_) if !self.clip_on => {}
-            Out::Forward(b) => {
+            ClipboardVerdict::Forward(_) if !self.clip_on => {}
+            ClipboardVerdict::Forward(b) => {
                 let r = client.send(local_channel::encode_message(
                     ty,
                     channel::CLIPBOARD,
@@ -1386,9 +1386,10 @@ impl AgentChannel {
                 }
             }
             // A fault drops the agent's transfer, unlogged: the agent must not fill jdvd's log.
-            Out::Error(_) | Out::Drop => {}
-            Out::Body => return Err(ChannelError::ClipboardBody),
-            Out::Bad => return Err(ChannelError::Clipboard),
+            ClipboardVerdict::Error(_) | ClipboardVerdict::Drop => {}
+            ClipboardVerdict::Fatal(e) => return Err(e),
+            // Given only for the client's messages.
+            ClipboardVerdict::BadMessage => return Err(ChannelError::Clipboard),
         }
         Ok(())
     }
@@ -1405,8 +1406,8 @@ impl AgentChannel {
             .clip
             .handle(Who::Client, Instant::now(), true, ty, body)
         {
-            Out::Forward(_) | Out::Error(_) if !self.clip_on => {}
-            Out::Forward(b) => {
+            ClipboardVerdict::Forward(_) | ClipboardVerdict::Error(_) if !self.clip_on => {}
+            ClipboardVerdict::Forward(b) => {
                 let _ = self
                     .send(local_channel::encode_message(
                         ty,
@@ -1416,7 +1417,7 @@ impl AgentChannel {
                     ))
                     .await;
             }
-            Out::Error(code) => {
+            ClipboardVerdict::Error(code) => {
                 let e = ErrorMessage { code, detail: None };
                 let _ = client.send(encode_message(
                     channel::CONTROL,
@@ -1425,8 +1426,9 @@ impl AgentChannel {
                     &e.encode(),
                 ));
             }
-            Out::Drop => {}
-            Out::Body | Out::Bad => {
+            ClipboardVerdict::Drop => {}
+            // `Fatal` is given only for the agent's messages.
+            ClipboardVerdict::BadMessage | ClipboardVerdict::Fatal(_) => {
                 bad_message(client, "a bad clipboard message");
                 return false;
             }
@@ -1600,9 +1602,9 @@ impl AgentChannel {
             self.audio.agent_audio_early(&m.body)
         };
         match out {
-            Outcome::Fatal(why) => return Err(ChannelError::Audio(why)),
-            Outcome::Drop => {}
-            Outcome::Forward(b) => {
+            AudioVerdict::Fatal(why) => return Err(ChannelError::Audio(why)),
+            AudioVerdict::Drop => {}
+            AudioVerdict::Forward(b) => {
                 if client
                     .send(local_channel::encode_message(
                         message_type::AUDIO,
@@ -1623,12 +1625,12 @@ impl AgentChannel {
     /// latest; the session's first `no source` is logged.
     fn on_agent_audio_state(&mut self, m: &Msg) -> Result<(), ChannelError> {
         match self.audio.agent_state(&m.body, self.now_us()) {
-            StateOutcome::Fatal(why) => return Err(ChannelError::Audio(why)),
-            StateOutcome::Keep(AudioState::NoSource) if !self.no_source_logged => {
+            StateVerdict::Fatal(why) => return Err(ChannelError::Audio(why)),
+            StateVerdict::Forward(AudioState::NoSource) if !self.no_source_logged => {
                 self.no_source_logged = true;
                 log::info!(target: "jdv::audio", "[{}] audio: no source", self.session);
             }
-            StateOutcome::Keep(_) | StateOutcome::Drop => {}
+            StateVerdict::Forward(_) | StateVerdict::Drop => {}
         }
         Ok(())
     }
