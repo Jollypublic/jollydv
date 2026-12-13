@@ -25,6 +25,7 @@ spec/win32-contract.md docs,rust
 ROADMAP.md docs
 web/src/main.ts behaviour,rust,web
 web/index.html behaviour,rust,web
+web/src/protocol_constants.ts behaviour,rust,web
 tests/behaviour/clipboard.test.ts behaviour
 tests/behaviour/jdv.spec.ts behaviour
 tests/behaviour/selftest-client.sh behaviour

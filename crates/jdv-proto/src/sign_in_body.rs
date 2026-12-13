@@ -89,7 +89,7 @@ mod tests {
         format!(r#"{{"user":"{f}","password":"{f}"}}"#)
     }
 
-    /// Bodies the parser accepts; the fuzz smoke run's `login_body` seeds are the same.
+    /// Bodies the parser accepts; the fuzz smoke run's `sign_in_body` seeds are the same.
     fn seeds() -> Vec<Vec<u8>> {
         let mut v: Vec<Vec<u8>> = [PLAIN, ESC, PAIR].map(|s| s.as_bytes().to_vec()).into();
         v.push(long().into_bytes());
@@ -173,17 +173,17 @@ mod tests {
         assert_eq!(ok(PAIR), pair("😀", "😀"));
     }
 
-    /// The `login_body)` arm of `fuzz/smoke.sh`.
+    /// The `sign_in_body)` arm of `fuzz/smoke.sh`.
     fn smoke_login_arm() -> Vec<String> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/smoke.sh");
         let sh = std::fs::read_to_string(path).unwrap();
         let arm: Vec<String> = sh
             .lines()
-            .skip_while(|l| l.trim() != "login_body)")
+            .skip_while(|l| l.trim() != "sign_in_body)")
             .take_while(|l| l.trim() != ";;")
             .map(str::to_string)
             .collect();
-        assert!(!arm.is_empty(), "smoke.sh has no login_body arm");
+        assert!(!arm.is_empty(), "smoke.sh has no sign_in_body arm");
         arm
     }
 
@@ -214,7 +214,7 @@ mod tests {
     fn property_holds_on_seeds() {
         for s in seeds() {
             assert!(parse_creds(&s).is_some());
-            crate::fuzzing::login_body(&s);
+            crate::fuzzing::sign_in_body(&s);
         }
     }
 
@@ -237,7 +237,7 @@ mod tests {
             } else {
                 serde_json::json!({"user": u, "password": p}).to_string()
             };
-            crate::fuzzing::login_body(body.as_bytes());
+            crate::fuzzing::sign_in_body(body.as_bytes());
             let fits = u.len() <= MAX_FIELD && p.len() <= MAX_FIELD;
             proptest::prop_assert_eq!(ok(&body), fits.then(|| (u.clone(), p.clone())));
         }
@@ -252,7 +252,7 @@ mod tests {
             let mut s = seeds[i.index(seeds.len())].clone();
             let at = at.index(s.len());
             s[at] = b;
-            crate::fuzzing::login_body(&s);
+            crate::fuzzing::sign_in_body(&s);
         }
     }
 }

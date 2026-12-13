@@ -14,7 +14,9 @@ pub const MAX_DEPTH: usize = 4;
 /// Maximum entries in one array or map.
 pub const MAX_ITEMS: usize = 256;
 /// Maximum text string length in bytes.
-pub const MAX_TEXT: usize = 4096;
+pub const MAX_TEXT_BYTES: usize = 4096;
+// The old name, kept for its users.
+pub use self::MAX_TEXT_BYTES as MAX_TEXT;
 
 /// Why a body was rejected by the profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +33,7 @@ pub enum CborError {
     TooDeep,
     /// More than [`MAX_ITEMS`] entries in an array or map.
     TooManyItems,
-    /// Text longer than [`MAX_TEXT`] bytes.
+    /// Text longer than [`MAX_TEXT_BYTES`] bytes.
     TextTooLong,
     /// Text that is not valid UTF-8.
     BadUtf8,
@@ -107,7 +109,7 @@ fn item(bytes: &[u8], pos: &mut usize, depth: usize, norm: &mut Vec<u8>) -> Resu
             norm.extend_from_slice(b);
         }
         Header::Text(Some(len)) => {
-            if len > MAX_TEXT {
+            if len > MAX_TEXT_BYTES {
                 return Err(CborError::TextTooLong);
             }
             let b = take(bytes, pos, len)?;

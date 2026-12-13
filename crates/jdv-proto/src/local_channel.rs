@@ -5,7 +5,7 @@
 //! unknown ones. jdvd checks a header (channel/type pair, flags, length) before it reads or
 //! allocates a body.
 
-use crate::frame::{FLAG_CBOR, FrameError, HEADER_LEN, Header};
+use crate::frame::{FLAG_CBOR, FrameError, Header};
 
 /// Body limit of every local-only type except `layout_report` and `start` (§2).
 pub const LOCAL_LIMIT: u32 = 64;
@@ -16,7 +16,7 @@ const BULK: u32 = 32768 + 256;
 
 /// Which way a message travels on the local channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dir {
+pub enum LocalDirection {
     JdvdToAgent,
     AgentToJdvd,
 }
@@ -43,10 +43,37 @@ const fn e(id: u16, name: &'static str, channel: u8, cbor: bool, limit: u32) -> 
     }
 }
 
-/// `backpressure` keeps the spike's one-byte body.
-pub const BACKPRESSURE: u16 = 0x7F00;
-/// `keyframe_request`: `monitor_id` u16.
-pub const KEYFRAME_REQUEST: u16 = 0x7F04;
+/// The local channel's version, that the agent's `ready` carries in `proto` (§3). jdvd refuses an agent whose
+/// version differs.
+pub const PROTOCOL_VERSION: u64 = 1;
+
+/// The local channel's own message type numbers (§3), named as spec/local-channel.md names the type and used by
+/// path (`local_channel::message_type::START`). The client types it also carries are [`crate::message_type`]'s.
+pub mod message_type {
+    pub const BACKPRESSURE: u16 = 0x7F00;
+    pub const START: u16 = 0x7F01;
+    pub const PAUSE: u16 = 0x7F02;
+    pub const SHUTDOWN: u16 = 0x7F03;
+    pub const LOCAL_KEYFRAME_REQUEST: u16 = 0x7F04;
+    pub const RELAYED_FRAME_ACK: u16 = 0x7F05;
+    pub const TILE_DROPPED: u16 = 0x7F06;
+    pub const READY: u16 = 0x7F07;
+    pub const STARTED: u16 = 0x7F08;
+    pub const CLIENT_ALIVE: u16 = 0x7F0A;
+    pub const AUDIO_ON: u16 = 0x7F0B;
+    pub const LOCK: u16 = 0x7F0C;
+    pub const LAYOUT_REPORT: u16 = 0x7F10;
+    pub const CAPTURE_STATE: u16 = 0x7F11;
+    pub const AUDIO_STATE: u16 = 0x7F12;
+    pub const INPUT_DESKTOP: u16 = 0x7F13;
+    pub const LOCK_RESULT: u16 = 0x7F14;
+}
+
+// The old names, kept for their users.
+pub use self::{
+    LocalDirection as Dir, LocalKeyframeRequest as KeyframeRequest, ReportedMonitor as Monitor,
+};
+pub use message_type::{BACKPRESSURE, LOCAL_KEYFRAME_REQUEST as KEYFRAME_REQUEST};
 
 /// jdvd → agent (§3).
 pub const JDVD_TO_AGENT: &[LocalType] = &[
@@ -106,16 +133,16 @@ pub const AGENT_TO_JDVD: &[LocalType] = &[
 ];
 
 /// The table for one direction.
-pub fn table(dir: Dir) -> &'static [LocalType] {
+pub fn table(dir: LocalDirection) -> &'static [LocalType] {
     match dir {
-        Dir::JdvdToAgent => JDVD_TO_AGENT,
-        Dir::AgentToJdvd => AGENT_TO_JDVD,
+        LocalDirection::JdvdToAgent => JDVD_TO_AGENT,
+        LocalDirection::AgentToJdvd => AGENT_TO_JDVD,
     }
 }
 
 /// Checks a header received in direction `dir`: the type is in that direction's table, on its
 /// channel, with matching flags and a length within its limit. Every refusal is fatal (§2).
-pub fn validate_header(dir: Dir, h: &Header) -> Result<&'static LocalType, FrameError> {
+pub fn validate_header(dir: LocalDirection, h: &Header) -> Result<&'static LocalType, FrameError> {
     let t = table(dir)
         .iter()
         .find(|t| t.id == h.message_type)
@@ -131,7 +158,7 @@ pub fn validate_header(dir: Dir, h: &Header) -> Result<&'static LocalType, Frame
 }
 
 /// Validates one whole message (header plus body) and returns its table row.
-pub fn validate_message(dir: Dir, msg: &[u8]) -> Result<&'static LocalType, FrameError> {
+pub fn validate_message(dir: LocalDirection, msg: &[u8]) -> Result<&'static LocalType, FrameError> {
     let h = Header::decode(msg)?;
     let t = validate_header(dir, &h)?;
     h.check_ws_payload(msg.len())?;
@@ -140,61 +167,91 @@ pub fn validate_message(dir: Dir, msg: &[u8]) -> Result<&'static LocalType, Fram
 
 /// Builds a message: header then `body`.
 pub fn encode_message(id: u16, channel: u8, cbor: bool, body: &[u8]) -> Vec<u8> {
-    let h = Header {
-        channel,
-        message_type: id,
-        flags: if cbor { FLAG_CBOR } else { 0 },
-        length: body.len() as u32,
-    };
-    let mut v = Vec::with_capacity(HEADER_LEN + body.len());
-    v.extend_from_slice(&h.encode());
-    v.extend_from_slice(body);
-    v
+    crate::header::encode_message(channel, id, if cbor { FLAG_CBOR } else { 0 }, body)
 }
 
 // Typed bodies (§3). CBOR ones pass the strict profile, then a missing or wrongly typed key (even
-// `null`) is `CtlError::Shape`. `start`, `ready` and `started` are open (`* tstr => any`): other
+// `null`) is `ClosedMapError::Shape`. `start`, `ready` and `started` are open (`* tstr => any`): other
 // text keys are ignored whatever their value, and dropped on re-encode.
 
+use crate::closed_map::{ClosedMapError, Fields, V, encode as encode_map, field, t};
 pub use crate::control::AudioCodec;
-pub use crate::ctl::CtlError;
-use crate::ctl::{Fields, V, encode as encode_map, field, t};
-pub use crate::media::{Backpressure, BodyError, Codec, KeyframeRequest};
+// The old name of the error, kept for its users.
+pub use crate::closed_map::ClosedMapError as CtlError;
+use crate::media::Reader;
+pub use crate::media::{BodyError, Codec};
 
-/// protocol.md §4's `codec` names, in the order of the codec IDs (1, 2, 3) of §5.
-const CODEC_NAMES: [&str; 3] = ["h264", "vp9", "vp8"];
-
-fn codec_name(c: Codec) -> &'static str {
-    CODEC_NAMES[c as usize - 1]
+fn codec(v: V) -> Result<Codec, ClosedMapError> {
+    match v {
+        V::T(s) => Codec::try_from(s).map_err(|_| ClosedMapError::Shape),
+        _ => Err(ClosedMapError::Shape),
+    }
 }
 
-fn codec(v: V) -> Result<Codec, CtlError> {
-    let i = CODEC_NAMES
-        .iter()
-        .position(|n| matches!(&v, V::T(s) if s == n));
-    i.and_then(|i| Codec::from_u8(i as u8 + 1))
-        .ok_or(CtlError::Shape)
-}
-
-fn audio_codec(v: V) -> Result<AudioCodec, CtlError> {
+fn audio_codec(v: V) -> Result<AudioCodec, ClosedMapError> {
     match v {
         V::T(s) if s == "opus" => Ok(AudioCodec::Opus),
-        _ => Err(CtlError::Shape),
+        _ => Err(ClosedMapError::Shape),
     }
 }
 
 /// An integer that fits `T`; a value outside it is refused.
-fn int<T: TryFrom<i128>>(v: V) -> Result<T, CtlError> {
+fn int<T: TryFrom<i128>>(v: V) -> Result<T, ClosedMapError> {
     let n = match v {
         V::U(n) => i128::from(n),
         V::N(n) => -1 - i128::from(n),
-        _ => return Err(CtlError::Shape),
+        _ => return Err(ClosedMapError::Shape),
     };
-    T::try_from(n).map_err(|_| CtlError::Shape)
+    T::try_from(n).map_err(|_| ClosedMapError::Shape)
 }
 
 fn int_v(n: i32) -> V {
     u64::try_from(n).map_or_else(|_| V::N((!n).unsigned_abs().into()), V::U)
+}
+
+/// Local-only `local_keyframe_request` body (type 0x7F04): the monitor as a u16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalKeyframeRequest {
+    pub monitor_id: u16,
+}
+
+impl LocalKeyframeRequest {
+    pub fn encode(&self) -> [u8; 2] {
+        self.monitor_id.to_le_bytes()
+    }
+
+    pub fn decode(body: &[u8]) -> Result<LocalKeyframeRequest, BodyError> {
+        let mut r = Reader(body);
+        let k = LocalKeyframeRequest {
+            monitor_id: r.u16()?,
+        };
+        r.end()?;
+        Ok(k)
+    }
+}
+
+/// Local-only `backpressure` body (type 0x7F00): a u8 queue state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backpressure {
+    Drained = 0,
+    Full = 1,
+}
+
+impl Backpressure {
+    pub fn encode(&self) -> [u8; 1] {
+        [*self as u8]
+    }
+
+    pub fn decode(body: &[u8]) -> Result<Backpressure, BodyError> {
+        let mut r = Reader(body);
+        let s = match r.u8()? {
+            0 => Backpressure::Drained,
+            1 => Backpressure::Full,
+            _ => return Err(BodyError::BadValue),
+        };
+        r.end()?;
+        Ok(s)
+    }
 }
 
 /// `start` (jdvd → agent).
@@ -215,20 +272,20 @@ pub struct Start {
 }
 
 /// An optional bool key: absent is `None`, any other type is refused.
-fn opt_bool(f: &mut Fields, key: &str) -> Result<Option<bool>, CtlError> {
+fn opt_bool(f: &mut Fields, key: &str) -> Result<Option<bool>, ClosedMapError> {
     match f.take(key) {
         Err(_) => Ok(None),
         Ok(V::B(b)) => Ok(Some(b)),
-        Ok(_) => Err(CtlError::Shape),
+        Ok(_) => Err(ClosedMapError::Shape),
     }
 }
 
 /// An optional uint key: absent is `None`, any other type is refused.
-fn opt_uint(f: &mut Fields, key: &str) -> Result<Option<u64>, CtlError> {
+fn opt_uint(f: &mut Fields, key: &str) -> Result<Option<u64>, ClosedMapError> {
     match f.take(key) {
         Err(_) => Ok(None),
         Ok(V::U(n)) => Ok(Some(n)),
-        Ok(_) => Err(CtlError::Shape),
+        Ok(_) => Err(ClosedMapError::Shape),
     }
 }
 
@@ -236,7 +293,7 @@ impl Start {
     pub fn encode(&self) -> Vec<u8> {
         let mut m = vec![
             ("epoch", V::U(self.epoch)),
-            ("codec", t(codec_name(self.codec))),
+            ("codec", t(self.codec.name())),
             ("max_bitrate_bps", V::U(self.max_bitrate_bps)),
             ("max_fps", V::U(self.max_fps)),
         ];
@@ -249,7 +306,7 @@ impl Start {
         encode_map(m)
     }
 
-    pub fn decode(body: &[u8]) -> Result<Start, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<Start, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         Ok(Start {
             epoch: field!(f, "epoch", U),
@@ -350,7 +407,7 @@ pub const INPUT_DESKTOP_NAME_MAX: usize = 56;
 /// `input_desktop` (agent → jdvd, Windows host only, §1.2), a closed map: the
 /// input desktop's name, 1 to [`INPUT_DESKTOP_NAME_MAX`] bytes. The agent cuts a longer name
 /// before it encodes; an empty or longer name, a non-text name or any other key is
-/// `CtlError::Shape`. The name is not a lock state.
+/// `ClosedMapError::Shape`. The name is not a lock state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputDesktop {
     pub name: String,
@@ -361,11 +418,11 @@ impl InputDesktop {
         encode_map(vec![("name", t(&self.name))])
     }
 
-    pub fn decode(body: &[u8]) -> Result<InputDesktop, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<InputDesktop, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let name = field!(f, "name", T);
         if !(1..=INPUT_DESKTOP_NAME_MAX).contains(&name.len()) {
-            return Err(CtlError::Shape);
+            return Err(ClosedMapError::Shape);
         }
         f.done(InputDesktop { name })
     }
@@ -373,7 +430,7 @@ impl InputDesktop {
 
 /// `lock_result` (agent → jdvd, Windows host only, §1.2), a closed map written
 /// as `initiated`, `waited_ms`, then `code` when not initiated. A `code` with `initiated` true,
-/// none with false, a number over `u32::MAX` or any other key is `CtlError::Shape`. `Initiated`
+/// none with false, a number over `u32::MAX` or any other key is `ClosedMapError::Shape`. `Initiated`
 /// confirms no lock: the session's lock flag does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockResult {
@@ -396,7 +453,7 @@ impl LockResult {
         })
     }
 
-    pub fn decode(body: &[u8]) -> Result<LockResult, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<LockResult, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let initiated = field!(f, "initiated", B);
         let waited_ms = int(f.take("waited_ms")?)?;
@@ -444,7 +501,7 @@ impl CaptureReason {
 
 /// `capture_state` (agent → jdvd, Windows host only, §1.2), a closed map: `ok`, or `waiting`
 /// with a reason. A reason with `ok`, `waiting` without one, an unknown state, reason or key is
-/// `CtlError::Shape`.
+/// `ClosedMapError::Shape`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureState {
     Ok,
@@ -461,16 +518,16 @@ impl CaptureState {
         }
     }
 
-    pub fn decode(body: &[u8]) -> Result<CaptureState, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<CaptureState, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let s = match field!(f, "state", T).as_str() {
             "ok" => CaptureState::Ok,
             "waiting" => {
                 let r = field!(f, "reason", T);
                 let i = REASON_NAMES.iter().position(|n| *n == r);
-                CaptureState::Waiting(CaptureReason::ALL[i.ok_or(CtlError::Shape)?])
+                CaptureState::Waiting(CaptureReason::ALL[i.ok_or(ClosedMapError::Shape)?])
             }
-            _ => return Err(CtlError::Shape),
+            _ => return Err(ClosedMapError::Shape),
         };
         f.done(s)
     }
@@ -487,7 +544,7 @@ pub struct Ready {
 
 impl Ready {
     pub fn encode(&self) -> Vec<u8> {
-        let codecs = self.codecs.iter().map(|c| t(codec_name(*c))).collect();
+        let codecs = self.codecs.iter().map(|c| t(c.name())).collect();
         let mut m = vec![("proto", V::U(self.proto)), ("codecs", V::A(codecs))];
         if !self.audio.is_empty() {
             let a = self.audio.iter().map(|_| t("opus")).collect();
@@ -496,7 +553,7 @@ impl Ready {
         encode_map(m)
     }
 
-    pub fn decode(body: &[u8]) -> Result<Ready, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<Ready, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let proto = field!(f, "proto", U);
         let codecs = field!(f, "codecs", A).into_iter().map(codec);
@@ -504,7 +561,7 @@ impl Ready {
         let audio = match f.take("audio") {
             Err(_) => Vec::new(),
             Ok(V::A(a)) => a.into_iter().map(audio_codec).collect::<Result<_, _>>()?,
-            Ok(_) => return Err(CtlError::Shape),
+            Ok(_) => return Err(ClosedMapError::Shape),
         };
         Ok(Ready {
             proto,
@@ -525,7 +582,7 @@ impl Started {
         encode_map(vec![("epoch", V::U(self.epoch))])
     }
 
-    pub fn decode(body: &[u8]) -> Result<Started, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<Started, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let epoch = field!(f, "epoch", U);
         Ok(Started { epoch })
@@ -534,7 +591,7 @@ impl Started {
 
 /// One monitor of a `layout_report`. `scale` is encoded as a float64.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Monitor {
+pub struct ReportedMonitor {
     pub id: u16,
     pub w: u32,
     pub h: u32,
@@ -549,7 +606,7 @@ pub struct Monitor {
 /// 0.5..4. So a report with no monitors decodes here, and jdvd must refuse it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutReport {
-    pub monitors: Vec<Monitor>,
+    pub monitors: Vec<ReportedMonitor>,
 }
 
 impl LayoutReport {
@@ -567,11 +624,11 @@ impl LayoutReport {
         encode_map(vec![("monitors", V::A(rows.collect()))])
     }
 
-    pub fn decode(body: &[u8]) -> Result<LayoutReport, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<LayoutReport, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let rows = field!(f, "monitors", A).into_iter().map(|row| {
             let mut r = Fields::of(row)?;
-            let m = Monitor {
+            let m = ReportedMonitor {
                 id: int(r.take("id")?)?,
                 w: int(r.take("w")?)?,
                 h: int(r.take("h")?)?,
