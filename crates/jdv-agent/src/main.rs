@@ -340,7 +340,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
     /// One tick. Always drains the frame's damage; encodes only when there is something to send.
     fn step(&mut self, f: &CapturedFrame, now_us: u64) -> Result<Vec<Sent>, String> {
         self.carried
-            .extend(f.damage.iter().map(|r| region(r.x, r.y, r.w, r.h)));
+            .extend(f.damage.iter().map(geometry::region_from_damage));
         if self.carried.len() > MAX_REGIONS {
             self.carried.clear();
             self.carried_full = true;

@@ -2,6 +2,7 @@
 //!
 //! Pure logic: the caller supplies the frame, the damage and a monotonic clock (`Duration`), and
 //! sends what comes back. With the `tiles-off` feature everything goes to video (the baseline).
+use crate::geometry::pixel_rect_from_damage;
 use jdv_capture::DamageRect;
 use jdv_codec::lossless::{self, RefineScheduler};
 use jdv_codec::tiles::{PixelRect, TILE_EDGE_PX, classify_damage, tiles_for_damage};
@@ -134,7 +135,7 @@ impl Router {
         for _ in 0..limit {
             let t = loop {
                 match self.backlog.pop_front() {
-                    Some(t) if busy.iter().any(|b| overlaps(b, &t)) => waiting.push_back(t),
+                    Some(t) if busy.iter().any(|b| b.intersects(&t)) => waiting.push_back(t),
                     t => break t,
                 }
             };
@@ -191,18 +192,8 @@ impl Router {
     }
 }
 
-fn overlaps(a: &PixelRect, b: &PixelRect) -> bool {
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-}
-
 fn rects(damage: &[DamageRect]) -> Vec<PixelRect> {
-    let r = |r: &DamageRect| PixelRect {
-        x: r.x.into(),
-        y: r.y.into(),
-        w: r.w.into(),
-        h: r.h.into(),
-    };
-    damage.iter().map(r).collect()
+    damage.iter().map(pixel_rect_from_damage).collect()
 }
 
 /// Copy the tile's rows out of the frame and compress them; `None` if it falls outside the frame

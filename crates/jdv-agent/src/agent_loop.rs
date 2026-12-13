@@ -31,6 +31,7 @@ use crate::audio_gate::{self, Gate};
 use crate::bitrate_control::{self, BitrateController};
 use crate::clipboard_bridge::Link;
 use crate::file_bridge::{self, Cmd, Limiter};
+use crate::geometry::{damage_from_pixel_rect, pixel_rect_from_region};
 use crate::io::{self, Message};
 use crate::linux::cursor::CursorSource;
 use crate::linux::input::{self, Injector};
@@ -293,32 +294,10 @@ fn send<W: Write>(out: &mut W, id: u16, body: &[u8]) -> Result<(), String> {
     io::write_local(out, id, body).map_err(|e| e.to_string())
 }
 
-/// A tile's rectangle; it lies inside a frame whose sides are u16.
-fn capture_rect(t: &TileOut) -> DamageRect {
-    let r = t.rect;
-    DamageRect {
-        x: r.x as u16,
-        y: r.y as u16,
-        w: r.w as u16,
-        h: r.h as u16,
-    }
-}
-
-/// A video frame's region as a tile rectangle.
-fn tile_rect(r: &jdv_proto::media::Region) -> jdv_codec::tiles::PixelRect {
-    let u = u32::from;
-    jdv_codec::tiles::PixelRect {
-        x: u(r.x),
-        y: u(r.y),
-        w: u(r.w),
-        h: u(r.h),
-    }
-}
-
 /// One `tile` on monitor 0, citing the last frame sent (spec/local-channel.md §3); its body's
 /// length.
 fn write_tile<W: Write>(out: &mut W, frame_seq: u64, t: &TileOut) -> Result<u64, String> {
-    let r = capture_rect(t);
+    let r = damage_from_pixel_rect(&t.rect); // inside a frame, whose sides are u16
     let body = Tile {
         tile_seq: t.tile_seq,
         frame_seq,
@@ -898,7 +877,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             };
             let now = Duration::from_micros(now_us);
             let max_bytes = self.refine_credit as usize;
-            let busy: Vec<_> = p.in_flight_regions().map(tile_rect).collect();
+            let busy: Vec<_> = p.in_flight_regions().map(pixel_rect_from_region).collect();
             let tiles = self
                 .router
                 .refine(now, fr, REFINE_PER_TICK, max_bytes, &busy);
@@ -972,7 +951,10 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
                 }
             }
             _ => {
-                let rects: Vec<DamageRect> = tiles.iter().map(capture_rect).collect();
+                let rects: Vec<DamageRect> = tiles
+                    .iter()
+                    .map(|t| damage_from_pixel_rect(&t.rect))
+                    .collect();
                 self.router.note(now, fr, &rects);
             }
         }
