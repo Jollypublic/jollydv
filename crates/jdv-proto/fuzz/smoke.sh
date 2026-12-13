@@ -57,7 +57,7 @@ while IFS= read -r t; do
   artifacts="$tmp/artifacts/$t"
   mkdir -p "$corpus" "$artifacts"
   case "$t" in
-    client_frame | agent_to_jdvd) seed "$corpus" "$vectors"/header_*.hex ;;
+    client_header | agent_to_jdvd) seed "$corpus" "$vectors"/header_*.hex ;;
     # control_*.hex: control bodies whose CBOR is all printable (audio_request), kept as hex.
     cbor_profile) seed "$corpus" "$vectors"/control_*.cbor "$vectors"/control_*.hex ;;
     control_bodies)
@@ -89,7 +89,7 @@ while IFS= read -r t; do
       seed "$corpus" "$vectors"/local_*.cbor "$vectors"/local_*.hex
       : >"$corpus/local_client_alive"
       ;;
-    login_body)
+    sign_in_body)
       # Inline bodies, sign_in_body.rs's seeds(): plain, every one-letter escape, a \u surrogate pair
       # (U+1F600), and two 1024-byte fields.
       printf -v f '%1024s' ''

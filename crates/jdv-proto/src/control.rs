@@ -8,6 +8,9 @@ use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+// The old names, kept for their users.
+pub use self::{ClockSync as Clock, ErrorMessage as Error, LayoutMonitor as Monitor};
+
 /// Why a control body was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
@@ -57,17 +60,8 @@ pub enum Role {
     Viewer,
 }
 
-/// `codec = "h264" / "vp9" / "vp8"`. Read from a text string only, like [`Role`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase", try_from = "String")]
-pub enum Codec {
-    /// H.264.
-    H264,
-    /// VP9.
-    Vp9,
-    /// VP8.
-    Vp8,
-}
+// The one codec type, under its old path for its users.
+pub use crate::media::Codec;
 
 impl TryFrom<String> for Role {
     type Error = &'static str;
@@ -76,18 +70,6 @@ impl TryFrom<String> for Role {
             "owner" => Ok(Self::Owner),
             "viewer" => Ok(Self::Viewer),
             _ => Err("unknown role"),
-        }
-    }
-}
-
-impl TryFrom<String> for Codec {
-    type Error = &'static str;
-    fn try_from(s: String) -> Result<Self, Self::Error> {
-        match s.as_str() {
-            "h264" => Ok(Self::H264),
-            "vp9" => Ok(Self::Vp9),
-            "vp8" => Ok(Self::Vp8),
-            _ => Err("unknown codec"),
         }
     }
 }
@@ -354,7 +336,7 @@ impl TryFrom<String> for ErrorCode {
 
 /// `error` (0x000E, both directions).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Error {
+pub struct ErrorMessage {
     /// What went wrong.
     pub code: ErrorCode,
     /// Free text for people.
@@ -362,7 +344,7 @@ pub struct Error {
     #[serde(deserialize_with = "some")]
     pub detail: Option<String>,
 }
-impl Control for Error {}
+impl Control for ErrorMessage {}
 
 /// `bye` (0x000F, both directions). `reason` is one of "superseded", "logout", "idle", "expired",
 /// "shutdown", or any other text, so it is a plain string.
@@ -375,7 +357,7 @@ impl Control for Bye {}
 
 /// `clock` (0x0008, both directions): the server sends `seq` and `t1_us`, the client echoes them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Clock {
+pub struct ClockSync {
     /// Probe sequence number.
     pub seq: u64,
     /// Server send time, µs.
@@ -389,7 +371,7 @@ pub struct Clock {
     #[serde(deserialize_with = "some")]
     pub t3_us: Option<u64>,
 }
-impl Control for Clock {}
+impl Control for ClockSync {}
 
 /// `bstr`: a CBOR byte string only (serde would read a `Vec<u8>` from an array of integers too).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -424,7 +406,7 @@ fn some_float<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> 
 
 /// `monitor`: one entry of `layout.monitors`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Monitor {
+pub struct LayoutMonitor {
     pub id: u64,
     pub w: u64,
     pub h: u64,
@@ -437,7 +419,7 @@ pub struct Monitor {
 }
 
 /// `[* monitor]`: nested maps need their keys checked as text too, like [`ext_map`].
-fn monitors<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Monitor>, D::Error> {
+fn monitors<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<LayoutMonitor>, D::Error> {
     use ciborium::Value;
     use serde::de::Error;
     let Value::Array(a) = Value::deserialize(d)? else {
@@ -458,7 +440,7 @@ pub struct Layout {
     pub session: String,
     pub kind: SessionKind,
     #[serde(deserialize_with = "monitors")]
-    pub monitors: Vec<Monitor>,
+    pub monitors: Vec<LayoutMonitor>,
 }
 impl Control for Layout {}
 

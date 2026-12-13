@@ -16,7 +16,9 @@ use crate::cbor::{self, CborError};
 use ciborium_ll::{Decoder, Header};
 
 /// The longest name `unlock` carries, in bytes.
-pub const MAX_NAME: usize = 256;
+pub const MAX_ACCOUNT_NAME_BYTES: usize = 256;
+// The old name, kept for its users.
+pub use self::MAX_ACCOUNT_NAME_BYTES as MAX_NAME;
 
 /// Why a control-socket message was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,7 +230,9 @@ impl Request {
                 id: field!(f, "id", T),
             },
             "unlock" => match field!(f, "name", T) {
-                name if (1..=MAX_NAME).contains(&name.len()) => Request::Unlock { name },
+                name if (1..=MAX_ACCOUNT_NAME_BYTES).contains(&name.len()) => {
+                    Request::Unlock { name }
+                }
                 _ => return Err(CtlError::Shape),
             },
             _ => return Err(CtlError::Shape),

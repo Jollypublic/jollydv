@@ -18,8 +18,8 @@ test = false
 doc = false
 
 [[bin]]
-name = "client_frame"
-path = "fuzz_targets/client_frame.rs"
+name = "client_header"
+path = "fuzz_targets/client_header.rs"
 test = false
 doc = false
 
@@ -48,8 +48,8 @@ test = false
 doc = false
 
 [[bin]]
-name = "login_body"
-path = "fuzz_targets/login_body.rs"
+name = "sign_in_body"
+path = "fuzz_targets/sign_in_body.rs"
 test = false
 doc = false
 

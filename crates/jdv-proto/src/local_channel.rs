@@ -16,7 +16,7 @@ const BULK: u32 = 32768 + 256;
 
 /// Which way a message travels on the local channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dir {
+pub enum LocalDirection {
     JdvdToAgent,
     AgentToJdvd,
 }
@@ -69,7 +69,10 @@ pub mod message_type {
     pub const LOCK_RESULT: u16 = 0x7F14;
 }
 
-// The old names of two of them, kept for their users.
+// The old names, kept for their users.
+pub use self::{
+    LocalDirection as Dir, LocalKeyframeRequest as KeyframeRequest, ReportedMonitor as Monitor,
+};
 pub use message_type::{BACKPRESSURE, LOCAL_KEYFRAME_REQUEST as KEYFRAME_REQUEST};
 
 /// jdvd → agent (§3).
@@ -130,16 +133,16 @@ pub const AGENT_TO_JDVD: &[LocalType] = &[
 ];
 
 /// The table for one direction.
-pub fn table(dir: Dir) -> &'static [LocalType] {
+pub fn table(dir: LocalDirection) -> &'static [LocalType] {
     match dir {
-        Dir::JdvdToAgent => JDVD_TO_AGENT,
-        Dir::AgentToJdvd => AGENT_TO_JDVD,
+        LocalDirection::JdvdToAgent => JDVD_TO_AGENT,
+        LocalDirection::AgentToJdvd => AGENT_TO_JDVD,
     }
 }
 
 /// Checks a header received in direction `dir`: the type is in that direction's table, on its
 /// channel, with matching flags and a length within its limit. Every refusal is fatal (§2).
-pub fn validate_header(dir: Dir, h: &Header) -> Result<&'static LocalType, FrameError> {
+pub fn validate_header(dir: LocalDirection, h: &Header) -> Result<&'static LocalType, FrameError> {
     let t = table(dir)
         .iter()
         .find(|t| t.id == h.message_type)
@@ -155,7 +158,7 @@ pub fn validate_header(dir: Dir, h: &Header) -> Result<&'static LocalType, Frame
 }
 
 /// Validates one whole message (header plus body) and returns its table row.
-pub fn validate_message(dir: Dir, msg: &[u8]) -> Result<&'static LocalType, FrameError> {
+pub fn validate_message(dir: LocalDirection, msg: &[u8]) -> Result<&'static LocalType, FrameError> {
     let h = Header::decode(msg)?;
     let t = validate_header(dir, &h)?;
     h.check_ws_payload(msg.len())?;
@@ -183,21 +186,14 @@ pub fn encode_message(id: u16, channel: u8, cbor: bool, body: &[u8]) -> Vec<u8> 
 pub use crate::control::AudioCodec;
 pub use crate::ctl::CtlError;
 use crate::ctl::{Fields, V, encode as encode_map, field, t};
-pub use crate::media::{Backpressure, BodyError, Codec, KeyframeRequest};
-
-/// protocol.md §4's `codec` names, in the order of the codec IDs (1, 2, 3) of §5.
-const CODEC_NAMES: [&str; 3] = ["h264", "vp9", "vp8"];
-
-fn codec_name(c: Codec) -> &'static str {
-    CODEC_NAMES[c as usize - 1]
-}
+use crate::media::Reader;
+pub use crate::media::{BodyError, Codec};
 
 fn codec(v: V) -> Result<Codec, CtlError> {
-    let i = CODEC_NAMES
-        .iter()
-        .position(|n| matches!(&v, V::T(s) if s == n));
-    i.and_then(|i| Codec::from_u8(i as u8 + 1))
-        .ok_or(CtlError::Shape)
+    match v {
+        V::T(s) => Codec::try_from(s).map_err(|_| CtlError::Shape),
+        _ => Err(CtlError::Shape),
+    }
 }
 
 fn audio_codec(v: V) -> Result<AudioCodec, CtlError> {
@@ -219,6 +215,51 @@ fn int<T: TryFrom<i128>>(v: V) -> Result<T, CtlError> {
 
 fn int_v(n: i32) -> V {
     u64::try_from(n).map_or_else(|_| V::N((!n).unsigned_abs().into()), V::U)
+}
+
+/// Local-only `local_keyframe_request` body (type 0x7F04): the monitor as a u16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalKeyframeRequest {
+    pub monitor_id: u16,
+}
+
+impl LocalKeyframeRequest {
+    pub fn encode(&self) -> [u8; 2] {
+        self.monitor_id.to_le_bytes()
+    }
+
+    pub fn decode(body: &[u8]) -> Result<LocalKeyframeRequest, BodyError> {
+        let mut r = Reader(body);
+        let k = LocalKeyframeRequest {
+            monitor_id: r.u16()?,
+        };
+        r.end()?;
+        Ok(k)
+    }
+}
+
+/// Local-only `backpressure` body (type 0x7F00): a u8 queue state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backpressure {
+    Drained = 0,
+    Full = 1,
+}
+
+impl Backpressure {
+    pub fn encode(&self) -> [u8; 1] {
+        [*self as u8]
+    }
+
+    pub fn decode(body: &[u8]) -> Result<Backpressure, BodyError> {
+        let mut r = Reader(body);
+        let s = match r.u8()? {
+            0 => Backpressure::Drained,
+            1 => Backpressure::Full,
+            _ => return Err(BodyError::BadValue),
+        };
+        r.end()?;
+        Ok(s)
+    }
 }
 
 /// `start` (jdvd → agent).
@@ -260,7 +301,7 @@ impl Start {
     pub fn encode(&self) -> Vec<u8> {
         let mut m = vec![
             ("epoch", V::U(self.epoch)),
-            ("codec", t(codec_name(self.codec))),
+            ("codec", t(self.codec.name())),
             ("max_bitrate_bps", V::U(self.max_bitrate_bps)),
             ("max_fps", V::U(self.max_fps)),
         ];
@@ -511,7 +552,7 @@ pub struct Ready {
 
 impl Ready {
     pub fn encode(&self) -> Vec<u8> {
-        let codecs = self.codecs.iter().map(|c| t(codec_name(*c))).collect();
+        let codecs = self.codecs.iter().map(|c| t(c.name())).collect();
         let mut m = vec![("proto", V::U(self.proto)), ("codecs", V::A(codecs))];
         if !self.audio.is_empty() {
             let a = self.audio.iter().map(|_| t("opus")).collect();
@@ -558,7 +599,7 @@ impl Started {
 
 /// One monitor of a `layout_report`. `scale` is encoded as a float64.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Monitor {
+pub struct ReportedMonitor {
     pub id: u16,
     pub w: u32,
     pub h: u32,
@@ -573,7 +614,7 @@ pub struct Monitor {
 /// 0.5..4. So a report with no monitors decodes here, and jdvd must refuse it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutReport {
-    pub monitors: Vec<Monitor>,
+    pub monitors: Vec<ReportedMonitor>,
 }
 
 impl LayoutReport {
@@ -595,7 +636,7 @@ impl LayoutReport {
         let mut f = Fields::parse(body)?;
         let rows = field!(f, "monitors", A).into_iter().map(|row| {
             let mut r = Fields::of(row)?;
-            let m = Monitor {
+            let m = ReportedMonitor {
                 id: int(r.take("id")?)?,
                 w: int(r.take("w")?)?,
                 h: int(r.take("h")?)?,

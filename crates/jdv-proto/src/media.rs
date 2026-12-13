@@ -1,8 +1,10 @@
-//! Fixed binary bodies for `video_frame` and `frame_ack` (spec/protocol.md §5), plus the local channel's
-//! `local_keyframe_request` and `backpressure` bodies (spec/local-channel.md §3). Little endian.
+//! Fixed binary bodies for `video_frame` and `frame_ack` (spec/protocol.md §5). Little endian.
 
-// The old name of the local `backpressure` type, kept for its users.
+use serde::{Deserialize, Serialize};
+
+// The local channel's bodies and type, under their old paths for their users.
 pub use crate::local_channel::message_type::BACKPRESSURE as TYPE_BACKPRESSURE;
+pub use crate::local_channel::{Backpressure, LocalKeyframeRequest as KeyframeRequest};
 
 /// Why a body was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,22 +19,49 @@ pub enum BodyError {
     TooMany,
 }
 
-/// Codec IDs (§5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A video codec: §5's codec ID in the binary bodies, and §4's `codec = "h264" / "vp9" / "vp8"` in the CBOR ones,
+/// read from a text string only, like [`crate::control::Role`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", try_from = "String")]
 pub enum Codec {
+    /// H.264.
     H264 = 1,
+    /// VP9.
     Vp9 = 2,
+    /// VP8.
     Vp8 = 3,
 }
 
 impl Codec {
-    pub fn from_u8(v: u8) -> Option<Codec> {
-        match v {
-            1 => Some(Codec::H264),
-            2 => Some(Codec::Vp9),
-            3 => Some(Codec::Vp8),
-            _ => None,
+    /// The codec ID (§5).
+    pub fn id(self) -> u8 {
+        self as u8
+    }
+
+    /// The codec's name (§4).
+    pub fn name(self) -> &'static str {
+        match self {
+            Codec::H264 => "h264",
+            Codec::Vp9 => "vp9",
+            Codec::Vp8 => "vp8",
         }
+    }
+
+    /// The codec of an ID; `None` for any other value.
+    pub fn from_u8(v: u8) -> Option<Codec> {
+        [Codec::H264, Codec::Vp9, Codec::Vp8]
+            .into_iter()
+            .find(|c| c.id() == v)
+    }
+}
+
+impl TryFrom<String> for Codec {
+    type Error = &'static str;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        [Codec::H264, Codec::Vp9, Codec::Vp8]
+            .into_iter()
+            .find(|c| c.name() == s)
+            .ok_or("unknown codec")
     }
 }
 
@@ -101,7 +130,7 @@ impl VideoFrame<'_> {
         b.extend_from_slice(&self.frame_seq.to_le_bytes());
         b.extend_from_slice(&self.capture_us.to_le_bytes());
         b.extend_from_slice(&self.monitor_id.to_le_bytes());
-        b.push(self.codec as u8);
+        b.push(self.codec.id());
         b.push(u8::from(self.keyframe));
         b.extend_from_slice(&count.to_le_bytes());
         for r in &self.regions {
@@ -180,54 +209,30 @@ impl FrameAck {
     }
 }
 
-/// Local-only `local_keyframe_request` body (type 0x7F04): the monitor as a u16.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyframeRequest {
-    pub monitor_id: u16,
-}
-
-impl KeyframeRequest {
-    pub fn encode(&self) -> [u8; 2] {
-        self.monitor_id.to_le_bytes()
-    }
-
-    pub fn decode(body: &[u8]) -> Result<KeyframeRequest, BodyError> {
-        let mut r = Reader(body);
-        let k = KeyframeRequest {
-            monitor_id: r.u16()?,
-        };
-        r.end()?;
-        Ok(k)
-    }
-}
-
-/// Local-only `backpressure` body (type 0x7F00): a u8 queue state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backpressure {
-    Drained = 0,
-    Full = 1,
-}
-
-impl Backpressure {
-    pub fn encode(&self) -> [u8; 1] {
-        [*self as u8]
-    }
-
-    pub fn decode(body: &[u8]) -> Result<Backpressure, BodyError> {
-        let mut r = Reader(body);
-        let s = match r.u8()? {
-            0 => Backpressure::Drained,
-            1 => Backpressure::Full,
-            _ => return Err(BodyError::BadValue),
-        };
-        r.end()?;
-        Ok(s)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_codec_gives_what_each_old_conversion_gave() {
+        // Each codec, its ID (§5) and its name (§4), as the conversions that the one type replaces gave them.
+        for (c, id, name) in [
+            (Codec::H264, 1, "h264"),
+            (Codec::Vp9, 2, "vp9"),
+            (Codec::Vp8, 3, "vp8"),
+        ] {
+            assert_eq!((c.id(), c.name()), (id, name));
+            assert_eq!(Codec::from_u8(id), Some(c));
+            assert_eq!(Codec::try_from(name.to_string()), Ok(c));
+            let (mut cbor, mut text) = (Vec::new(), Vec::new());
+            ciborium::into_writer(&c, &mut cbor).unwrap();
+            ciborium::into_writer(name, &mut text).unwrap();
+            assert_eq!(cbor, text);
+        }
+        assert_eq!(Codec::from_u8(0), None);
+        assert_eq!(Codec::from_u8(4), None);
+        assert!(Codec::try_from("H264".to_string()).is_err());
+    }
 
     fn vector(s: &str) -> Vec<u8> {
         s.split_whitespace()

@@ -43,12 +43,12 @@ proptest! {
 fn agent_to_jdvd_reaches_its_accepted_path() {
     // `started` (epoch 1), from local.rs's golden vectors.
     let msg = decode_hex("00 08 7f 01 08 00 00 00 a1 65 65 70 6f 63 68 01");
-    assert!(validate_message(Dir::AgentToJdvd, &msg).is_ok());
+    assert!(validate_message(LocalDirection::AgentToJdvd, &msg).is_ok());
     agent_to_jdvd(&msg);
 }
 
 #[test]
-fn client_frame_reaches_its_accepted_path() {
+fn client_header_reaches_its_accepted_path() {
     // pointer_button: channel 3, type 0x0302, no flags, 4-byte body.
     let msg = decode_hex("03 02 03 00 04 00 00 00 01 02 03 04");
     let h = Header::decode(&msg).unwrap();
@@ -58,7 +58,7 @@ fn client_frame_reaches_its_accepted_path() {
             .is_some()
     );
     assert!(h.check_ws_payload(msg.len()).is_ok());
-    client_frame(&msg);
+    client_header(&msg);
 }
 
 #[test]
@@ -94,9 +94,9 @@ fn control_bodies_reach_every_fixed_point_path() {
     reaches::<Hello>("control_hello");
     reaches::<Welcome>("control_welcome");
     reaches::<SessionSelect>("control_session_select");
-    reaches::<Error>("control_error");
+    reaches::<ErrorMessage>("control_error");
     reaches::<Bye>("control_bye");
-    reaches::<Clock>("control_clock");
+    reaches::<ClockSync>("control_clock");
     reaches::<Layout>("control_layout");
     reaches::<Resize>("control_resize");
     reaches::<Stats>("control_stats");

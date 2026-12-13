@@ -1,24 +1,27 @@
 //! File-channel limits and the `file_offer` body.
 
 use crate::control::{Bstr, Control};
+use crate::file_name::MAX_FILE_NAME_BYTES;
 use serde::{Deserialize, Serialize};
 
 /// Largest file in bytes (1 GiB): a policy cap enforced by browser, jdvd and agent, not a schema rule.
-pub const MAX_FILE: u64 = 1_073_741_824;
+pub const MAX_FILE_BYTES: u64 = 1_073_741_824;
 /// Data bytes in every chunk but the last.
 pub const CHUNK: usize = 32_768;
 /// Bytes a sender may have beyond the last acknowledged offset.
 pub const WINDOW: u64 = 786_432;
 /// The receiver acknowledges at least this often, in bytes stored.
-pub const ACK_EVERY: u64 = 262_144;
+pub const ACK_EVERY_BYTES: u64 = 262_144;
 /// Live server offers per connection.
 pub const MAX_OFFERS: usize = 64;
 /// Seconds without a message for a transfer before `timeout`.
-pub const STALL_SECS: u64 = 60;
-/// Longest `file-name` in bytes.
-pub const MAX_NAME: usize = 255;
+pub const STALL_S: u64 = 60;
 /// Longest `file-cancel` `reason` in bytes.
 pub const MAX_REASON: usize = 64;
+
+// The old names, kept for their users.
+pub use self::{ACK_EVERY_BYTES as ACK_EVERY, MAX_FILE_BYTES as MAX_FILE, STALL_S as STALL_SECS};
+pub use crate::file_name::MAX_FILE_NAME_BYTES as MAX_NAME;
 
 /// `file_cancel` reasons; any other reads as `cancelled`.
 pub const CANCELLED: &str = "cancelled";
@@ -50,7 +53,7 @@ pub struct FileOffer {
 
 impl Control for FileOffer {
     fn valid(&self) -> bool {
-        (1..=MAX_NAME).contains(&self.name.len())
+        (1..=MAX_FILE_NAME_BYTES).contains(&self.name.len())
     }
 }
 
@@ -105,7 +108,7 @@ impl Control for FileDone {
             && self
                 .name
                 .as_ref()
-                .is_none_or(|n| (1..=MAX_NAME).contains(&n.len()))
+                .is_none_or(|n| (1..=MAX_FILE_NAME_BYTES).contains(&n.len()))
     }
 }
 

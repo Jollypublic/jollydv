@@ -6,8 +6,8 @@ use crate::audio_relay::{AudioRelay, Outcome, StateOutcome};
 use crate::cbor;
 use crate::control::Bstr;
 use crate::control::{
-    AuthOk, Bye, ClipData, ClipOffer, ClipRequest, Clock, ConsoleState, Control, Cursor, Error,
-    Hello, KeyframeRequest, Layout, Resize, SessionSelect, Stats, TileAck, Welcome,
+    AuthOk, Bye, ClipData, ClipOffer, ClipRequest, ClockSync, ConsoleState, Control, Cursor,
+    ErrorMessage, Hello, KeyframeRequest, Layout, Resize, SessionSelect, Stats, TileAck, Welcome,
 };
 use crate::ctl::{Request, Response};
 use crate::file::CHUNK;
@@ -17,14 +17,14 @@ use crate::frame::{
     Dir as FrameDir, FrameError, HEADER_LEN, Header, LOCAL_TYPES, MAX_EXTENSION_BODY, TypeDir,
     max_body,
 };
-use crate::local::{Dir, table, validate_message};
+use crate::local_channel::{LocalDirection, table, validate_message};
 use crate::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_OFFER};
 use crate::stream::{PRE_AUTH_BYTES, StreamFramer, StreamMode};
 
 /// agent → jdvd: a message accepted by `validate_message` is in the table and within its limit.
 pub fn agent_to_jdvd(data: &[u8]) {
-    if let Ok(t) = validate_message(Dir::AgentToJdvd, data) {
-        assert!(table(Dir::AgentToJdvd).contains(t));
+    if let Ok(t) = validate_message(LocalDirection::AgentToJdvd, data) {
+        assert!(table(LocalDirection::AgentToJdvd).contains(t));
         assert!(data.len() - 8 <= t.limit as usize);
     }
 }
@@ -32,7 +32,7 @@ pub fn agent_to_jdvd(data: &[u8]) {
 /// client → server: a header accepted by `Header::validate` matches its type's channel and
 /// direction, is within its limit and is not a local type; `check_ws_payload` accepts exactly
 /// when `length == data.len() - 8`.
-pub fn client_frame(data: &[u8]) {
+pub fn client_header(data: &[u8]) {
     let Ok(h) = Header::decode(data) else {
         return;
     };
@@ -90,7 +90,7 @@ fn key(v: &ciborium::Value) -> Key {
 fn check_profile(v: &ciborium::Value, depth: usize) {
     use ciborium::Value as V;
     match v {
-        V::Text(t) => assert!(t.len() <= cbor::MAX_TEXT),
+        V::Text(t) => assert!(t.len() <= cbor::MAX_TEXT_BYTES),
         V::Array(a) => {
             assert!(depth < cbor::MAX_DEPTH && a.len() <= cbor::MAX_ITEMS);
             a.iter().for_each(|x| check_profile(x, depth + 1));
@@ -148,9 +148,9 @@ pub fn control_bodies(data: &[u8]) {
     control_fixed_point::<Hello>(data);
     control_fixed_point::<Welcome>(data);
     control_fixed_point::<SessionSelect>(data);
-    control_fixed_point::<Error>(data);
+    control_fixed_point::<ErrorMessage>(data);
     control_fixed_point::<Bye>(data);
-    control_fixed_point::<Clock>(data);
+    control_fixed_point::<ClockSync>(data);
     control_fixed_point::<Layout>(data);
     control_fixed_point::<Resize>(data);
     control_fixed_point::<Stats>(data);
@@ -189,7 +189,7 @@ macro_rules! body_fixed_point {
 /// Binary bodies: every input, media and tiles body type that decodes `data` reaches a fixed
 /// point under encode → decode → encode.
 pub fn binary_bodies(data: &[u8]) {
-    use crate::{audio, input, media, tiles};
+    use crate::{audio, input, local_channel, media, tiles};
     let ok = "encode of a decoded value must succeed";
     body_fixed_point!(data, input::Key, |v| v.encode().expect(ok));
     body_fixed_point!(data, input::PointerMove, |v| v.encode().expect(ok));
@@ -198,8 +198,10 @@ pub fn binary_bodies(data: &[u8]) {
     body_fixed_point!(data, input::Touch, |v| v.encode().expect(ok));
     body_fixed_point!(data, media::VideoFrame, |v| v.encode().expect(ok));
     body_fixed_point!(data, media::FrameAck, |v| v.encode().to_vec());
-    body_fixed_point!(data, media::KeyframeRequest, |v| v.encode().to_vec());
-    body_fixed_point!(data, media::Backpressure, |v| v.encode().to_vec());
+    body_fixed_point!(data, local_channel::LocalKeyframeRequest, |v| v
+        .encode()
+        .to_vec());
+    body_fixed_point!(data, local_channel::Backpressure, |v| v.encode().to_vec());
     body_fixed_point!(data, tiles::Tile, |v| v.encode().expect(ok));
     body_fixed_point!(data, audio::Audio, |v| v.encode());
 }
@@ -232,7 +234,7 @@ pub fn local_bodies(data: &[u8]) {
 /// `/login` body: when `parse_creds` accepts, `user` and `password` are UTF-8 of at most 1024 bytes
 /// each, and serde_json reads the body as an object with exactly those two keys, holding the same
 /// strings. The converse isn't required: jdv's parser also refuses duplicate and other keys.
-pub fn login_body(data: &[u8]) {
+pub fn sign_in_body(data: &[u8]) {
     let Some((user, password)) = crate::login::parse_creds(data) else {
         return;
     };
@@ -270,7 +272,7 @@ pub fn file_name(data: &[u8]) {
 
 const UNDECODED: &str = "a sent body doesn't decode as its type";
 const OFFER_NAME: &str = "an offer forwarded with a name check refuses";
-const OFFER_SIZE: &str = "an offer forwarded over MAX_FILE";
+const OFFER_SIZE: &str = "an offer forwarded over MAX_FILE_BYTES";
 const AGENT_OFFER_EVEN: &str = "an offer to the agent with an even id";
 const CLIENT_OFFER_ODD: &str = "an offer to the client with an odd id";
 const AGENT_DONE_NAME: &str = "a file_done to the agent with a name";
@@ -280,12 +282,12 @@ const OFF: &str = "with transfers off, sent other than file_cancel to the client
 
 /// The relay's policy over the actions of one op: every sent body
 /// decodes as its type (chunk data within `CHUNK` included); a forwarded offer has a name `file_name::check`
-/// allows, is within `MAX_FILE`, and has an odd id to the agent and an even one to the client; only a
+/// allows, is within `MAX_FILE_BYTES`, and has an odd id to the agent and an even one to the client; only a
 /// `file_done` to the client with an odd id (the agent's receipt for an upload) names a file, and with
 /// a name `file_name::check` allows; with transfers off nothing goes to the agent and only `file_cancel` to the
 /// client.
 fn relay_policy(enabled: bool, actions: &[Action]) -> Result<(), &'static str> {
-    use crate::file::MAX_FILE;
+    use crate::file::MAX_FILE_BYTES;
     use crate::file_name::check;
     use crate::message_type::{FILE_CANCEL, FILE_DONE};
     let refuse = |bad: bool, why| if bad { Err(why) } else { Ok(()) };
@@ -299,7 +301,7 @@ fn relay_policy(enabled: bool, actions: &[Action]) -> Result<(), &'static str> {
             FILE_OFFER => {
                 let o = FileOffer::decode(b).map_err(|_| UNDECODED)?;
                 refuse(check(&o.name).is_err(), OFFER_NAME)?;
-                refuse(o.size > MAX_FILE, OFFER_SIZE)?;
+                refuse(o.size > MAX_FILE_BYTES, OFFER_SIZE)?;
                 let even = o.id.is_multiple_of(2);
                 refuse(to_agent && even, AGENT_OFFER_EVEN)?;
                 refuse(!to_agent && !even, CLIENT_OFFER_ODD)?;
@@ -844,12 +846,12 @@ pub type Property = fn(&[u8]);
 /// Every property, by the name of its cargo-fuzz target.
 pub const TARGETS: &[(&str, Property)] = &[
     ("agent_to_jdvd", agent_to_jdvd),
-    ("client_frame", client_frame),
+    ("client_header", client_header),
     ("cbor_profile", cbor_profile),
     ("control_bodies", control_bodies),
     ("binary_bodies", binary_bodies),
     ("local_bodies", local_bodies),
-    ("login_body", login_body),
+    ("sign_in_body", sign_in_body),
     ("file_name", file_name),
     ("file_relay", file_relay),
     ("stream_framer", stream_framer),
