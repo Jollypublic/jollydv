@@ -159,3 +159,147 @@ fn named_keys_answer_as_the_windows_table_did() {
         }
     }
 }
+
+/// One key's count under the limits the host's lockout policy gives.
+mod count {
+    use super::*;
+    use jdv_platform_win::lockout_policy::Counter;
+
+    const MIN: Duration = Duration::from_secs(60);
+
+    fn host(threshold: u32, minutes: u32) -> Counter {
+        Counter::new(Policy::Host {
+            threshold,
+            window: MIN * minutes,
+        })
+    }
+
+    /// How many failures fit under `limit` at `now` before a check finds no room.
+    fn fits(limit: Option<(u32, Duration)>, now: Instant) -> u32 {
+        let mut count = Count::default();
+        let mut n = 0;
+        while count.room(now, limit).is_ok() && n < 100 {
+            count.fail(now);
+            n += 1;
+        }
+        n
+    }
+
+    #[test]
+    fn nine_fit_and_the_tenth_does_not_under_10_in_10() {
+        let limit = host(10, 10).limit(true);
+        assert_eq!(limit, Some((9, MIN * 10)));
+        assert_eq!(fits(limit, Instant::now()), 9);
+    }
+
+    #[test]
+    fn two_fit_and_the_third_does_not_under_3_in_15() {
+        let limit = host(3, 15).limit(true);
+        assert_eq!(limit, Some((2, MIN * 15)));
+        assert_eq!(fits(limit, Instant::now()), 2);
+    }
+
+    #[test]
+    fn unreadable_allows_two_in_15_minutes() {
+        let limit = Counter::new(Policy::Unreadable).limit(true);
+        assert_eq!(limit, Some((2, MIN * 15)));
+        assert_eq!(fits(limit, Instant::now()), 2);
+    }
+
+    #[test]
+    fn no_threshold_always_has_room() {
+        let now = Instant::now();
+        for counter in [Counter::new(Policy::None), host(0, 10)] {
+            let limit = counter.limit(true);
+            assert_eq!(limit, None);
+            let mut count = Count::default();
+            for _ in 0..1000 {
+                count.fail(now);
+                count.reserve();
+            }
+            assert_eq!(count.room(now, limit), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_failure_inside_the_window_restarts_the_wait() {
+        let t0 = Instant::now();
+        let limit = Some((2, MIN * 15));
+        let mut count = Count::default();
+        count.fail(t0);
+        count.fail(t0 + MIN * 10);
+        // A whole window after the first failure, the second still counts.
+        assert_eq!(count.room(t0 + MIN * 16, limit), Err(MIN * 9));
+        assert_eq!(count.room(t0 + MIN * 25, limit), Ok(()));
+    }
+
+    #[test]
+    fn a_whole_quiet_window_clears_the_count() {
+        let t0 = Instant::now();
+        let window = MIN * 15;
+        let limit = Some((2, window));
+        let mut count = Count::default();
+        count.fail(t0);
+        count.fail(t0);
+        assert!(
+            count
+                .room(t0 + window - Duration::from_secs(1), limit)
+                .is_err()
+        );
+        let t1 = t0 + window;
+        assert_eq!(count.room(t1, limit), Ok(()));
+        // Cleared, not just waiting: two more fit again, and only two.
+        count.fail(t1);
+        assert_eq!(count.room(t1, limit), Ok(()));
+        count.fail(t1);
+        assert_eq!(count.room(t1, limit), Err(window));
+    }
+
+    #[test]
+    fn threshold_1_never_has_room() {
+        let t0 = Instant::now();
+        let limit = host(1, 30).limit(true);
+        assert_eq!(limit, Some((0, MIN * 30)));
+        let mut count = Count::default();
+        for t in [t0, t0 + MIN * 31, t0 + MIN * 600] {
+            assert_eq!(count.room(t, limit), Err(MIN * 30));
+        }
+    }
+
+    #[test]
+    fn the_wait_is_the_time_to_clear() {
+        let t0 = Instant::now();
+        let limit = Some((2, MIN * 15));
+        let mut count = Count::default();
+        count.fail(t0);
+        count.fail(t0 + MIN);
+        assert_eq!(count.room(t0 + MIN * 5, limit), Err(MIN * 11));
+        assert_eq!(count.room(t0 + MIN * 16, limit), Ok(()));
+    }
+
+    #[test]
+    fn reservations_count_against_the_limit_and_a_success_clears_nothing() {
+        let t0 = Instant::now();
+        let window = MIN * 15;
+        let limit = Some((2, window));
+        let mut count = Count::default();
+        count.fail(t0);
+        count.reserve();
+        assert_eq!(count.room(t0, limit), Err(window));
+        // The reservation succeeds: it is released and the failure still counts.
+        count.release();
+        assert_eq!(count.room(t0, limit), Ok(()));
+        count.fail(t0 + MIN);
+        assert_eq!(count.room(t0 + MIN * 2, limit), Err(MIN * 14));
+    }
+
+    #[test]
+    fn an_older_failure_does_not_move_the_window_back() {
+        let t0 = Instant::now();
+        let window = MIN * 15;
+        let mut count = Count::default();
+        count.fail(t0 + MIN * 5);
+        count.fail(t0);
+        assert_eq!(count.room(t0 + MIN * 6, Some((2, window))), Err(MIN * 14));
+    }
+}
