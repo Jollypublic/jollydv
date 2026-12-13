@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jdv_proto::control::{AuthOk, Bye, Control, Error, ErrorCode, Role};
-use jdv_proto::frame::{FLAG_CBOR, Header};
+use jdv_proto::header::FLAG_CBOR;
+use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::ws::CloseReason;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
@@ -17,10 +18,9 @@ use crate::liveness::{Client, Liveness, Origin};
 use crate::login::{EXPIRES_MS, lock};
 use crate::tokens::{Hash, Open, Tokens, WinAccount};
 
-const TYPE_AUTH: u16 = 0x0001;
-const TYPE_AUTH_OK: u16 = 0x0002;
-pub(crate) const TYPE_ERROR: u16 = 0x000E;
-const TYPE_BYE: u16 = 0x000F;
+/// The error message's type, for the tests in other files until they use the protocol's constant.
+#[cfg(test)]
+pub(crate) use jdv_proto::message_type::ERROR as TYPE_ERROR;
 const DEADLINE: Duration = Duration::from_secs(5);
 
 /// An authenticated connection. Dropping it tells the token store the connection closed.
@@ -116,16 +116,9 @@ impl Revoker {
     }
 }
 
-pub(crate) fn frame(message_type: u16, body: &[u8]) -> Vec<u8> {
-    let h = Header {
-        channel: 0,
-        message_type,
-        flags: FLAG_CBOR,
-        length: body.len() as u32,
-    };
-    let mut out = h.encode().to_vec();
-    out.extend_from_slice(body);
-    out
+/// A control message: CBOR `body` on the control channel.
+fn control(message_type: u16, body: &[u8]) -> Vec<u8> {
+    encode_message(channel::CONTROL, message_type, FLAG_CBOR, body)
 }
 
 /// Runs the auth step on `ws`. On any refusal the connection is closed and `None` returned;
@@ -155,8 +148,10 @@ pub async fn authenticate<C: Client>(
     // Only the token's hash outlives this block; both copies of the token are wiped here.
     let mut token = <[u8; 32]>::try_from(msg.body.as_slice()).ok();
     msg.body.zeroize();
-    let well_formed =
-        h.channel == 0 && h.message_type == TYPE_AUTH && h.flags == 0 && h.length == 32;
+    let well_formed = h.channel == channel::CONTROL
+        && h.message_type == message_type::AUTH
+        && h.flags == 0
+        && h.length == 32;
     let hash = (token.as_ref())
         .filter(|_| well_formed)
         .map(crate::tokens::hash);
@@ -185,7 +180,7 @@ pub async fn authenticate<C: Client>(
                 reason: "busy".into(),
             }
             .encode();
-            let _ = ws.send(frame(TYPE_BYE, &body));
+            let _ = ws.send(control(message_type::BYE, &body));
             ws.close(CloseReason::Normal); // drains the bye first
             return None;
         }
@@ -195,7 +190,7 @@ pub async fn authenticate<C: Client>(
                 detail: None,
             }
             .encode();
-            let _ = ws.send(frame(TYPE_ERROR, &body));
+            let _ = ws.send(control(message_type::ERROR, &body));
             ws.close(CloseReason::Normal); // drains the error first
             return None;
         }
@@ -218,7 +213,7 @@ pub async fn authenticate<C: Client>(
         expires_ms: EXPIRES_MS,
     }
     .encode();
-    if ws.send(frame(TYPE_AUTH_OK, &body)).is_err() {
+    if ws.send(control(message_type::AUTH_OK, &body)).is_err() {
         ws.close(CloseReason::Normal);
         return None;
     }
@@ -234,6 +229,7 @@ mod tests {
     use futures_util::{SinkExt, StreamExt};
     use jdv_proto::control::Clock;
     use jdv_proto::frame::{Dir, HEADER_LEN};
+    use jdv_proto::header::Header;
     use jdv_transport::Transport;
     use jdv_transport::ws::WsTransport;
     use tokio::io::{DuplexStream, duplex};
@@ -264,7 +260,7 @@ mod tests {
     }
 
     fn auth_msg(token: &[u8; 32]) -> Message {
-        raw(TYPE_AUTH, 0, 32, token)
+        raw(message_type::AUTH, 0, 32, token)
     }
 
     fn store() -> (Arc<Mutex<Tokens>>, [u8; 32]) {
@@ -294,9 +290,9 @@ mod tests {
     async fn malformed_auth_is_refused() {
         let tok = [7u8; 32];
         for m in [
-            raw(TYPE_AUTH, 0, 31, &tok[..31]),
-            raw(TYPE_AUTH, 0, 33, &[7; 33]),
-            raw(TYPE_AUTH, 1, 32, &tok),
+            raw(message_type::AUTH, 0, 31, &tok[..31]),
+            raw(message_type::AUTH, 0, 33, &[7; 33]),
+            raw(message_type::AUTH, 1, 32, &tok),
             raw(0x0020, 0, 32, &tok),
         ] {
             assert_eq!(refused(vec![m]).await, Duration::ZERO);
@@ -307,7 +303,7 @@ mod tests {
     async fn sixty_five_bytes_refused_at_once() {
         let body = [0u8; 57];
         assert_eq!(
-            refused(vec![raw(TYPE_AUTH, 0, 57, &body)]).await,
+            refused(vec![raw(message_type::AUTH, 0, 57, &body)]).await,
             Duration::ZERO
         );
     }
@@ -316,7 +312,7 @@ mod tests {
     async fn one_kib_waits_for_the_deadline() {
         let body = [0u8; 1016];
         assert_eq!(
-            refused(vec![raw(TYPE_AUTH, 0, 1016, &body)]).await,
+            refused(vec![raw(message_type::AUTH, 0, 1016, &body)]).await,
             DEADLINE
         );
     }
@@ -342,7 +338,7 @@ mod tests {
             panic!("expected the error message");
         };
         let h = Header::decode(&b).unwrap();
-        assert_eq!(h.message_type, TYPE_ERROR);
+        assert_eq!(h.message_type, message_type::ERROR);
         let e = Error::decode(&b[HEADER_LEN..]).unwrap();
         assert_eq!(e.code, ErrorCode::AuthFailed);
         assert!(!matches!(client.next().await, Some(Ok(Message::Binary(_)))));
@@ -364,7 +360,10 @@ mod tests {
         let Some(Ok(Message::Binary(b))) = client.next().await else {
             panic!("expected auth_ok");
         };
-        assert_eq!(Header::decode(&b).unwrap().message_type, TYPE_AUTH_OK);
+        assert_eq!(
+            Header::decode(&b).unwrap().message_type,
+            message_type::AUTH_OK
+        );
         let ok = AuthOk::decode(&b[HEADER_LEN..]).unwrap();
         assert_eq!(
             ok,
@@ -472,7 +471,10 @@ mod tests {
         let Some(Ok(Message::Binary(b))) = c.next().await else {
             panic!("expected auth_ok");
         };
-        assert_eq!(Header::decode(&b).unwrap().message_type, TYPE_AUTH_OK);
+        assert_eq!(
+            Header::decode(&b).unwrap().message_type,
+            message_type::AUTH_OK
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -501,19 +503,19 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn authenticate_takes_any_client() {
         let (tokens, tok) = store();
-        for (t, want) in [(tok, TYPE_AUTH_OK), ([9; 32], TYPE_ERROR)] {
+        for (t, want) in [(tok, message_type::AUTH_OK), ([9; 32], message_type::ERROR)] {
             let (mut ws, mut client) = setup().await;
             client.send(auth_msg(&t)).await.unwrap();
             let count = Arc::new(crate::tx_count::TxCount::default());
             let mut counted = crate::tx_count::Counted::new(&mut ws, count.clone());
             let (tx, _rx) = oneshot::channel();
             let authed = authenticate(&mut counted, &tokens, tx, Instant::now()).await;
-            assert_eq!(authed.is_some(), want == TYPE_AUTH_OK);
+            assert_eq!(authed.is_some(), want == message_type::AUTH_OK);
             let Some(Ok(Message::Binary(b))) = client.next().await else {
                 panic!("expected an answer");
             };
             assert_eq!(Header::decode(&b).unwrap().message_type, want);
-            if want == TYPE_ERROR {
+            if want == message_type::ERROR {
                 let e = Error::decode(&b[HEADER_LEN..]).unwrap();
                 assert_eq!(e.code, ErrorCode::AuthFailed);
                 assert!(!matches!(client.next().await, Some(Ok(Message::Binary(_)))));

@@ -39,6 +39,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+use jdv_proto::line_throttle::LineThrottle;
+
 use crate::bounded_map::{BoundedMap, Capped};
 
 const WINDOW: Duration = Duration::from_secs(60);
@@ -384,25 +386,17 @@ pub struct SignInRateLimit {
     source_attempts: SourceMap,
     conns: Conns,
     last_prune: Option<Instant>,
-    /// When the last refusal's line was logged, and how many refusals have had none since.
-    refusal_lines: (Option<Instant>, u32),
+    /// The refusals' lines, from the first refusal on.
+    refusal_lines: Option<LineThrottle<Instant>>,
 }
 
 impl SignInRateLimit {
     /// Whether a refused sign-in's audit line is due: at most one a minute, so that refusals, which cost the sender
     /// nothing, can't push the earlier lines out of the log. `Some(n)`: due, after `n` refusals with no line.
-    pub fn refusal_line(&mut self, now: Instant) -> Option<u32> {
-        let (last, held) = &mut self.refusal_lines;
-        match *last {
-            Some(at) if now.saturating_duration_since(at) < REFUSAL_LINES => {
-                *held += 1;
-                None
-            }
-            _ => {
-                *last = Some(now);
-                Some(std::mem::take(held))
-            }
-        }
+    pub fn refusal_line(&mut self, now: Instant) -> Option<u64> {
+        self.refusal_lines
+            .get_or_insert_with(|| LineThrottle::new(REFUSAL_LINES))
+            .first_then_count(now)
     }
 
     /// A `/login` attempt for `user` from `source`. A `trusted` source isn't counted in the

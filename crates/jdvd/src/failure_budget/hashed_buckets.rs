@@ -17,6 +17,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
+use jdv_proto::line_throttle::LineThrottle;
 use sha2::{Digest, Sha256};
 
 use super::{BudgetPolicy, Count, FailureBudget};
@@ -39,31 +40,31 @@ pub(crate) struct Refusal {
     pub(crate) retry_after: Duration,
     /// When this refusal is to be logged: the bucket's refusals since its last line, this one included. The
     /// first refusal a whole window ([`LIMIT`]'s) after the bucket's last line is logged; the others aren't.
-    pub(crate) log: Option<u32>,
+    pub(crate) log: Option<u64>,
 }
 
-/// One bucket: its count, and its refusals since its last log line.
-#[derive(Clone, Copy, Debug, Default)]
+/// One bucket: its count, and its refusals' log lines.
+#[derive(Clone, Copy, Debug)]
 struct Bucket {
     count: Count,
-    refused: u32,
-    logged: Option<Instant>,
+    lines: LineThrottle<Instant>,
+}
+
+impl Default for Bucket {
+    fn default() -> Self {
+        Self {
+            count: Count::default(),
+            lines: LineThrottle::new(LIMIT.1),
+        }
+    }
 }
 
 impl Bucket {
     /// The refusal for a check at `now` that `Count::room` answered with `wait`.
     fn refuse(&mut self, now: Instant, wait: Duration) -> Refusal {
-        self.refused = self.refused.saturating_add(1);
-        let due = self
-            .logged
-            .is_none_or(|at| now.saturating_duration_since(at) >= LIMIT.1);
-        let log = due.then(|| {
-            self.logged = Some(now);
-            std::mem::take(&mut self.refused)
-        });
         Refusal {
             retry_after: wait,
-            log,
+            log: self.lines.first_then_count(now).map(|held| held + 1),
         }
     }
 }
