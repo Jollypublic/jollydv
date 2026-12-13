@@ -1,5 +1,5 @@
-//! Spike server: TLS with a self-signed certificate, the static web bundle,
-//! and one WebSocket client at `/ws?codec=vp9|h264|vp8`. No auth, no relay (spike-only).
+//! The no-sign-in mode's server: TLS with a self-signed certificate, the static web bundle,
+//! and one WebSocket client at `/ws?codec=vp9|h264|vp8`. No auth, no relay (no-sign-in mode only).
 
 use std::io;
 use std::net::SocketAddr;
@@ -82,8 +82,8 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Prefixed<S> {
 /// The upgraded connection, after the HTTP handshake.
 pub type WsConn = Prefixed<TlsStream<TcpStream>>;
 
-/// A listening spike server.
-pub struct SpikeServer {
+/// A listening no-sign-in server.
+pub struct NoSignInServer {
     listener: TcpListener,
     acceptor: TlsAcceptor,
     web_dir: Arc<PathBuf>,
@@ -97,7 +97,7 @@ pub struct SpikeServer {
 #[cfg(test)]
 type AcceptHook = Box<dyn Fn(&TcpStream) + Send + Sync>;
 
-impl SpikeServer {
+impl NoSignInServer {
     /// Binds `addr` and makes a fresh self-signed certificate (for `localhost`).
     pub async fn bind(addr: SocketAddr, web_dir: PathBuf) -> io::Result<Self> {
         Self::bind_listener(TcpListener::bind(addr).await?, web_dir)
@@ -113,7 +113,7 @@ impl SpikeServer {
             .with_no_client_auth()
             .with_single_cert(vec![cert.clone()], key.into())
             .map_err(|e| other(&e))?;
-        Ok(SpikeServer {
+        Ok(NoSignInServer {
             listener,
             acceptor: TlsAcceptor::from(Arc::new(cfg)),
             web_dir: Arc::new(web_dir),
@@ -262,14 +262,14 @@ mod tests {
     use tokio_rustls::rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 
     fn tmp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("jdvd-spike-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("jdvd-no-sign-in-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
 
-    async fn start(dir: PathBuf) -> (Arc<SpikeServer>, SocketAddr, TlsConnector) {
+    async fn start(dir: PathBuf) -> (Arc<NoSignInServer>, SocketAddr, TlsConnector) {
         let l = TcpListener::bind("localhost:0").await.unwrap();
-        let s = Arc::new(SpikeServer::bind_listener(l, dir).unwrap());
+        let s = Arc::new(NoSignInServer::bind_listener(l, dir).unwrap());
         let mut roots = RootCertStore::empty();
         roots.add(s.cert_der().clone()).unwrap();
         let cfg = ClientConfig::builder()

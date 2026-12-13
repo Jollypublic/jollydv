@@ -12,7 +12,7 @@ use http::{HeaderValue, Response};
 pub enum Page {
     /// The app page, `/` and `/index.html`.
     App,
-    /// Everything else: other routes, errors, refusals, the 101, `/spike.html`.
+    /// Everything else: other routes, errors, refusals, the 101, `/no_sign_in.html`.
     Other,
 }
 

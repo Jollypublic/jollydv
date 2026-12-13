@@ -12,8 +12,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-# The spine spike (`jdvd --spike`), for development runs only: release builds leave it out.
-spike = []
+# The single-client no-sign-in mode (`jdvd --no-sign-in`), for development runs only: release builds leave it out.
+no-sign-in = []
 # WebTransport (`--webtransport on`, the `wt_*` modules). Off by default: the packages and the release build leave it out.
 webtransport = ["dep:wtransport", "dep:time", "jdv-transport/webtransport"]
 

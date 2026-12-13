@@ -509,7 +509,7 @@ async fn a_select_outside_the_allowed_groups_is_forbidden() {
 }
 
 /// The connection path takes any `Client`. The upgrade (upgrade.rs), the
-/// impls (liveness.rs, sent_message_count.rs) and the spike (no_sign_in_server.rs, main.rs's `run_spike`) may
+/// impls (liveness.rs, sent_message_count.rs) and the no-sign-in mode (no_sign_in_server.rs, main.rs's `run_no_sign_in`) may
 /// name the WebSocket type; these files' code above their tests may not.
 #[test]
 fn connection_path_never_names_the_websocket() {

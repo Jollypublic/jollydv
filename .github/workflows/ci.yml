@@ -309,9 +309,9 @@ jobs:
       # tests run here too.
       - name: "[rust] cargo test (jdv-agent, tiles-off)"
         run: cargo test -p jdv-agent --features tiles-off --locked
-      # jdvd's spike (`jdvd --spike`) is a development build; release builds leave it out.
-      - name: "[rust] cargo clippy and test (jdvd, spike)"
-        run: cargo clippy -p jdvd --all-targets --features spike --locked -- -D warnings && cargo test -p jdvd --features spike --locked
+      # jdvd's no-sign-in mode (`jdvd --no-sign-in`) is a development build; release builds leave it out.
+      - name: "[rust] cargo clippy and test (jdvd, no-sign-in)"
+        run: cargo clippy -p jdvd --all-targets --features no-sign-in --locked -- -D warnings && cargo test -p jdvd --features no-sign-in --locked
       # WebTransport is behind the `webtransport` feature of jdv-transport and jdvd, which the packages and the release
       # build leave out. So the default jdvd must not hold the wtransport crate, and the feature's own code, which the
       # workspace steps above no longer build, is linted and tested here.

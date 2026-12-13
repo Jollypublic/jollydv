@@ -170,8 +170,8 @@ fn each_flag_has_its_default() {
     let named = |name: &str| format!("{name}{EXE_SUFFIX}");
     assert_eq!(o.cfg.agent_path, exe.with_file_name(named("jdv-agent")));
     assert_eq!(o.layout, "us");
-    #[cfg(all(feature = "spike", unix))]
-    assert!(!o.spike);
+    #[cfg(all(feature = "no-sign-in", unix))]
+    assert!(!o.no_sign_in);
     let l = &o.cfg.lifecycle;
     assert_eq!(
         (l.max_bitrate_bps, l.max_fps, l.idle_timeout),
@@ -730,10 +730,10 @@ fn no_dead_code_allowance() {
 #[test]
 fn help_names_every_flag() {
     assert!(p(&["--max-fps", "1", "--help"]).unwrap().is_none());
-    let spike = cfg!(all(feature = "spike", unix)).then_some(&"--spike");
+    let mode = cfg!(all(feature = "no-sign-in", unix)).then_some(&"--no-sign-in");
     for f in VALUE_FLAGS
         .iter()
-        .chain(spike)
+        .chain(mode)
         .chain(&["--allow-root", "--self-signed-ok", "--help"])
     {
         assert!(help().contains(&format!("  {f} ")), "{f}");
@@ -952,14 +952,14 @@ fn help_lists_webtransport() {
     assert!(help().contains(line), "{}", help());
 }
 
-/// A default (release) build has no spike: no `--spike` line, and the flag is unknown.
-#[cfg(not(feature = "spike"))]
+/// A default (release) build has no no-sign-in mode: no `--no-sign-in` line, and the flag is unknown.
+#[cfg(not(feature = "no-sign-in"))]
 #[test]
-fn no_spike_without_the_feature() {
+fn no_sign_in_is_unknown_without_the_feature() {
     let h = help();
-    assert!(!h.lines().any(|l| l.contains("--spike")), "{h}");
-    let e = p(&["--spike"]).err().expect("--spike accepted");
-    assert_eq!(e, "unknown flag --spike (see --help)");
+    assert!(!h.lines().any(|l| l.contains("--no-sign-in")), "{h}");
+    let e = p(&["--no-sign-in"]).err().expect("--no-sign-in accepted");
+    assert_eq!(e, "unknown flag --no-sign-in (see --help)");
 }
 
 /// Set by [`no_core_dumps_clears_the_dumpable_flag`] for the child it runs, so that
@@ -1203,7 +1203,7 @@ fn display_mode_takes_a_mode_or_names_the_flag() {
     assert_eq!(e, said);
 }
 
-/// The Windows help lists `--display-mode` last before `--spike` or `--help`; the Linux help is
+/// The Windows help lists `--display-mode` last before `--no-sign-in` or `--help`; the Linux help is
 /// as it was, and there the flag stays unknown, as `--data-dir` does.
 #[test]
 fn display_mode_is_in_the_windows_help_alone() {
@@ -1217,8 +1217,8 @@ fn display_mode_is_in_the_windows_help_alone() {
     assert_eq!(win_only.replacen(line, "", 1), linux);
     assert!(!linux.contains("--selftest-account"), "{linux}");
     assert!(!linux.contains("--display-mode"), "{linux}");
-    let next = if cfg!(all(feature = "spike", unix)) {
-        "  --spike "
+    let next = if cfg!(all(feature = "no-sign-in", unix)) {
+        "  --no-sign-in "
     } else {
         "  --help "
     };
@@ -1498,23 +1498,25 @@ fn error_1063_with_good_flags_says_how_to_start() {
     assert!(how_to_start(Ok(Ok(()))).unwrap().is_ok());
 }
 
-#[cfg(all(feature = "spike", unix))]
+#[cfg(all(feature = "no-sign-in", unix))]
 #[test]
-fn spike_flag_runs_the_spike() {
-    assert!(p(&["--spike", "--allow-root"]).unwrap().unwrap().spike);
+fn no_sign_in_flag_runs_the_no_sign_in_mode() {
+    let o = p(&["--no-sign-in", "--allow-root"]).unwrap().unwrap();
+    assert!(o.no_sign_in);
     assert!(help().contains("of the server\n  --help "), "{}", help());
 }
 
-/// A `spike` build that isn't Unix has no spike: `--spike` is a start error, not a
+/// A `no-sign-in` build that isn't Unix has no no-sign-in mode: `--no-sign-in` is a start error, not a
 /// server started as if the flag weren't given, and `--help` doesn't list it.
-#[cfg(all(feature = "spike", not(unix)))]
+#[cfg(all(feature = "no-sign-in", not(unix)))]
 #[test]
-fn spike_is_refused_off_unix() {
-    let e = p(&["--spike", "--allow-root"])
+fn no_sign_in_is_refused_off_unix() {
+    let e = p(&["--no-sign-in", "--allow-root"])
         .err()
-        .expect("--spike accepted");
-    assert_eq!(e, "--spike: Unix only");
-    assert!(!help().lines().any(|l| l.contains("--spike")), "{}", help());
+        .expect("--no-sign-in accepted");
+    assert_eq!(e, "--no-sign-in: Unix only");
+    let h = help();
+    assert!(!h.lines().any(|l| l.contains("--no-sign-in")), "{h}");
 }
 
 /// Off Linux `--webtransport on` is a start error naming the flag and `Linux only`.

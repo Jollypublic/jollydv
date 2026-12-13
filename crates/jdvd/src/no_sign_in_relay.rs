@@ -1,9 +1,9 @@
-//! Spike relay: spawns `jdv-agent` on one end of a socketpair (its stdin and
+//! The no-sign-in mode's relay: spawns `jdv-agent` on one end of a socketpair (its stdin and
 //! stdout, so no `unsafe`) with spec/local-channel.md §1's argv, drives its startup over the
 //! `AgentChannel` (`ready`, `layout_report`, then `start` epoch 1 and `started`), relays
 //! `video_frame` to the client and each client `frame_ack` back as the local `ack` (§3), and
 //! tells the agent when the client's video slot is full. The one epoch never ends (no `pause`).
-//! Spike-only.
+//! No-sign-in mode only.
 
 use std::ffi::OsString;
 use std::io;
@@ -23,8 +23,8 @@ use tokio::process::{Child, Command};
 
 use crate::agent_relay::{AgentChannel, ChannelError};
 
-/// The spike's one session and epoch, and `start`'s defaults (10 Mbit/s, 30 fps, §3).
-const SESSION: &str = "spike";
+/// The no-sign-in mode's one session and epoch, and `start`'s defaults (10 Mbit/s, 30 fps, §3).
+const SESSION: &str = "no-sign-in";
 const EPOCH: u64 = 1;
 const MAX_BITRATE_BPS: u64 = 10_000_000;
 const MAX_FPS: u64 = 30;
@@ -65,7 +65,7 @@ pub fn agent_env(get: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static str, O
     keys.filter_map(|k| Some((k, get(k)?))).collect()
 }
 
-/// Starts `program --session spike --display <display>` with only `env`, and one end of a
+/// Starts `program --session no-sign-in --display <display>` with only `env`, and one end of a
 /// socketpair as both stdin and stdout; returns the child and our end. The agent's stderr (its
 /// HOP lines) is inherited.
 pub fn spawn_agent(
@@ -137,7 +137,7 @@ pub async fn start_agent(agent: &mut AgentChannel, codec: Codec) -> io::Result<(
         .map_err(late)?
 }
 
-/// The next `video_frame` from the agent as `(frame_seq, header + body)`; the spike drops the
+/// The next `video_frame` from the agent as `(frame_seq, header + body)`; the mode drops the
 /// rest (tiles, cursor, layout, clipboard). `None` once the agent has closed. Cancel-safe.
 async fn next_frame(agent: &mut AgentChannel) -> Option<io::Result<(u64, Vec<u8>)>> {
     loop {
@@ -203,7 +203,7 @@ pub async fn relay<T: Transport>(
                         set = Some(Backpressure::Drained);
                     }
                 }
-                Some(_) => {} // the spike has no other client traffic
+                Some(_) => {} // the mode has no other client traffic
             },
         }
         if let Some(state) = set {
@@ -475,7 +475,8 @@ mod tests {
 
     #[tokio::test]
     async fn spawns_the_agent_with_the_local_channel_argv_and_env() {
-        let dir = std::env::temp_dir().join(format!("jdvd-spike-agent-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("jdvd-no-sign-in-agent-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("agent.sh");
         // Echoes a line from stdin, its argv and three variables, all over the socketpair.
@@ -494,7 +495,7 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).await.unwrap();
         // jdvd's own HOME is not passed: the agent gets only the listed variables jdvd has.
-        assert_eq!(out, "in|--session|spike|--display|:7|:7|/x.so|unset|");
+        assert_eq!(out, "in|--session|no-sign-in|--display|:7|:7|/x.so|unset|");
         assert!(child.wait().await.unwrap().success());
         assert_eq!(agent_env(|k| Some(k.into())).len(), 11); // all of §1 and the override
     }
