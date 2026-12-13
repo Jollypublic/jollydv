@@ -40,7 +40,7 @@ fn the_launch_sees_every_field() {
         });
         let p = platform(&rt, allow_root, stub);
         assert!(create(&p).is_err());
-        let want = WorkerSpec {
+        let want = SessionWorkerSpec {
             path: "/opt/w".into(),
             session_id: format!("s1-{}", p.boot),
             user: "alice".into(),
@@ -49,8 +49,8 @@ fn the_launch_sees_every_field() {
             agent_path: "/opt/agent".into(),
             xkb_layout: "de".into(),
             allow_root,
-            open_timeout: worker_client::OPEN_TIMEOUT,
-            stop_timeout: worker_client::STOP_TIMEOUT,
+            open_timeout: session_worker_client::OPEN_TIMEOUT,
+            stop_timeout: session_worker_client::STOP_TIMEOUT,
         };
         assert_eq!(*seen.lock().unwrap(), format!("{want:?}"));
     }
@@ -86,7 +86,7 @@ fn a_launch_outside_the_allowed_groups_is_refused() {
 /// nothing, refused before the session files are made.
 #[test]
 fn a_launch_for_another_uid_is_permission_denied() {
-    let spec = WorkerSpec {
+    let spec = SessionWorkerSpec {
         path: "/nonexistent/w".into(),
         session_id: format!("other-uid-{}", std::process::id()),
         user: "root".into(),
@@ -95,8 +95,8 @@ fn a_launch_for_another_uid_is_permission_denied() {
         agent_path: "/nonexistent/agent".into(),
         xkb_layout: "us".into(),
         allow_root: false,
-        open_timeout: worker_client::OPEN_TIMEOUT,
-        stop_timeout: worker_client::STOP_TIMEOUT,
+        open_timeout: session_worker_client::OPEN_TIMEOUT,
+        stop_timeout: session_worker_client::STOP_TIMEOUT,
     };
     let got = launch(&spec).err().map(|e| e.kind());
     assert_eq!(got, Some(io::ErrorKind::PermissionDenied));

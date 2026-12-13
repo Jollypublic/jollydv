@@ -1,6 +1,6 @@
 //! The Linux `Platform` adapter: what jdvd's registry runs for each create, on the blocking thread
 //! the registry gives it. The account's lookup, the session files, and the session's worker, which
-//! opens the login session and runs the session's programs in it.
+//! opens the logind session and runs the session's programs in it.
 
 use std::io;
 use std::net::IpAddr;
@@ -11,8 +11,10 @@ use std::thread::JoinHandle;
 
 use jdv_platform_linux::session::AgentIo;
 use jdv_platform_linux::session_files::SessionFiles;
+use jdv_platform_linux::session_worker_client::{
+    self, End as WorkerEnd, SessionWorkerClient, SessionWorkerSpec,
+};
 use jdv_platform_linux::spawn::SpawnSpec;
-use jdv_platform_linux::worker_client::{self, End as WorkerEnd, WorkerClient, WorkerSpec};
 use tokio::net::unix::pipe::Receiver;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
@@ -20,7 +22,10 @@ use tokio::sync::oneshot;
 use crate::agent_log;
 use crate::sessions::{Created, End, Exited, Platform};
 
-pub use jdv_platform_linux::pam::Pam;
+/// The sign-in check: an account's password, through PAM.
+pub use jdv_platform_linux::pam::Pam as SignInBackend;
+
+pub use SignInBackend as Pam;
 
 /// jdvd's end of a session's local channel, as a create hands it back.
 pub type AgentEnd = std::os::unix::net::UnixStream;
@@ -42,17 +47,17 @@ type Step<T> = Box<dyn FnOnce() -> T + Send + Sync>;
 
 /// What a launch leaves running. Dropped, the worker stops before the files go (field order).
 pub struct Launched {
-    /// `WorkerClient::stop`, which sweeps the logind session.
+    /// `SessionWorkerClient::stop`, which sweeps the logind session.
     stop: Step<io::Result<()>>,
     /// The session files' removal.
     remove: Step<io::Result<()>>,
-    /// `WorkerStatus::ended`: blocks for the worker's end.
+    /// `SessionWorkerStatus::ended`: blocks for the worker's end.
     ended: Step<WorkerEnd>,
     io: AgentIo,
 }
 
 /// The worker's spec to a running session; tests replace it.
-type Launch = Box<dyn Fn(&WorkerSpec) -> io::Result<Launched> + Send + Sync>;
+type Launch = Box<dyn Fn(&SessionWorkerSpec) -> io::Result<Launched> + Send + Sync>;
 
 /// The kill hooks' teardown threads that may still be running.
 static TEARDOWNS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
@@ -67,7 +72,7 @@ pub fn join_teardowns() {
 
 /// The files, then the worker; a failure drops (and so removes) the files. A name whose entry has
 /// another uid than the token's by now makes nothing.
-fn launch(spec: &WorkerSpec) -> io::Result<Launched> {
+fn launch(spec: &SessionWorkerSpec) -> io::Result<Launched> {
     let user = SpawnSpec::for_user(&spec.user)?;
     if user.uid != spec.uid {
         return Err(io::Error::new(
@@ -76,7 +81,7 @@ fn launch(spec: &WorkerSpec) -> io::Result<Launched> {
         ));
     }
     let files = SessionFiles::create(&spec.session_id, (user.uid, user.gid))?;
-    let (client, status, io) = WorkerClient::spawn(spec)?;
+    let (client, status, io) = SessionWorkerClient::spawn(spec)?;
     Ok(Launched {
         stop: Box::new(move || client.stop()),
         remove: Box::new(move || files.remove()),
@@ -166,7 +171,7 @@ impl Platform for LinuxPlatform {
             let why = format!("{user} is not allowed to sign in (group or uid)");
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
         }
-        let spec = WorkerSpec {
+        let spec = SessionWorkerSpec {
             path: self.worker.clone(),
             session_id: self.disk_id(id),
             user: user.to_owned(),
@@ -175,8 +180,8 @@ impl Platform for LinuxPlatform {
             agent_path: agent_path.to_owned(),
             xkb_layout: self.layout.clone(),
             allow_root: self.allow_root,
-            open_timeout: worker_client::OPEN_TIMEOUT,
-            stop_timeout: worker_client::STOP_TIMEOUT,
+            open_timeout: session_worker_client::OPEN_TIMEOUT,
+            stop_timeout: session_worker_client::STOP_TIMEOUT,
         };
         let l = (self.launch)(&spec)?;
         // Fails closed (#572 item 1): a session whose end can't be watched isn't handed out. On an

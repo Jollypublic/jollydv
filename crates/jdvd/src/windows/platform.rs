@@ -29,9 +29,11 @@ fn unsupported() -> io::Error {
 
 /// The sign-in check: a Windows account's, through `LogonUserW`.
 #[derive(Clone)]
-pub struct Pam(Arc<Signin>);
+pub struct SignInBackend(Arc<Signin>);
 
-impl Pam {
+pub use SignInBackend as Pam;
+
+impl SignInBackend {
     pub fn system() -> Self {
         Self(Signin::system())
     }
