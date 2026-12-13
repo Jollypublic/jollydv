@@ -1130,7 +1130,7 @@ async fn run_spike(web_dir: PathBuf) -> std::io::Result<()> {
     )
     .await;
     client.auth_done();
-    spike_relay::relay(agent, client, agent_relay::monotonic_us).await
+    spike_relay::relay(agent, client, jdv_clock::monotonic_us).await
 }
 
 #[path = "main/tests.rs"]

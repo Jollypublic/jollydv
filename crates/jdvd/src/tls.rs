@@ -67,7 +67,7 @@ pub fn exposure_refusal(
 
 /// Whose certificate jdvd serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
+pub enum CertOrigin {
     /// The operator's, from `--tls-cert`.
     Operator,
     /// jdvd's own, self-signed; `new` when this start made it, for the first time or again.
@@ -79,16 +79,16 @@ pub struct Served {
     pub config: Arc<ServerConfig>,
     /// The [`fingerprint`] of the leaf certificate.
     pub sha256: String,
-    pub source: Source,
+    pub source: CertOrigin,
 }
 
 impl Served {
     /// The line jdvd logs once at its start, for an operator to compare with what a browser shows.
     pub fn log_line(&self) -> String {
         let whose = match self.source {
-            Source::Operator => "",
-            Source::BuiltIn { new: false } => " (built-in)",
-            Source::BuiltIn { new: true } => " (built-in, new)",
+            CertOrigin::Operator => "",
+            CertOrigin::BuiltIn { new: false } => " (built-in)",
+            CertOrigin::BuiltIn { new: true } => " (built-in, new)",
         };
         format!("certificate sha256 {}{whose}", self.sha256)
     }
@@ -167,7 +167,7 @@ fn config_for(
         Some((c, k)) => {
             eprintln!("jdvd: TLS: using operator certificate {}", c.display());
             let cert = read_named("TLS certificate", c)?;
-            ((cert, private_key(k)?), Source::Operator)
+            ((cert, private_key(k)?), CertOrigin::Operator)
         }
         #[cfg(unix)]
         None => {
@@ -190,7 +190,7 @@ fn config_for(
                 ),
             }
             let pair = (fs::read(&own.0)?, private_key(&own.1)?);
-            (pair, Source::BuiltIn { new })
+            (pair, CertOrigin::BuiltIn { new })
         }
         // The bytes of the handles judged `Private`, the pair written first when it is not there.
         #[cfg(windows)]
@@ -198,7 +198,7 @@ fn config_for(
             let files = jdv_platform_win::trusted::Win32;
             let (cert, key, new) = crate::win_tls::own_pair(&files, dir, &own.0, &own.1, names)?;
             eprintln!("jdvd: TLS: using the self-signed pair in {}", dir.display());
-            ((cert, key), Source::BuiltIn { new })
+            ((cert, key), CertOrigin::BuiltIn { new })
         }
     };
     let chain = CertificateDer::pem_slice_iter(&cert)

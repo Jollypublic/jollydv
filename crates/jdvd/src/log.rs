@@ -167,7 +167,7 @@ pub(crate) mod file {
         /// Each line in the file starts with its UTC time, so a line's timing can be read from the file.
         #[test]
         fn each_line_starts_with_its_utc_time() {
-            let dir = Dir::new("stamp");
+            let dir = LogDir::new("stamp");
             emit(Some(&dir.file(CAP)), at(), "INFO jdv: one");
             assert_eq!(
                 dir.read("jdvd.log"),
@@ -181,15 +181,15 @@ pub(crate) mod file {
         }
 
         /// A scratch directory, removed with what it holds on drop.
-        struct Dir(PathBuf);
+        struct LogDir(PathBuf);
 
-        impl Dir {
-            fn new(name: &str) -> Dir {
+        impl LogDir {
+            fn new(name: &str) -> LogDir {
                 let d =
                     std::env::temp_dir().join(format!("jdvd-log-{name}-{}", std::process::id()));
                 let _ = std::fs::remove_dir_all(&d);
                 std::fs::create_dir(&d).expect("a scratch directory");
-                Dir(d)
+                LogDir(d)
             }
             fn read(&self, name: &str) -> String {
                 std::fs::read_to_string(self.0.join(name)).unwrap_or_default()
@@ -199,7 +199,7 @@ pub(crate) mod file {
             }
         }
 
-        impl Drop for Dir {
+        impl Drop for LogDir {
             fn drop(&mut self) {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
@@ -208,7 +208,7 @@ pub(crate) mod file {
         /// #1994: under the service control manager each line goes to the file; a restart appends to it.
         #[test]
         fn under_the_scm_lines_go_to_the_file() {
-            let dir = Dir::new("file");
+            let dir = LogDir::new("file");
             let f = dir.file(CAP);
             assert!(emit(Some(&f), at(), "INFO jdv: one") && emit(Some(&f), at(), "WARN jdv: two"));
             let t = "2026-12-06T10:00:00.123Z";
@@ -232,7 +232,7 @@ pub(crate) mod file {
         /// At the cap the file becomes `jdvd.log.1`, replacing an older one, and a new file starts.
         #[test]
         fn the_file_rolls_at_the_cap_keeping_one() {
-            let dir = Dir::new("roll");
+            let dir = LogDir::new("roll");
             let f = dir.file(2 * 36);
             for n in 1..=5 {
                 emit(Some(&f), at(), &format!("line {n} ---"));
@@ -250,7 +250,7 @@ pub(crate) mod file {
         /// An agent's stderr line, as `agent_log::drain` logs it, lands in the file with jdvd's own.
         #[test]
         fn a_relayed_agent_line_lands_in_the_file() {
-            let dir = Dir::new("agent");
+            let dir = LogDir::new("agent");
             let r = log::Record::builder()
                 .level(log::Level::Warn)
                 .target("jdv::agent")

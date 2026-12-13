@@ -1607,7 +1607,7 @@ async fn with_the_slots_full_an_over_rate_source_is_closed_and_evicts_nobody() {
 /// deadline was pushed back while it slept and the wake for that change was not yet seen.
 #[tokio::test(start_paused = true)]
 async fn a_deadline_pushed_back_during_the_wait_keeps_the_connection() {
-    let clock = Clock::new(); // closes at 5 s
+    let clock = TimerWatch::new(); // closes at 5 s
     let watching = clock.clone();
     let mut watch = tokio::spawn(async move { watching.watch().await });
     tokio::time::sleep(Duration::from_secs(4)).await;
