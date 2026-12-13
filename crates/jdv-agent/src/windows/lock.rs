@@ -20,7 +20,7 @@ use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::desktops::kind_of;
 use jdv_platform_win::lock::Locker;
 use jdv_platform_win::sas_plan::Kind;
-use jdv_proto::local::LockResult;
+use jdv_proto::local_channel::LockResult;
 
 use crate::agent_loop::LockLink;
 
@@ -115,7 +115,7 @@ mod tests {
     use jdv_platform_win::desktop::Rights;
     use jdv_platform_win::lock::FakeLocker;
     use jdv_platform_win::probe::{Code, Failure};
-    use jdv_proto::frame::{HEADER_LEN, Header};
+    use jdv_proto::header::{HEADER_LEN, Header};
     use jdv_proto::local_channel::{LocalDirection, message_type};
     use jdv_proto::testing::local_type;
 

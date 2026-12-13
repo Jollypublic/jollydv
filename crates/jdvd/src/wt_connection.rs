@@ -88,7 +88,7 @@ pub(crate) async fn serve<P: Platform>(
 pub(crate) mod tests {
     use super::*;
     use crate::sessions::tests::serving::next_answering;
-    use crate::{platform::Pam, sign_in::lock, wt_server};
+    use crate::{platform::SignInBackend, sign_in::lock, wt_server};
     use crate::{server::Unsupported, server::tests::TestPam, tokens::MAX_OPEN_PER_USER};
     use data_encoding::BASE64URL_NOPAD;
     use futures_util::SinkExt;
@@ -198,7 +198,7 @@ pub(crate) mod tests {
         async fn start(name: &str) -> Fx {
             let dir = std::env::temp_dir().join(format!("jdvd-wt-{name}-{}", std::process::id()));
             let mut sh = Shared::bare(&dir);
-            sh.router.pam = Pam::new(Arc::new(TestPam));
+            sh.router.pam = SignInBackend::new(Arc::new(TestPam));
             // alice has no passwd entry on the test host.
             sh.router.account_of = |name| Ok((name.to_owned(), 1000));
             let sh = Arc::new(sh);

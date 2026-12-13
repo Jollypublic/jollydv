@@ -1,6 +1,6 @@
 //! The Windows stand-in for linux/platform.rs, `crate::platform` on Windows. Its sign-in is a Windows account's
-//! (`win_login`), and a create is the agent's launch into the console session and its channel (`win_platform`);
-//! an attach re-checks the account by the token's SID (`Signin::recheck`).
+//! (`windows::sign_in`), and a create is the agent's launch into the console session and its channel
+//! (`windows::agent_launch`); an attach re-checks the account by the token's SID (`Signin::recheck`).
 
 use std::io;
 use std::net::IpAddr;
@@ -17,9 +17,9 @@ use jdv_platform_win::session_state::{SessionState, Win32SessionState};
 
 use crate::sessions::{Created, Platform};
 use crate::tokens::WinAccount;
-use crate::win_lock::{LockOnLeave, Reads};
-use crate::win_login::Signin;
-use crate::win_platform::Agents;
+use crate::windows::agent_launch::Agents;
+use crate::windows::lock::{LockOnLeave, Reads};
+use crate::windows::sign_in::Signin;
 
 fn unsupported() -> io::Error {
     io::Error::new(
@@ -31,8 +31,6 @@ fn unsupported() -> io::Error {
 /// The sign-in check: a Windows account's, through `LogonUserW`.
 #[derive(Clone)]
 pub struct SignInBackend(Arc<Signin>);
-
-pub use SignInBackend as Pam;
 
 impl SignInBackend {
     pub fn system() -> Self {

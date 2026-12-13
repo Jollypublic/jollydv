@@ -54,28 +54,11 @@ mod wt_connection;
 #[cfg(feature = "webtransport")]
 mod wt_server;
 
-// The moved modules' old names, kept for the files that still use them.
+// `crate::platform`: the platform module of this build.
 #[cfg(unix)]
 use linux::platform;
-#[cfg(any(windows, test))]
-use sign_in as login;
-#[cfg(test)]
-use tile_relay as tiles;
-#[cfg(any(windows, test))]
-use windows::agent_launch as win_platform;
-#[cfg(test)]
-use windows::console as win_console;
-#[cfg(any(windows, test))]
-use windows::files as win_files;
-use windows::lock as win_lock;
 #[cfg(windows)]
 use windows::platform;
-#[cfg(any(windows, test))]
-use windows::sas as win_sas;
-#[cfg(any(windows, test))]
-use windows::service as win_service;
-#[cfg(any(windows, test))]
-use windows::sign_in as win_login;
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::PathBuf;

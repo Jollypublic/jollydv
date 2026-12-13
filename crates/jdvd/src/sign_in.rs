@@ -20,7 +20,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::failure_budget::FailureBudget;
 #[cfg(unix)]
 use crate::failure_budget::hashed_buckets::{HashedBuckets, Refusal};
-use crate::platform::Pam;
+use crate::platform::SignInBackend;
 #[cfg(unix)]
 pub use crate::platform::account_of;
 use crate::sign_in_rate_limit::{Login, Outcome, SignInRateLimit, Ticket};
@@ -137,7 +137,7 @@ pub fn allow_list(groups: Option<Vec<String>>) -> Allowed {
 
 /// The limiter is shared with the connection limits of the listener.
 pub struct Router {
-    pub pam: Pam,
+    pub pam: SignInBackend,
     pub limiter: Arc<Mutex<SignInRateLimit>>,
     pub tokens: Arc<Mutex<Tokens>>,
     /// `--trusted-source`: the addresses exempt from the per-source limits.
@@ -224,7 +224,7 @@ impl Router {
                 return refused;
             }
         };
-        // `Pam::authenticate` releases PAM's lock before it returns, so the padding is outside it.
+        // `SignInBackend::authenticate` releases PAM's lock before it returns, so the padding is outside it.
         // The ticket is finished on the blocking thread, so a dropped connection still counts.
         let started = tokio::time::Instant::now();
         let (pam, name, allow_root, account_of) = (

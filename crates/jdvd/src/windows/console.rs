@@ -21,7 +21,7 @@ use jdv_proto::control::{ConsoleCapture, ConsoleState, Control, DesktopKind, Sas
 use jdv_proto::local_channel::CaptureState;
 use tokio::task::JoinHandle;
 
-use crate::win_lock::Reads;
+use crate::windows::lock::Reads;
 
 const LOG: &str = "jdv::console";
 /// `input_desktop`'s rate: at most this many a second.

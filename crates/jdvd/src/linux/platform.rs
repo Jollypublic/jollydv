@@ -25,8 +25,6 @@ use crate::sessions::{Created, End, Exited, Platform};
 /// The sign-in check: an account's password, through PAM.
 pub use jdv_platform_linux::pam::Pam as SignInBackend;
 
-pub use SignInBackend as Pam;
-
 /// jdvd's end of a session's local channel, as a create hands it back.
 pub type AgentEnd = std::os::unix::net::UnixStream;
 

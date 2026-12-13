@@ -35,11 +35,3 @@ pub mod tiles;
 pub const PROTOCOL_VERSION: u64 = 1;
 
 pub use header::encode_message;
-
-// The modules' old paths, kept for their users.
-pub use local_channel as local;
-/// `header` and `registry` under the one module they were split from.
-pub mod frame {
-    pub use crate::header::*;
-    pub use crate::registry::*;
-}

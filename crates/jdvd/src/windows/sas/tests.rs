@@ -94,7 +94,7 @@ fn answered(seq: &mut Sequence, now: Instant) -> Option<SasOutcome> {
     while !ended(&seq.seams.in_flight.lock().unwrap()) {
         std::thread::sleep(MS);
     }
-    crate::win_console::tests::spend_budget();
+    crate::windows::console::tests::spend_budget();
     seq.tick(now)
 }
 
@@ -308,5 +308,5 @@ async fn a_task_another_sequence_left_is_not_taken() {
 #[test]
 fn the_marker_names_the_service_jdvd_runs_as() {
     let name = jdv_platform_win_setup::names::SERVICE_NAME;
-    assert_eq!(crate::win_service::NAME, name);
+    assert_eq!(crate::windows::service::NAME, name);
 }

@@ -12,7 +12,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use jdv_proto::file::{MAX_FILE, MAX_OFFERS};
+use jdv_proto::file::{MAX_FILE_BYTES, MAX_OFFERS};
 use jdv_proto::file_name;
 
 /// Suffixes tried after the name itself: `stem (1).ext` to `stem (99).ext`, never an overwrite.
@@ -153,7 +153,7 @@ pub const REPARSE_POINT: u32 = 0x400;
 pub fn list<F: UserFs>(fs: &mut F, g: &F::Guard, h: &F::Handle) -> Result<Vec<Entry>, StoreError> {
     let mut files = fs.list(g, h, MAX_ENTRIES).map_err(failed("list"))?;
     let regular = |e: &Entry| e.attributes & (DIRECTORY | REPARSE_POINT) == 0;
-    files.retain(|e| regular(e) && e.size <= MAX_FILE && file_name::check(&e.name).is_ok());
+    files.retain(|e| regular(e) && e.size <= MAX_FILE_BYTES && file_name::check(&e.name).is_ok());
     files.sort_by(|a, b| b.written.cmp(&a.written).then_with(|| a.name.cmp(&b.name)));
     files.truncate(MAX_OFFERS);
     Ok(files)

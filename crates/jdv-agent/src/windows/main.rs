@@ -20,7 +20,7 @@ use jdv_capture::CapturedFrame;
 use jdv_codec::h264::{check_picture, library_path};
 #[cfg(any(windows, test))]
 use jdv_platform_win::display_plan::Mode;
-use jdv_proto::local::{CaptureState, Codec};
+use jdv_proto::local_channel::{CaptureState, Codec};
 
 use crate::agent_loop::{Agent, CaptureSource};
 use crate::{Encode, MakeEncoder, io};

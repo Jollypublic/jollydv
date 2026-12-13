@@ -37,7 +37,7 @@ use jdv_platform_win::display_plan::{Decision, Kind, Layout, Mode, Target, decid
 use jdv_platform_win::follower::{Action as Go, Follower, Why};
 use jdv_platform_win::probe::{Code, Failure as Fail};
 use jdv_platform_win::sas_plan::Kind as DesktopKind;
-use jdv_proto::local::{CaptureReason as Reason, CaptureState, INPUT_DESKTOP_NAME_MAX};
+use jdv_proto::local_channel::{CaptureReason as Reason, CaptureState, INPUT_DESKTOP_NAME_MAX};
 
 use crate::agent_loop::InputDesktops;
 use crate::windows::cursor::Feed;

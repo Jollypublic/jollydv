@@ -152,12 +152,12 @@ async fn start_with(name: &str, operator: bool, extra: &[(&str, Vec<u8>)]) -> Fx
 /// Serves `cfg`, made under `dir` by [`config`]; `operator` as for [`start`].
 #[cfg(unix)]
 async fn launch(dir: PathBuf, cfg: Config, operator: bool) -> Fx {
-    launch_with(dir, cfg, operator, Pam::new(Arc::new(TestPam))).await
+    launch_with(dir, cfg, operator, SignInBackend::new(Arc::new(TestPam))).await
 }
 
 /// [`launch`] on `pam`.
 #[cfg(unix)]
-async fn launch_with(dir: PathBuf, cfg: Config, operator: bool, pam: Pam) -> Fx {
+async fn launch_with(dir: PathBuf, cfg: Config, operator: bool, pam: SignInBackend) -> Fx {
     let tls_dir = dir.join("tls");
     let (tls_cert, trusted) = if operator {
         let (c, k) = operator_pair(&dir);
@@ -699,7 +699,7 @@ async fn a_bundle_load_error_refuses_start() {
         ..cfg
     };
     let listener = TcpListener::bind(cfg.listen[0]).await.unwrap();
-    let pam = Pam::new(Arc::new(TestPam));
+    let pam = SignInBackend::new(Arc::new(TestPam));
     let refused = serve(listener, cfg, Unsupported, pam);
     let e = tokio::time::timeout(Duration::from_secs(5), refused)
         .await
@@ -725,7 +725,7 @@ async fn ready_comes_after_the_load() {
     };
     let called = AtomicBool::new(false);
     let listener = TcpListener::bind(cfg.listen[0]).await.unwrap();
-    let pam = Pam::new(Arc::new(TestPam));
+    let pam = SignInBackend::new(Arc::new(TestPam));
     let e = serve_with(
         vec![listener],
         None,
@@ -743,7 +743,7 @@ async fn ready_comes_after_the_load() {
     let (go, stop) = oneshot::channel::<()>();
     let go = std::cell::Cell::new(Some(go));
     let listener = TcpListener::bind(cfg.listen[0]).await.unwrap();
-    let pam = Pam::new(Arc::new(TestPam));
+    let pam = SignInBackend::new(Arc::new(TestPam));
     let ready = || {
         called.store(true, Ordering::Relaxed);
         drop(go.take());
@@ -771,7 +771,7 @@ async fn two_listen_addresses_both_answer() {
     assert_eq!(addrs.len(), 2);
     let (go, stop) = oneshot::channel::<()>();
     let stop = async { drop(stop.await) };
-    let pam = Pam::new(Arc::new(TestPam));
+    let pam = SignInBackend::new(Arc::new(TestPam));
     let served = serve_with(listeners, None, cfg, Unsupported, pam, stop, || {});
     let served = tokio::spawn(served);
     for &addr in &addrs {
@@ -808,7 +808,10 @@ async fn both_wildcard_addresses_bind_on_one_port() {
     let v6 = [(Ipv6Addr::UNSPECIFIED, port).into()];
     let mut listeners = bind_all(&v6, true, bind_tcp).await.unwrap();
     listeners.push(v4);
-    let (pam, stop) = (Pam::new(Arc::new(TestPam)), std::future::pending());
+    let (pam, stop) = (
+        SignInBackend::new(Arc::new(TestPam)),
+        std::future::pending(),
+    );
     tokio::spawn(serve_with(
         listeners,
         None,
@@ -1030,7 +1033,7 @@ async fn webtransport_is_served_on_every_listen_address() {
     // Each UDP socket is dropped here, for the start to bind.
     let listeners = vec![tcp_and_udp().await.0, tcp_and_udp().await.0];
     let addrs: Vec<_> = listeners.iter().map(|l| l.local_addr().unwrap()).collect();
-    let pam = Pam::new(Arc::new(TestPam));
+    let pam = SignInBackend::new(Arc::new(TestPam));
     let stop = std::future::pending();
     tokio::spawn(serve_with(
         listeners,
@@ -1197,7 +1200,12 @@ async fn udp_bind_failure_is_status_2() {
         webtransport: true,
         ..cfg
     };
-    let refused = serve(listener, cfg, Unsupported, Pam::new(Arc::new(TestPam)));
+    let refused = serve(
+        listener,
+        cfg,
+        Unsupported,
+        SignInBackend::new(Arc::new(TestPam)),
+    );
     let e = tokio::time::timeout(Duration::from_secs(5), refused)
         .await
         .expect("refused at once")
@@ -1220,7 +1228,12 @@ async fn webtransport_on_is_refused_in_a_build_without_it() {
         ..config(&dir, &[])
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let refused = serve(listener, cfg, Unsupported, Pam::new(Arc::new(TestPam)));
+    let refused = serve(
+        listener,
+        cfg,
+        Unsupported,
+        SignInBackend::new(Arc::new(TestPam)),
+    );
     let e = tokio::time::timeout(Duration::from_secs(5), refused)
         .await
         .expect("refused at once")
@@ -1247,7 +1260,12 @@ async fn a_refused_key_is_status_2() {
         ..cfg
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let refused = serve(listener, cfg, Unsupported, Pam::new(Arc::new(TestPam)));
+    let refused = serve(
+        listener,
+        cfg,
+        Unsupported,
+        SignInBackend::new(Arc::new(TestPam)),
+    );
     let e = tokio::time::timeout(Duration::from_secs(5), refused)
         .await
         .expect("refused at once")
@@ -1519,7 +1537,7 @@ async fn thirty_clients(trusted: bool) -> Vec<Result<(), String>> {
     if trusted {
         cfg.trusted = Trusted::parse([std::net::Ipv4Addr::new(127, 0, 0, 5).to_string()]).unwrap();
     }
-    let f = launch_with(dir, cfg, false, Pam::new(Arc::new(EveryonePam))).await;
+    let f = launch_with(dir, cfg, false, SignInBackend::new(Arc::new(EveryonePam))).await;
     let mut others = Vec::new();
     for n in 10..74 {
         for _ in 0..if trusted { 4 } else { 1 } {
@@ -2108,7 +2126,7 @@ async fn an_unread_101_is_closed_at_10s() {
     let dir = std::env::temp_dir().join(format!("jdvd-server-101-{}", std::process::id()));
     let sh = Arc::new(Shared {
         router: Router {
-            pam: Pam::system(),
+            pam: SignInBackend::system(),
             limiter: Arc::default(),
             tokens: Arc::default(),
             trusted: Default::default(),

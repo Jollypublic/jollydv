@@ -19,9 +19,6 @@ pub const STALL_S: u64 = 60;
 /// Longest `file-cancel` `reason` in bytes.
 pub const MAX_REASON: usize = 64;
 
-// The old name, kept for its users.
-pub use self::MAX_FILE_BYTES as MAX_FILE;
-
 /// `file_cancel` reasons; any other reads as `cancelled`.
 pub const CANCELLED: &str = "cancelled";
 pub const BAD_NAME: &str = "bad_name";

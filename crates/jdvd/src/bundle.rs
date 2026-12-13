@@ -319,7 +319,7 @@ pub(crate) fn read_same(path: &Path, md: &Metadata) -> Result<Vec<u8>, LoadError
     crate::windows::files::read(&jdv_platform_win::trusted::Win32, path, md.len())
 }
 
-// The tests set Unix owners and modes; win_files tests the Windows check with its fake.
+// The tests set Unix owners and modes; `windows::files` tests the Windows check with its fake.
 #[cfg(unix)]
 #[cfg(test)]
 mod tests;

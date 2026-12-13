@@ -21,9 +21,10 @@ use jdv_platform_win::clipboard::Clipboard;
 use jdv_platform_win::clipboard_text::{from_clipboard, offer, to_clipboard};
 use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::display_plan::{Decision, Kind, Mode, Target};
+use jdv_platform_win::line_grammar::Verdict;
 use jdv_platform_win::probe::{self, Whose};
-use jdv_platform_win::selftest::{Line, Verdict};
-use jdv_proto::local::{CaptureReason, CaptureState::Waiting};
+use jdv_platform_win::selftest::Line;
+use jdv_proto::local_channel::{CaptureReason, CaptureState::Waiting};
 
 use crate::Encode;
 use crate::windows::source::{Capture, Dup};

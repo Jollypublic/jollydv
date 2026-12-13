@@ -43,7 +43,7 @@ use crate::control_socket;
 use crate::failure_budget::{FailureBudget, hashed_buckets::HashedBuckets};
 use crate::headers::{self, Page};
 use crate::liveness::Origin;
-use crate::platform::Pam;
+use crate::platform::SignInBackend;
 use crate::sessions::{self, Platform, Registry};
 use crate::sign_in::{MAX_BODY, Resp, Router, error, lock, now};
 use crate::sign_in_rate_limit::{Conn, SourceKey};
@@ -577,7 +577,7 @@ pub async fn run<P: Platform>(cfg: Config, platform: P) -> io::Result<()> {
         Some(control),
         cfg,
         platform,
-        Pam::system(),
+        SignInBackend::system(),
         stop,
         || {},
     )
@@ -631,7 +631,16 @@ async fn bind_then_serve<P: Platform>(
         listeners = bind_all(&cfg.listen, cfg.listen_given, bind) => listeners?,
         () = &mut stop => return Ok(()),
     };
-    serve_with(listeners, None, cfg, platform, Pam::system(), stop, bound).await
+    serve_with(
+        listeners,
+        None,
+        cfg,
+        platform,
+        SignInBackend::system(),
+        stop,
+        bound,
+    )
+    .await
 }
 
 /// The CLI socket's listener: none on Windows yet, so `None` is the only value there.
@@ -647,7 +656,7 @@ pub async fn serve<P: Platform>(
     listener: TcpListener,
     cfg: Config,
     platform: P,
-    pam: Pam,
+    pam: SignInBackend,
 ) -> io::Result<()> {
     serve_with(
         vec![listener],
@@ -666,7 +675,7 @@ async fn serve_with<P: Platform>(
     control: Option<ControlListener>,
     cfg: Config,
     platform: P,
-    pam: Pam,
+    pam: SignInBackend,
     stop: impl Future<Output = ()>,
     ready: impl FnOnce(),
 ) -> io::Result<()> {
@@ -877,7 +886,7 @@ impl Shared<Unsupported> {
     pub(crate) fn bare(dir: &Path) -> Self {
         Shared {
             router: Router {
-                pam: Pam::system(),
+                pam: SignInBackend::system(),
                 limiter: Arc::default(),
                 tokens: Arc::default(),
                 trusted: Default::default(),

@@ -50,11 +50,11 @@ use jdv_proto::{channel, message_type};
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
-use crate::login::lock;
-use crate::win_login::Why;
-use crate::win_platform::Kill;
-use crate::win_sas::{Seams, Sequence};
-use crate::win_service::NAME;
+use crate::sign_in::lock;
+use crate::windows::agent_launch::Kill;
+use crate::windows::sas::{Seams, Sequence};
+use crate::windows::service::NAME;
+use crate::windows::sign_in::Why;
 #[cfg(windows)]
 use jdv_platform_win::processes::Process;
 
@@ -943,8 +943,8 @@ impl Served {
 }
 
 /// `sas`: signed in, unlocked and the input desktop `Default` at its start, else `not-run`. Ctrl+Alt+Del goes as
-/// a client's keys through win_sas's [`Sequence`] with the service's seams, the keys it forwards to a real agent,
-/// whose `input_desktop` reports and the timer feed the attempt. PASS when the outcome is `confirmed` and the
+/// a client's keys through `windows::sas`'s [`Sequence`] with the service's seams, the keys it forwards to a real
+/// agent, whose `input_desktop` reports and the timer feed the attempt. PASS when the outcome is `confirmed` and the
 /// policy value afterwards equals the one before; the time from the Delete is printed. Escape
 /// then goes to the agent to leave the screen, and the desktop it reports then is printed, not judged. The seams are
 /// the service's, so `decide` takes this SYSTEM process in session 0 for it (PA-04's session-0 caller), and a marker
@@ -1378,19 +1378,19 @@ impl Host for Win32Host {
     }
     fn agent(&self, name: &'static str) -> io::Result<Launched> {
         let (read, write, kill) =
-            crate::win_platform::selftest_agent(&self.agent, Some(name), &self.openh264)?;
+            crate::windows::agent_launch::selftest_agent(&self.agent, Some(name), &self.openh264)?;
         Ok((Box::new(read), Box::new(write), kill))
     }
     fn served(&self) -> io::Result<Launched> {
         let (read, write, kill) =
-            crate::win_platform::selftest_agent(&self.agent, None, &self.openh264)?;
+            crate::windows::agent_launch::selftest_agent(&self.agent, None, &self.openh264)?;
         Ok((Box::new(read), Box::new(write), kill))
     }
     fn staged(&self) -> Option<Staged> {
         lock(&self.staged).clone()
     }
     fn signin(&self, user: &str, password: Zeroizing<Vec<u8>>) -> Result<(), Why> {
-        crate::win_login::Signin::system().selftest(user, password)
+        crate::windows::sign_in::Signin::system().selftest(user, password)
     }
     fn agents(&self) -> io::Result<Vec<(u32, u32)>> {
         let image = self.agent.file_name().unwrap_or_default();
@@ -1428,7 +1428,7 @@ impl Host for Win32Host {
         Win32SessionState.query(id)
     }
     fn seams(&self) -> Arc<Seams> {
-        crate::win_sas::win32(Some(jdv_platform_win_setup::names::SERVICE_NAME))
+        crate::windows::sas::win32(Some(jdv_platform_win_setup::names::SERVICE_NAME))
     }
     fn cad(&self) -> Option<u32> {
         use jdv_platform_win::session_state::{SessionState, Win32SessionState};

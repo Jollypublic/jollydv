@@ -190,8 +190,8 @@ fn the_list_is_the_folder_s_regular_files() {
     // A name the protocol refuses and a file over the transfer limit are not offered.
     let small = [entry("a.txt", 3, 2, 0x20), entry("CON", 1, 5, 0x20)];
     let large = [
-        entry("big", MAX_FILE + 1, 9, 0x20),
-        entry("full", MAX_FILE, 1, 0x20),
+        entry("big", MAX_FILE_BYTES + 1, 9, 0x20),
+        entry("full", MAX_FILE_BYTES, 1, 0x20),
     ];
     assert_eq!(listed(small.into_iter().chain(large)), ["a.txt", "full"]);
 }

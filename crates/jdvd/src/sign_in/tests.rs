@@ -98,7 +98,7 @@ fn router_apart(names: &[&str]) -> (Router, Arc<TestPam>) {
 fn router_on<P: PamBackend>(allow_root: bool, pam: P) -> (Router, Arc<P>) {
     let pam = Arc::new(pam);
     let r = Router {
-        pam: Pam::new(pam.clone()),
+        pam: SignInBackend::new(pam.clone()),
         limiter: Arc::default(),
         tokens: Arc::default(),
         trusted: Default::default(),

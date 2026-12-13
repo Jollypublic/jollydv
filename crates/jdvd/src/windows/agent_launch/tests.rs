@@ -411,7 +411,7 @@ async fn select(
 ) -> Result<Attached, SelectError> {
     let tokens = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
     let now = std::time::Instant::now();
-    let token = crate::login::lock(&tokens).issue(user, uid(user), now);
+    let token = crate::sign_in::lock(&tokens).issue(user, uid(user), now);
     let revoker = Revoker::new(tokens, &token.unwrap());
     let session = session.map(str::to_owned);
     let req = SessionSelect {
@@ -477,7 +477,7 @@ async fn a_console_select_is_rechecked_with_the_tokens_record() {
     };
     let now = std::time::Instant::now;
     let select = async |win: Option<WinAccount>| {
-        let token = crate::login::lock(&tokens).issue_for("alice", 1000, win, now());
+        let token = crate::sign_in::lock(&tokens).issue_for("alice", 1000, win, now());
         let revoker = Revoker::new(tokens.clone(), &token.unwrap());
         let peer = IpAddr::from([192, 0, 2, 1]);
         let req = crate::sessions::tests::own();
@@ -499,7 +499,7 @@ async fn a_console_select_is_rechecked_with_the_tokens_record() {
         [vec![Some(win); 4], vec![None]].concat()
     );
     // A dead token is not re-checked.
-    let token = crate::login::lock(&tokens).issue_for("alice", 1000, None, now());
+    let token = crate::sign_in::lock(&tokens).issue_for("alice", 1000, None, now());
     let revoker = Revoker::new(tokens.clone(), &token.unwrap());
     revoker.revoke();
     let peer = IpAddr::from([192, 0, 2, 1]);
