@@ -65,14 +65,8 @@ impl TryFrom<String> for Codec {
     }
 }
 
-/// A damaged rectangle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Region {
-    pub x: u16,
-    pub y: u16,
-    pub w: u16,
-    pub h: u16,
-}
+// The region type, under its old path for its users.
+pub use crate::geometry::Region;
 
 /// A `video_frame` body; `payload` is the codec payload (`EncodedVideoChunk` data).
 #[derive(Debug, Clone, PartialEq, Eq)]
