@@ -3,9 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { encodeMessage, FLAG_CBOR } from "./proto.ts";
 import { decode, encode } from "./cbor.ts";
-import { CHUNK, MAX_BUFFERED, STALL_BACKSTOP_MS, TYPE_FILE_OFFER, encodeAccept, encodeOffer } from "./files.ts";
+import { CHUNK, MAX_BUFFERED, STALL_BACKSTOP_MS, encodeAccept, encodeOffer } from "./files.ts";
 import type { Corner } from "./toolbar_geom.ts";
 import { createFilesUi, makeSave, mountFiles, outcomeText, type Doc, type El, type FilesApi } from "./files_ui.ts";
+import { MESSAGE_TYPE } from "./protocol_constants.ts";
 
 class Fake implements El {
   textContent: string | null = "";
@@ -238,7 +239,7 @@ test("mountFiles: a download silent for STALL_BACKSTOP_MS fails timeout on the p
 test("mountFiles: only channel-5 messages reach the module; the hook shows its state", () => {
   const m = mountEnv();
   assert.deepEqual(m.target.__jdvFiles.offers, []);
-  m.feed(encodeMessage(4, TYPE_FILE_OFFER, encode({ id: 2, name: "a.txt", size: 1 }), FLAG_CBOR));
+  m.feed(encodeMessage(4, MESSAGE_TYPE.file_offer, encode({ id: 2, name: "a.txt", size: 1 }), FLAG_CBOR));
   assert.equal(m.target.__jdvFiles.offers.length, 0);
   m.feed(encodeOffer({ id: 2, name: "a.txt", size: 1 }));
   assert.equal(m.target.__jdvFiles.offers.length, 1);

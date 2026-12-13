@@ -3,14 +3,8 @@
 import { FLAG_CBOR, HEADER_LEN, decodeHeader, encodeMessage } from "./proto.ts";
 import { decode, encode } from "./cbor.ts";
 import { Sha256 } from "./sha256.ts";
-import { ACK_EVERY_BYTES, MAX_FILE_BYTES, STALL_S } from "./protocol_constants.ts";
+import { ACK_EVERY_BYTES, CHANNEL, MAX_FILE_BYTES, MESSAGE_TYPE, STALL_S } from "./protocol_constants.ts";
 
-export const CHANNEL_FILE = 5;
-export const TYPE_FILE_OFFER = 0x0500;
-export const TYPE_FILE_ACCEPT = 0x0501;
-export const TYPE_FILE_CHUNK = 0x0502;
-export const TYPE_FILE_DONE = 0x0503;
-export const TYPE_FILE_CANCEL = 0x0504;
 /** At most this many live server offers per connection (§4.4). */
 export const MAX_OFFERS = 64;
 
@@ -42,16 +36,16 @@ export function checkName(name: string): boolean {
 }
 
 const msg = (type: number, v: Record<string, number | string | Uint8Array>) =>
-  encodeMessage(CHANNEL_FILE, type, encode(v), FLAG_CBOR);
+  encodeMessage(CHANNEL.file, type, encode(v), FLAG_CBOR);
 
 // Key order matches the jdv-proto golden vectors.
-export const encodeOffer = (o: { id: number; name: string; size: number }) => msg(TYPE_FILE_OFFER, o);
-export const encodeAccept = (a: { id: number; offset?: number }) => msg(TYPE_FILE_ACCEPT, a.offset === undefined ? { id: a.id } : { id: a.id, offset: a.offset });
+export const encodeOffer = (o: { id: number; name: string; size: number }) => msg(MESSAGE_TYPE.file_offer, o);
+export const encodeAccept = (a: { id: number; offset?: number }) => msg(MESSAGE_TYPE.file_accept, a.offset === undefined ? { id: a.id } : { id: a.id, offset: a.offset });
 export const encodeChunk = (c: { id: number; offset: number; data: Uint8Array }) =>
-  msg(TYPE_FILE_CHUNK, { id: c.id, offset: c.offset, data: c.data });
+  msg(MESSAGE_TYPE.file_chunk, { id: c.id, offset: c.offset, data: c.data });
 export const encodeDone = (d: { id: number; sha256: Uint8Array; name?: string }) =>
-  msg(TYPE_FILE_DONE, d.name === undefined ? { id: d.id, sha256: d.sha256 } : { id: d.id, sha256: d.sha256, name: d.name });
-export const encodeCancel = (c: { id: number; reason: string }) => msg(TYPE_FILE_CANCEL, c);
+  msg(MESSAGE_TYPE.file_done, d.name === undefined ? { id: d.id, sha256: d.sha256 } : { id: d.id, sha256: d.sha256, name: d.name });
+export const encodeCancel = (c: { id: number; reason: string }) => msg(MESSAGE_TYPE.file_cancel, c);
 
 /** A file the server offers for download. */
 export interface Offer { id: number; name: string; size: number }
@@ -277,19 +271,19 @@ export function createFiles(opts: FilesOptions = {}) {
     receive(m: Uint8Array) {
       if (m.length < HEADER_LEN) return;
       const h = decodeHeader(m);
-      if (h.channel !== CHANNEL_FILE || h.length !== m.length - HEADER_LEN) return;
+      if (h.channel !== CHANNEL.file || h.length !== m.length - HEADER_LEN) return;
       let b: unknown;
       try { b = decode(m.subarray(HEADER_LEN)); } catch { return; }
       if (b === null || typeof b !== "object" || Array.isArray(b) || b instanceof Uint8Array) return;
       const body = b as Record<string, unknown>;
-      if (h.type === TYPE_FILE_OFFER) onOffer(body);
-      else if (h.type === TYPE_FILE_CHUNK) onChunk(body);
-      else if (h.type === TYPE_FILE_ACCEPT) onAccept(body);
-      else if (h.type === TYPE_FILE_DONE) {
+      if (h.type === MESSAGE_TYPE.file_offer) onOffer(body);
+      else if (h.type === MESSAGE_TYPE.file_chunk) onChunk(body);
+      else if (h.type === MESSAGE_TYPE.file_accept) onAccept(body);
+      else if (h.type === MESSAGE_TYPE.file_done) {
         if (up && body.id === up.t.id) onReceipt(up, body);
         else onDone(body);
       }
-      else if (h.type === TYPE_FILE_CANCEL) onCancel(body);
+      else if (h.type === MESSAGE_TYPE.file_cancel) onCancel(body);
     },
     /** Downloads a listed offer; one runs at a time and later ones queue. */
     download(id: number) {

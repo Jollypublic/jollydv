@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { HEADER_LEN, decodeHeader, typeInfo, validateHeader } from "./proto.ts";
 import * as c from "./cbor.ts";
 import * as f from "./files.ts";
-import { MAX_FILE_BYTES } from "./protocol_constants.ts";
+import { MAX_FILE_BYTES, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 const dir = new URL("../../crates/jdv-proto/tests/vectors/", import.meta.url);
 const vec = (n: string) => {
@@ -16,11 +16,11 @@ const body = (m: Uint8Array) => Buffer.from(m.subarray(HEADER_LEN)).toString("ba
 
 test("encoded messages match the jdv-proto golden vectors", () => {
   const cases: [string, number, Uint8Array][] = [
-    ["offer", f.TYPE_FILE_OFFER, f.encodeOffer({ id: 2, name: "report.txt", size: 5 })],
-    ["accept", f.TYPE_FILE_ACCEPT, f.encodeAccept({ id: 2, offset: 32768 })],
-    ["chunk", f.TYPE_FILE_CHUNK, f.encodeChunk({ id: 2, offset: 0, data: Uint8Array.of(104, 105) })],
-    ["done", f.TYPE_FILE_DONE, f.encodeDone({ id: 2, sha256: new Uint8Array(32).fill(7), name: "report.txt" })],
-    ["cancel", f.TYPE_FILE_CANCEL, f.encodeCancel({ id: 2, reason: "cancelled" })],
+    ["offer", MESSAGE_TYPE.file_offer, f.encodeOffer({ id: 2, name: "report.txt", size: 5 })],
+    ["accept", MESSAGE_TYPE.file_accept, f.encodeAccept({ id: 2, offset: 32768 })],
+    ["chunk", MESSAGE_TYPE.file_chunk, f.encodeChunk({ id: 2, offset: 0, data: Uint8Array.of(104, 105) })],
+    ["done", MESSAGE_TYPE.file_done, f.encodeDone({ id: 2, sha256: new Uint8Array(32).fill(7), name: "report.txt" })],
+    ["cancel", MESSAGE_TYPE.file_cancel, f.encodeCancel({ id: 2, reason: "cancelled" })],
   ];
   for (const [n, type, msg] of cases) {
     assert.equal(body(msg), vec(n).b64, n);
@@ -53,25 +53,25 @@ const msg = (type: number, v: c.Value) => {
 
 test("server offers are listed and a server file_cancel withdraws one", () => {
   const files = f.createFiles();
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 2, name: "a.txt", size: 5 }));
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 4, name: "b.txt", size: 9 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2, name: "a.txt", size: 5 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 4, name: "b.txt", size: 9 }));
   assert.deepEqual(files.offers, [{ id: 2, name: "a.txt", size: 5 }, { id: 4, name: "b.txt", size: 9 }]);
-  files.receive(msg(f.TYPE_FILE_CANCEL, { id: 2, reason: "gone" }));
+  files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 2, reason: "gone" }));
   assert.deepEqual(files.offers, [{ id: 4, name: "b.txt", size: 9 }]);
-  files.receive(msg(f.TYPE_FILE_CANCEL, { id: 99, reason: "gone" })); // unknown id: ignored
+  files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 99, reason: "gone" })); // unknown id: ignored
   assert.equal(files.offers.length, 1);
 });
 
 test("malformed, odd-id, duplicate and surplus offers are not listed", () => {
   const files = f.createFiles();
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 3, name: "odd", size: 1 }));
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 2, name: 7, size: 1 }));
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 2, name: "x", size: -1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 3, name: "odd", size: 1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2, name: 7, size: 1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2, name: "x", size: -1 }));
   files.receive(Uint8Array.of(5, 0, 5, 1, 3, 0, 0, 0, 0xff, 0xff, 0xff)); // bad CBOR
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 2, name: "ok", size: 1 }));
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 2, name: "dup", size: 1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2, name: "ok", size: 1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2, name: "dup", size: 1 }));
   assert.deepEqual(files.offers, [{ id: 2, name: "ok", size: 1 }]);
-  for (let i = 1; i < 100; i++) files.receive(msg(f.TYPE_FILE_OFFER, { id: 2 * i + 2, name: `n${i}`, size: 1 }));
+  for (let i = 1; i < 100; i++) files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2 * i + 2, name: `n${i}`, size: 1 }));
   assert.equal(files.offers.length, f.MAX_OFFERS);
 });
 
@@ -90,15 +90,15 @@ test("checkName refuses hidden and misleading names", () => {
 
 test("a server offer with a refused name is left out of the listing", () => {
   const files = f.createFiles();
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 2, name: "../etc", size: 1 }));
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 4, name: "CON.txt", size: 1 }));
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 6, name: "ok.txt", size: 1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2, name: "../etc", size: 1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 4, name: "CON.txt", size: 1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 6, name: "ok.txt", size: 1 }));
   assert.deepEqual(files.offers, [{ id: 6, name: "ok.txt", size: 1 }]);
 });
 
 test("messages on other channels are ignored", () => {
   const files = f.createFiles();
-  const m = msg(f.TYPE_FILE_OFFER, { id: 2, name: "a", size: 1 });
+  const m = msg(MESSAGE_TYPE.file_offer, { id: 2, name: "a", size: 1 });
   m[0] = 4;
   files.receive(m);
   assert.equal(files.offers.length, 0);
@@ -106,11 +106,11 @@ test("messages on other channels are ignored", () => {
 
 test("reset() clears the listing; state() reports offers and transfers", () => {
   const files = f.createFiles();
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 2, name: "a.txt", size: 5 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2, name: "a.txt", size: 5 }));
   assert.deepEqual(files.state(), { offers: [{ id: 2, name: "a.txt", size: 5 }], transfers: [] });
   files.reset();
   assert.deepEqual(files.state(), { offers: [], transfers: [] });
-  files.receive(msg(f.TYPE_FILE_OFFER, { id: 2, name: "again", size: 1 }));
+  files.receive(msg(MESSAGE_TYPE.file_offer, { id: 2, name: "again", size: 1 }));
   assert.equal(files.offers.length, 1);
 });
 
@@ -124,9 +124,9 @@ const rig = () => {
     save: (blob, name) => saved.push({ blob, name }),
     blob: (p) => { const b = new Blob(p); parts.push(b.size); return b; },
   });
-  const offer = (id: number, size: number, name = `f${id}`) => files.receive(msg(f.TYPE_FILE_OFFER, { id, name, size }));
-  const chunk = (id: number, offset: number, data: Uint8Array) => files.receive(msg(f.TYPE_FILE_CHUNK, { id, offset, data }));
-  const done = (id: number, sha256: Uint8Array) => files.receive(msg(f.TYPE_FILE_DONE, { id, sha256 }));
+  const offer = (id: number, size: number, name = `f${id}`) => files.receive(msg(MESSAGE_TYPE.file_offer, { id, name, size }));
+  const chunk = (id: number, offset: number, data: Uint8Array) => files.receive(msg(MESSAGE_TYPE.file_chunk, { id, offset, data }));
+  const done = (id: number, sha256: Uint8Array) => files.receive(msg(MESSAGE_TYPE.file_done, { id, sha256 }));
   const transfer = (id: number) => files.state().transfers.find((t) => t.id === id);
   return { files, sent, saved, parts, offer, chunk, done, transfer };
 };
@@ -139,9 +139,9 @@ test("a server file_cancel of the active download fails it and starts the queued
   r.files.download(4);
   assert.equal(r.sent.length, 1); // the second one queues
   r.chunk(2, 0, new Uint8Array(32768));
-  r.files.receive(msg(f.TYPE_FILE_CANCEL, { id: 2, reason: "timeout" }));
+  r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 2, reason: "timeout" }));
   assert.deepEqual([r.transfer(2)?.state, r.transfer(2)?.reason], ["failed", "timeout"]);
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_ACCEPT, body: { id: 4, offset: 0 } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_accept, body: { id: 4, offset: 0 } });
   assert.equal(r.transfer(4)?.state, "downloading");
   assert.deepEqual(r.files.offers.map((o) => o.id), [4]);
 });
@@ -152,11 +152,11 @@ test("a download the client cancels (sequence, bad_hash) withdraws its offer loc
   r.offer(4, 5);
   r.files.download(2);
   r.chunk(2, 1, Uint8Array.of(1, 2, 3, 4)); // wrong offset
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_CANCEL, body: { id: 2, reason: "sequence" } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_cancel, body: { id: 2, reason: "sequence" } });
   r.files.download(4);
   r.chunk(4, 0, Uint8Array.of(1, 2, 3, 4, 5));
   r.done(4, new Uint8Array(32));
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_CANCEL, body: { id: 4, reason: "bad_hash" } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_cancel, body: { id: 4, reason: "bad_hash" } });
   assert.deepEqual(r.files.offers, []);
   const n = r.sent.length;
   r.files.download(2); // a withdrawn offer can't be started again
@@ -175,13 +175,13 @@ test("a download end to end: accept at 0, acks every 262144 bytes, receipt, save
   const data = bytes(600000);
   r.offer(2, data.length, "report.bin");
   r.files.download(2);
-  assert.deepEqual(r.sent[0], { type: f.TYPE_FILE_ACCEPT, body: { id: 2, offset: 0 } });
+  assert.deepEqual(r.sent[0], { type: MESSAGE_TYPE.file_accept, body: { id: 2, offset: 0 } });
   sendAll(r, 2, data);
   assert.deepEqual(r.sent.slice(1).map((s) => s.body), [{ id: 2, offset: 262144 }, { id: 2, offset: 524288 }]);
   assert.equal(r.transfer(2)?.bytes, 600000);
   assert.equal(r.saved.length, 0);
   r.done(2, sha(data));
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_DONE, body: { id: 2, sha256: sha(data) } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_done, body: { id: 2, sha256: sha(data) } });
   assert.equal(r.saved.length, 1);
   assert.equal(r.saved[0].name, "report.bin");
   assert.deepEqual(new Uint8Array(await r.saved[0].blob.arrayBuffer()), data);
@@ -210,8 +210,8 @@ test("downloads run one at a time; the next starts after a receipt", () => {
   r.files.download(4);
   assert.deepEqual([r.transfer(2)?.state, r.transfer(4)?.state], ["downloading", "queued"]);
   r.chunk(4, 0, bytes(3)); // the queued one's chunk is out of sequence for the active one
-  assert.deepEqual(r.sent.at(-2), { type: f.TYPE_FILE_CANCEL, body: { id: 2, reason: "sequence" } });
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_ACCEPT, body: { id: 4, offset: 0 } });
+  assert.deepEqual(r.sent.at(-2), { type: MESSAGE_TYPE.file_cancel, body: { id: 2, reason: "sequence" } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_accept, body: { id: 4, offset: 0 } });
   r.chunk(4, 0, bytes(3));
   r.done(4, sha(bytes(3)));
   assert.equal(r.transfer(4)?.state, "done");
@@ -225,7 +225,7 @@ test("each chunk refusal sends file_cancel sequence and saves nothing", () => {
     ["empty", (r) => r.chunk(2, 0, bytes(0))],
     ["short chunk that isn't the last", (r) => r.chunk(2, 0, bytes(1000))],
     ["past size", (r) => { r.chunk(2, 0, bytes(f.CHUNK)); r.chunk(2, f.CHUNK, bytes(f.CHUNK)); }],
-    ["data not bytes", (r) => r.files.receive(msg(f.TYPE_FILE_CHUNK, { id: 2, offset: 0, data: "x" }))],
+    ["data not bytes", (r) => r.files.receive(msg(MESSAGE_TYPE.file_chunk, { id: 2, offset: 0, data: "x" }))],
     ["file_done before size", (r) => { r.chunk(2, 0, bytes(f.CHUNK)); r.done(2, sha(bytes(f.CHUNK))); }],
   ];
   for (const [n, run] of cases) {
@@ -234,7 +234,7 @@ test("each chunk refusal sends file_cancel sequence and saves nothing", () => {
     r.offer(4, 40000);
     r.files.download(2);
     run(r);
-    assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_CANCEL, body: { id: 2, reason: "sequence" } }, n);
+    assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_cancel, body: { id: 2, reason: "sequence" } }, n);
     assert.deepEqual([r.transfer(2)?.state, r.transfer(2)?.reason], ["failed", "sequence"], n);
     r.done(2, sha(bytes(40000))); // later messages for it are ignored
     assert.equal(r.saved.length, 0, n);
@@ -250,7 +250,7 @@ test("a hash mismatch sends file_cancel bad_hash and saves nothing", () => {
   const bad = sha(data);
   bad[0] ^= 1;
   r.done(2, bad);
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_CANCEL, body: { id: 2, reason: "bad_hash" } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_cancel, body: { id: 2, reason: "bad_hash" } });
   assert.deepEqual([r.transfer(2)?.state, r.transfer(2)?.reason], ["failed", "bad_hash"]);
   assert.equal(r.saved.length, 0);
 });
@@ -263,7 +263,7 @@ const rig2 = () => {
     send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     now: () => now,
   });
-  const offer = (id: number, size: number) => files.receive(msg(f.TYPE_FILE_OFFER, { id, name: `f${id}`, size }));
+  const offer = (id: number, size: number) => files.receive(msg(MESSAGE_TYPE.file_offer, { id, name: `f${id}`, size }));
   const transfer = (id: number) => files.state().transfers.find((t) => t.id === id);
   return { files, sent, offer, transfer, advance: (ms: number) => { now += ms; files.tick(); } };
 };
@@ -274,7 +274,7 @@ test("a server file_cancel of a queued download fails it with the reason", () =>
   r.offer(4, 10);
   r.files.download(2);
   r.files.download(4);
-  r.files.receive(msg(f.TYPE_FILE_CANCEL, { id: 4, reason: "gone" }));
+  r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 4, reason: "gone" }));
   assert.deepEqual([r.transfer(4)?.state, r.transfer(4)?.reason], ["failed", "gone"]);
   assert.equal(r.transfer(2)?.state, "downloading");
   assert.equal(r.sent.length, 1); // nothing is sent back for a server cancel
@@ -296,12 +296,12 @@ test("a download with no message for 70 s fails as timeout and sends file_cancel
   r.files.download(2);
   r.advance(69000);
   assert.equal(r.transfer(2)?.state, "downloading");
-  r.files.receive(msg(f.TYPE_FILE_CHUNK, { id: 2, offset: 0, data: new Uint8Array(32768) })); // progress restarts the clock
+  r.files.receive(msg(MESSAGE_TYPE.file_chunk, { id: 2, offset: 0, data: new Uint8Array(32768) })); // progress restarts the clock
   r.advance(69000);
   assert.equal(r.transfer(2)?.state, "downloading");
   r.advance(1001);
   assert.deepEqual([r.transfer(2)?.state, r.transfer(2)?.reason], ["failed", "timeout"]);
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_CANCEL, body: { id: 2, reason: "timeout" } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_cancel, body: { id: 2, reason: "timeout" } });
 });
 
 test("cancel(id) sends file_cancel cancelled and drops the offer", () => {
@@ -310,7 +310,7 @@ test("cancel(id) sends file_cancel cancelled and drops the offer", () => {
   r.offer(4, 10);
   r.files.download(2);
   r.files.cancel(2);
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_CANCEL, body: { id: 2, reason: "cancelled" } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_cancel, body: { id: 2, reason: "cancelled" } });
   assert.deepEqual([r.transfer(2)?.state, r.transfer(2)?.reason], ["failed", "cancelled"]);
   assert.deepEqual(r.files.offers.map((o) => o.id), [4]);
 });
@@ -330,10 +330,10 @@ const urig = () => {
     buffered: () => sock.bufferedAmount,
     defer: (fn) => deferred.push(fn),
   });
-  const accept = (id: number, offset?: number) => files.receive(msg(f.TYPE_FILE_ACCEPT, offset === undefined ? { id } : { id, offset }));
-  const receipt = (id: number, sha256: Uint8Array, name: string) => files.receive(msg(f.TYPE_FILE_DONE, { id, sha256, name }));
+  const accept = (id: number, offset?: number) => files.receive(msg(MESSAGE_TYPE.file_accept, offset === undefined ? { id } : { id, offset }));
+  const receipt = (id: number, sha256: Uint8Array, name: string) => files.receive(msg(MESSAGE_TYPE.file_done, { id, sha256, name }));
   const transfer = (id: number) => files.state().transfers.find((t) => t.id === id);
-  const chunks = () => sent.filter((s) => s.type === f.TYPE_FILE_CHUNK);
+  const chunks = () => sent.filter((s) => s.type === MESSAGE_TYPE.file_chunk);
   /** Lets the pending `arrayBuffer()` reads resolve. */
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((res) => setImmediate(res)); };
   return { files, sent, deferred, sock, accept, receipt, transfer, chunks, settle };
@@ -348,7 +348,7 @@ test("a progress file_accept with a NaN or fractional offset is sequence, and no
     assert.equal(r.chunks().length, f.WINDOW / f.CHUNK, n); // stopped at the window
     r.accept(1, bad);
     await r.settle();
-    assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_CANCEL, body: { id: 1, reason: "sequence" } }, n);
+    assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_cancel, body: { id: 1, reason: "sequence" } }, n);
     assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason], ["failed", "sequence"], n);
   }
 });
@@ -358,14 +358,14 @@ test("an upload end to end: offer, accept, chunks read with slice, file_done, re
   const data = bytes(100000);
   const reads: number[][] = [];
   r.files.upload([fake("report.bin", data, reads)]);
-  assert.deepEqual(r.sent, [{ type: f.TYPE_FILE_OFFER, body: { id: 1, name: "report.bin", size: 100000 } }]);
+  assert.deepEqual(r.sent, [{ type: MESSAGE_TYPE.file_offer, body: { id: 1, name: "report.bin", size: 100000 } }]);
   await r.settle();
   assert.equal(reads.length, 0); // nothing is read before the accept
   r.accept(1);
   await r.settle();
   assert.deepEqual(reads, [[0, 32768], [32768, 65536], [65536, 98304], [98304, 100000]]);
   assert.deepEqual(r.chunks().map((s) => s.body), reads.map(([a, b]) => ({ id: 1, offset: a, data: data.slice(a, b) })));
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_DONE, body: { id: 1, sha256: sha(data) } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_done, body: { id: 1, sha256: sha(data) } });
   assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.bytes], ["finishing", 100000]);
   r.receipt(1, sha(data), "report (1).bin");
   assert.deepEqual(r.transfer(1), { id: 1, bytes: 100000, state: "done", name: "report (1).bin", dir: "up" });
@@ -391,7 +391,7 @@ test("an upload is paced on the window: at most 786432 bytes past the last accep
   r.accept(1, 1835008);
   await r.settle();
   assert.deepEqual(r.chunks().at(-1)?.body, { id: 1, offset: 1998848, data: data.slice(1998848) });
-  assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_DONE, body: { id: 1, sha256: sha(data) } });
+  assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_done, body: { id: 1, sha256: sha(data) } });
 });
 
 test("a progress file_accept going backwards or past the bytes sent, or a first one past 0, is sequence", async () => {
@@ -399,11 +399,11 @@ test("a progress file_accept going backwards or past the bytes sent, or a first 
     const r = urig();
     r.files.upload([fake("big.bin", bytes(2 * f.WINDOW))]);
     for (const o of offsets) {
-      assert.equal(r.sent.at(-1)?.type === f.TYPE_FILE_CANCEL, false, n);
+      assert.equal(r.sent.at(-1)?.type === MESSAGE_TYPE.file_cancel, false, n);
       r.accept(1, o);
       await r.settle();
     }
-    assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_CANCEL, body: { id: 1, reason: "sequence" } }, n);
+    assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_cancel, body: { id: 1, reason: "sequence" } }, n);
   }
 });
 
@@ -422,7 +422,7 @@ test("an upload is paced on bufferedAmount: no chunk while it is 1 MiB or more",
   r.deferred.shift()?.();
   await r.settle();
   assert.equal(r.chunks().length, 4);
-  assert.equal(r.sent.at(-1)?.type, f.TYPE_FILE_DONE);
+  assert.equal(r.sent.at(-1)?.type, MESSAGE_TYPE.file_done);
 });
 
 test("a refused name and an over-cap size are reported with their rule and never sent", () => {
@@ -431,7 +431,7 @@ test("a refused name and an over-cap size are reported with their rule and never
   r.files.upload([fake("../x", bytes(3)), fake("CON.txt", bytes(3)), big(MAX_FILE_BYTES + 1), big(MAX_FILE_BYTES)]);
   assert.deepEqual(r.files.state().transfers.map((t) => [t.id, t.state, t.reason]),
     [[1, "failed", "bad_name"], [3, "failed", "bad_name"], [5, "failed", "too_large"], [7, "offered", undefined]]);
-  assert.deepEqual(r.sent, [{ type: f.TYPE_FILE_OFFER, body: { id: 7, name: "big.bin", size: MAX_FILE_BYTES } }]); // the cap itself is allowed
+  assert.deepEqual(r.sent, [{ type: MESSAGE_TYPE.file_offer, body: { id: 7, name: "big.bin", size: MAX_FILE_BYTES } }]); // the cap itself is allowed
 });
 
 test("three files run in order, each after the previous one's receipt", async () => {
@@ -444,11 +444,11 @@ test("three files run in order, each after the previous one's receipt", async ()
     assert.deepEqual(r.files.state().transfers.map((t) => t.state), ["done", "done", "done"].map((s, j) => (j < i ? s : j === i ? "offered" : "queued")));
     r.accept(id);
     await r.settle();
-    assert.deepEqual(r.sent.at(-1), { type: f.TYPE_FILE_DONE, body: { id, sha256: sha(data[i]) } });
+    assert.deepEqual(r.sent.at(-1), { type: MESSAGE_TYPE.file_done, body: { id, sha256: sha(data[i]) } });
     r.receipt(id, sha(data[i]), `stored-${"abc"[i]}`);
   }
   assert.deepEqual(r.files.state().transfers.map((t) => t.name), ["stored-a", "stored-b", "stored-c"]);
-  assert.equal(r.sent.filter((s) => s.type === f.TYPE_FILE_OFFER).length, 3);
+  assert.equal(r.sent.filter((s) => s.type === MESSAGE_TYPE.file_offer).length, 3);
 });
 
 test("a receipt with the wrong hash is bad_hash; reset() fails the upload in flight and stops its chunks", async () => {
@@ -457,7 +457,7 @@ test("a receipt with the wrong hash is bad_hash; reset() fails the upload in fli
   r.accept(1);
   await r.settle();
   r.receipt(1, new Uint8Array(32), "a");
-  assert.equal(r.sent.at(-2)?.type, f.TYPE_FILE_DONE); // no file_cancel after the upload's own file_done
+  assert.equal(r.sent.at(-2)?.type, MESSAGE_TYPE.file_done); // no file_cancel after the upload's own file_done
   assert.deepEqual(r.sent.at(-1)?.body, { id: 3, name: "b", size: 2 * f.WINDOW });
   r.accept(3);
   r.files.reset(); // with reads in flight
@@ -481,9 +481,9 @@ const urig2 = () => {
 test("a file_cancel from the agent fails the upload with its reason and starts the next", () => {
   const r = urig2();
   r.files.upload([fake("a", bytes(10)), fake("b", bytes(10))]);
-  r.files.receive(msg(f.TYPE_FILE_CANCEL, { id: 1, reason: "exists" }));
+  r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 1, reason: "exists" }));
   assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason], ["failed", "exists"]);
-  assert.deepEqual(r.sent.map((s) => s.type), [f.TYPE_FILE_OFFER, f.TYPE_FILE_OFFER]); // no cancel sent back
+  assert.deepEqual(r.sent.map((s) => s.type), [MESSAGE_TYPE.file_offer, MESSAGE_TYPE.file_offer]); // no cancel sent back
   assert.deepEqual(r.sent.at(-1)?.body, { id: 3, name: "b", size: 10 });
 });
 
@@ -492,12 +492,12 @@ test("an upload with no message for 70 s fails as timeout, sends file_cancel and
   r.files.upload([fake("a", bytes(10)), fake("b", bytes(10))]);
   r.advance(69000);
   assert.equal(r.transfer(1)?.state, "offered");
-  r.files.receive(msg(f.TYPE_FILE_ACCEPT, { id: 1 })); // a message restarts the clock
+  r.files.receive(msg(MESSAGE_TYPE.file_accept, { id: 1 })); // a message restarts the clock
   r.advance(69000);
   assert.equal(r.transfer(1)?.state, "uploading");
   r.advance(1001);
   assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason], ["failed", "timeout"]);
-  assert.deepEqual(r.sent.at(-2), { type: f.TYPE_FILE_CANCEL, body: { id: 1, reason: "timeout" } });
+  assert.deepEqual(r.sent.at(-2), { type: MESSAGE_TYPE.file_cancel, body: { id: 1, reason: "timeout" } });
   assert.deepEqual(r.sent.at(-1)?.body, { id: 3, name: "b", size: 10 });
 });
 
@@ -510,11 +510,11 @@ const frig = () => {
     now: () => now,
   });
   const transfer = (id: number) => files.state().transfers.find((t) => t.id === id);
-  const cancels = () => sent.filter((s) => s.type === f.TYPE_FILE_CANCEL);
+  const cancels = () => sent.filter((s) => s.type === MESSAGE_TYPE.file_cancel);
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((res) => setImmediate(res)); };
   const finishing = async (data = bytes(10)) => {
     files.upload([fake("a.txt", data)]);
-    files.receive(msg(f.TYPE_FILE_ACCEPT, { id: 1 }));
+    files.receive(msg(MESSAGE_TYPE.file_accept, { id: 1 }));
     await settle();
     return data;
   };
@@ -524,13 +524,13 @@ const frig = () => {
 test("after file_done the state is finishing, cancel sends nothing, the receipt gives done", async () => {
   const r = frig();
   const data = await r.finishing();
-  assert.equal(r.sent.at(-1)?.type, f.TYPE_FILE_DONE);
+  assert.equal(r.sent.at(-1)?.type, MESSAGE_TYPE.file_done);
   assert.equal(r.transfer(1)?.state, "finishing");
   const n = r.sent.length;
   r.files.cancel(1);
   assert.equal(r.sent.length, n);
   assert.equal(r.transfer(1)?.state, "finishing");
-  r.files.receive(msg(f.TYPE_FILE_DONE, { id: 1, sha256: sha(data), name: "a.txt" }));
+  r.files.receive(msg(MESSAGE_TYPE.file_done, { id: 1, sha256: sha(data), name: "a.txt" }));
   assert.equal(r.transfer(1)?.state, "done");
   assert.equal(r.transfer(1)?.dir, "up");
 });
@@ -546,7 +546,7 @@ test("a finishing upload that stalls for 70 s fails as timeout with no file_canc
 test("a receipt with a wrong hash while finishing fails bad_hash and sends no file_cancel", async () => {
   const r = frig();
   await r.finishing();
-  r.files.receive(msg(f.TYPE_FILE_DONE, { id: 1, sha256: new Uint8Array(32), name: "a.txt" }));
+  r.files.receive(msg(MESSAGE_TYPE.file_done, { id: 1, sha256: new Uint8Array(32), name: "a.txt" }));
   assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason], ["failed", "bad_hash"]);
   assert.equal(r.cancels().length, 0);
 });
@@ -554,7 +554,7 @@ test("a receipt with a wrong hash while finishing fails bad_hash and sends no fi
 test("a receipt with no hash while finishing fails and sends no file_cancel", async () => {
   const r = frig();
   await r.finishing();
-  r.files.receive(msg(f.TYPE_FILE_DONE, { id: 1, name: "a.txt" }));
+  r.files.receive(msg(MESSAGE_TYPE.file_done, { id: 1, name: "a.txt" }));
   assert.equal(r.transfer(1)?.state, "failed");
   assert.equal(r.cancels().length, 0);
 });
@@ -562,7 +562,7 @@ test("a receipt with no hash while finishing fails and sends no file_cancel", as
 test("a late out-of-range file_accept while finishing fails sequence and sends no file_cancel", async () => {
   const r = frig();
   await r.finishing();
-  r.files.receive(msg(f.TYPE_FILE_ACCEPT, { id: 1, offset: 999 }));
+  r.files.receive(msg(MESSAGE_TYPE.file_accept, { id: 1, offset: 999 }));
   assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason], ["failed", "sequence"]);
   assert.equal(r.cancels().length, 0);
 });
@@ -575,7 +575,7 @@ test("cancel(id) of an upload sends file_cancel cancelled and starts the next", 
   assert.equal(r.sent.length, 1);
   r.files.cancel(1);
   assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason], ["failed", "cancelled"]);
-  assert.deepEqual(r.sent.at(-2), { type: f.TYPE_FILE_CANCEL, body: { id: 1, reason: "cancelled" } });
+  assert.deepEqual(r.sent.at(-2), { type: MESSAGE_TYPE.file_cancel, body: { id: 1, reason: "cancelled" } });
   assert.deepEqual(r.sent.at(-1)?.body, { id: 3, name: "b", size: 10 });
 });
 
@@ -590,12 +590,12 @@ test("reset() fails the upload in flight as connection lost and keeps the rest q
 test("a quota cancel keeps an integer retry_s in 1..3600 on an upload and on a download", () => {
   const r = urig();
   r.files.upload([fake("a", bytes(10))]);
-  r.files.receive(msg(f.TYPE_FILE_CANCEL, { id: 1, reason: "quota", retry_s: 754 }));
+  r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 1, reason: "quota", retry_s: 754 }));
   assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason, r.transfer(1)?.retry_s], ["failed", "quota", 754]);
   const d = rig2();
   d.offer(2, 10);
   d.files.download(2);
-  d.files.receive(msg(f.TYPE_FILE_CANCEL, { id: 2, reason: "quota", retry_s: 754 }));
+  d.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 2, reason: "quota", retry_s: 754 }));
   assert.deepEqual([d.transfer(2)?.reason, d.transfer(2)?.retry_s], ["quota", 754]);
 });
 
@@ -604,7 +604,7 @@ test("retry_s out of range, not an integer, a string, or on another reason is dr
   for (const [reason, v] of cases) {
     const r = urig();
     r.files.upload([fake("a", bytes(10))]);
-    r.files.receive(msg(f.TYPE_FILE_CANCEL, { id: 1, reason, retry_s: v as number }));
+    r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 1, reason, retry_s: v as number }));
     assert.equal(r.transfer(1)?.retry_s, undefined, `${reason} ${String(v)}`);
   }
 });
@@ -612,6 +612,6 @@ test("retry_s out of range, not an integer, a string, or on another reason is dr
 test("a space_floor cancel fails the upload with that reason", () => {
   const r = urig();
   r.files.upload([fake("a", bytes(10))]);
-  r.files.receive(msg(f.TYPE_FILE_CANCEL, { id: 1, reason: "space_floor" }));
+  r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 1, reason: "space_floor" }));
   assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason], ["failed", "space_floor"]);
 });
