@@ -8,7 +8,7 @@ use crate::sessions::tests::{Fake, Reg, ip, own, row, select_id};
 use crate::sessions::{Registry, SelectError};
 use futures_util::SinkExt;
 use jdv_proto::control::{Bye, Control, ErrorMessage};
-use jdv_proto::frame::{HEADER_LEN, Header};
+use jdv_proto::header::{HEADER_LEN, Header};
 use jdv_proto::local_channel::{self, Start};
 use jdv_proto::media::Codec;
 use jdv_transport::ws::WsTransport;
@@ -95,11 +95,11 @@ async fn start_with_the_configured_values_on_attach_and_pause_on_detach() {
 #[cfg(unix)]
 #[tokio::test]
 async fn expired_takes_any_client() {
-    use jdv_proto::frame::Dir;
+    use jdv_proto::registry::Direction;
     use tokio_tungstenite::WebSocketStream;
     use tokio_tungstenite::tungstenite::protocol::Role as WsRole;
     let (a, b) = tokio::io::duplex(1 << 16);
-    let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+    let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     ws.auth_done();
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let count = Arc::new(crate::tx_count::TxCount::default());
@@ -118,12 +118,13 @@ async fn attach_takes_any_client() {
     use crate::sessions::tests::serving::msg;
     use crate::tx_count::{Counted, TxCount};
     use jdv_proto::control::Hello;
-    use jdv_proto::frame::{Dir, FLAG_CBOR};
+    use jdv_proto::header::FLAG_CBOR;
+    use jdv_proto::registry::Direction;
     use tokio_tungstenite::WebSocketStream;
     use tokio_tungstenite::tungstenite::protocol::Role as WsRole;
     let (r, fake) = reg(Fake::default(), Config::default());
     let (a, b) = tokio::io::duplex(1 << 16);
-    let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+    let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
     let tok = crate::login::lock(&tokens).issue("alice", 1000, std::time::Instant::now());

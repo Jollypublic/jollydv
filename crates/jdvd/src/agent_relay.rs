@@ -43,8 +43,8 @@ use jdv_proto::control::{
 use jdv_proto::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer, IO};
 use jdv_proto::file_quota::{Quota, QuotaLimits};
 use jdv_proto::file_relay::{self as fr, Action, FileRelay};
-use jdv_proto::frame::{FrameError, HEADER_LEN, Header};
 use jdv_proto::header::{FLAG_CBOR, encode_message};
+use jdv_proto::header::{HEADER_LEN, Header, HeaderError};
 use jdv_proto::local_channel::{self, Ack, AudioOn, Backpressure, LayoutReport, LocalDirection};
 use jdv_proto::local_channel::{AudioState, CaptureState, InputDesktop, Start, Started};
 use jdv_proto::local_channel::{LocalType, Ready, ReportedMonitor};
@@ -99,7 +99,7 @@ const TX_PERIOD: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelError {
     /// Bad framing, type, flags or length.
-    Frame(FrameError),
+    Frame(HeaderError),
     /// A body that does not decode.
     Body,
     /// The agent closed the channel.
@@ -283,7 +283,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
 fn end_client<C: ServerConnection>(client: &C, e: &TransportError) {
     if matches!(
         e,
-        TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)
+        TransportError::Header(HeaderError::LocalType | HeaderError::WrongChannelOrDir)
     ) {
         bad_message(client, "a local-only type, or a wrong channel or direction");
     }

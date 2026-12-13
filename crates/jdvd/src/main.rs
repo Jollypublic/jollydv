@@ -1090,8 +1090,8 @@ async fn run_no_sign_in(web_dir: PathBuf) -> std::io::Result<()> {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     use agent_relay::AgentChannel;
-    use jdv_proto::frame::Dir;
     use jdv_proto::media::Codec;
+    use jdv_proto::registry::Direction;
     use jdv_transport::ws::WsTransport;
 
     // The agent captures the display jdvd was started on (spec/local-channel.md §1's argv).
@@ -1122,7 +1122,7 @@ async fn run_no_sign_in(web_dir: PathBuf) -> std::io::Result<()> {
     let client = WsTransport::from_raw(
         ws,
         tokio_tungstenite::tungstenite::protocol::Role::Server,
-        Dir::ServerToClient,
+        Direction::ServerToClient,
         None,
     )
     .await;

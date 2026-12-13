@@ -1,7 +1,7 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
-use jdv_proto::frame::Dir as FDir;
 use jdv_proto::local_channel::{ReportedMonitor, encode_message};
+use jdv_proto::registry::Direction as FDir;
 use jdv_transport::Transport;
 use jdv_transport::ws::WsTransport;
 use tokio::io::{DuplexStream, duplex};
@@ -205,13 +205,13 @@ async fn each_general_fatal_row_ends_the_channel() {
     let unknown = encode_message(0x7F09, 0, true, &[]);
     let to_client = encode_message(0x0006, 0, true, &[]);
     let rows = [
-        (unknown, ChannelError::Frame(FrameError::WrongChannelOrDir)),
+        (unknown, ChannelError::Frame(HeaderError::WrongChannelOrDir)),
         (
             to_client,
-            ChannelError::Frame(FrameError::WrongChannelOrDir),
+            ChannelError::Frame(HeaderError::WrongChannelOrDir),
         ),
-        (no_cbor, ChannelError::Frame(FrameError::FlagMismatch)),
-        (too_long, ChannelError::Frame(FrameError::TooLarge)),
+        (no_cbor, ChannelError::Frame(HeaderError::FlagMismatch)),
+        (too_long, ChannelError::Frame(HeaderError::TooLarge)),
         (
             msg(local_channel::message_type::READY, &[0xff, 0xff]),
             ChannelError::Body,

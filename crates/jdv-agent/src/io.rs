@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
-use jdv_proto::header::{FLAG_CBOR, FrameError, HEADER_LEN, Header};
+use jdv_proto::header::{FLAG_CBOR, HEADER_LEN, Header, HeaderError};
 use jdv_proto::local_channel::{self, LocalDirection, LocalType};
 use jdv_proto::message_type;
 
@@ -27,7 +27,7 @@ pub enum IoError {
     /// The stream ended inside a body.
     PartialBody,
     /// The header failed validation.
-    Malformed(FrameError),
+    Malformed(HeaderError),
     /// The body to send exceeds the channel's limit.
     TooLarge,
     Io(io::Error),
@@ -121,7 +121,7 @@ pub fn write_local<W: Write>(w: &mut W, id: u16, body: &[u8]) -> Result<(), IoEr
     let ty = local_channel::table(LocalDirection::AgentToJdvd)
         .iter()
         .find(|t| t.id == id);
-    let ty = ty.ok_or(IoError::Malformed(FrameError::WrongChannelOrDir))?;
+    let ty = ty.ok_or(IoError::Malformed(HeaderError::WrongChannelOrDir))?;
     if body.len() > ty.limit as usize {
         return Err(IoError::TooLarge);
     }
@@ -187,7 +187,7 @@ mod tests {
     }
 
     /// The header error that `read_message` gives for `v`.
-    fn malformed(v: &str) -> FrameError {
+    fn malformed(v: &str) -> HeaderError {
         match read_message(&mut Cursor::new(hex(v))) {
             Err(IoError::Malformed(e)) => e,
             r => panic!("{v}: {r:?}"),
@@ -246,14 +246,14 @@ mod tests {
         // The client protocol's frame_ack, an agent → jdvd type, an unknown local type and ack on
         // channel 1 are refused, never skipped; then ack with the CBOR flag, and one byte over its
         // limit.
-        let wrong = FrameError::WrongChannelOrDir;
+        let wrong = HeaderError::WrongChannelOrDir;
         assert_eq!(malformed("00 02 01 00 10 00 00 00"), wrong);
         assert_eq!(malformed("00 07 7f 01 00 00 00 00"), wrong);
         assert_eq!(malformed("00 09 7f 00 00 00 00 00"), wrong);
         assert_eq!(malformed("01 05 7f 00 00 00 00 00"), wrong);
         let flags = malformed("00 05 7f 01 00 00 00 00");
-        assert_eq!(flags, FrameError::FlagMismatch);
-        assert_eq!(malformed("00 05 7f 00 41 00 00 00"), FrameError::TooLarge);
+        assert_eq!(flags, HeaderError::FlagMismatch);
+        assert_eq!(malformed("00 05 7f 00 41 00 00 00"), HeaderError::TooLarge);
     }
 
     #[test]

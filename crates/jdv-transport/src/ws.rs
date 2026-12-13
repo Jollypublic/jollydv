@@ -8,7 +8,8 @@ use std::task::{Context, Poll, Waker};
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use jdv_proto::frame::{Dir, FrameError, HEADER_LEN, Header, MAX_EXTENSION_BODY, max_body};
+use jdv_proto::header::{HEADER_LEN, Header, HeaderError};
+use jdv_proto::registry::{Direction, MAX_EXTENSION_BODY, max_body};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
@@ -25,23 +26,23 @@ use crate::slots::Slots;
 use crate::{Incoming, ServerConnection, TransportError};
 
 /// Largest WebSocket payload (header included) a peer may send us, from the channel limits.
-fn max_payload(recv: Dir, ext_limit: Option<u32>) -> usize {
+fn max_payload(recv: Direction, ext_limit: Option<u32>) -> usize {
     let core = (0..=5).filter_map(|c| max_body(c, recv)).max().unwrap_or(0);
     let ext = ext_limit.unwrap_or(0).min(MAX_EXTENSION_BODY);
     HEADER_LEN + core.max(ext) as usize
 }
 
-fn opposite(d: Dir) -> Dir {
+fn opposite(d: Direction) -> Direction {
     match d {
-        Dir::ClientToServer => Dir::ServerToClient,
-        Dir::ServerToClient => Dir::ClientToServer,
+        Direction::ClientToServer => Direction::ServerToClient,
+        Direction::ServerToClient => Direction::ClientToServer,
     }
 }
 
 /// The WebSocket config for a connection where we send as `own`: message and frame size are
 /// capped from the channel limits so tungstenite refuses oversize data before buffering it.
 /// [`WsTransport::from_raw`] applies it; a stream's limits can't be changed after construction.
-pub fn ws_config(own: Dir, ext_limit: Option<u32>) -> WebSocketConfig {
+pub fn ws_config(own: Direction, ext_limit: Option<u32>) -> WebSocketConfig {
     let max = max_payload(opposite(own), ext_limit);
     WebSocketConfig::default()
         .max_message_size(Some(max))
@@ -147,7 +148,7 @@ async fn writer<S: AsyncRead + AsyncWrite + Unpin + Send>(s: Arc<Shared>, mut tx
 
 /// A [`Transport`](crate::Transport) over one WebSocket connection.
 pub struct WsTransport<S> {
-    own: Dir,
+    own: Direction,
     ext_limit: Option<u32>,
     shared: Arc<Shared>,
     /// `None` once a local close has dropped the read half.
@@ -163,7 +164,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> WsTransport<S> {
     /// Wraps an upgraded connection with [`ws_config`] limits; must be called inside a tokio
     /// runtime. `own` is the direction we send in. A `Role::Server` is read-capped until
     /// [`auth_done`](Self::auth_done); a `Role::Client` starts authenticated.
-    pub async fn from_raw(stream: S, role: Role, own: Dir, ext_limit: Option<u32>) -> Self {
+    pub async fn from_raw(stream: S, role: Role, own: Direction, ext_limit: Option<u32>) -> Self {
         let cap = Arc::new(Mutex::new(CapState {
             capped: role == Role::Server,
             authed: role != Role::Server,
@@ -279,7 +280,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> SharedTransport for WsT
                 None | Some(Ok(Message::Close(_))) => return Ok(None),
                 Some(Err(WsError::ConnectionClosed | WsError::AlreadyClosed)) => return Ok(None),
                 Some(Err(WsError::Capacity(_))) => {
-                    return Err(TransportError::Header(FrameError::TooLarge));
+                    return Err(TransportError::Header(HeaderError::TooLarge));
                 }
                 Some(Err(e)) => return Err(TransportError::WebSocket(e.to_string())),
                 Some(Ok(Message::Binary(b))) => b,
@@ -287,7 +288,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> SharedTransport for WsT
                 Some(Ok(_)) => continue, // ping, pong
             };
             if bytes.len() > PRE_AUTH_MSG && !self.cap.lock().unwrap().authed {
-                return Err(TransportError::Header(FrameError::TooLarge));
+                return Err(TransportError::Header(HeaderError::TooLarge));
             }
             let h = Header::decode(&bytes)?;
             let info = h.validate(opposite(self.own), self.ext_limit)?;
@@ -301,8 +302,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> SharedTransport for WsT
     }
 }
 
-impl From<FrameError> for TransportError {
-    fn from(e: FrameError) -> Self {
+impl From<HeaderError> for TransportError {
+    fn from(e: HeaderError) -> Self {
         TransportError::Header(e)
     }
 }

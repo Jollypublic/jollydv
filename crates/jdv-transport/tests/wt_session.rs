@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use jdv_proto::encode_message;
-use jdv_proto::frame::{Dir, FrameError, HEADER_LEN, Header};
+use jdv_proto::header::{HEADER_LEN, Header, HeaderError};
 use jdv_proto::media::{Codec, VideoFrame};
+use jdv_proto::registry::Direction;
 use jdv_proto::testing::message;
 use jdv_transport::queues::LinkState;
 use jdv_transport::slots::SendVideo;
@@ -121,7 +122,7 @@ async fn start<S: Session + Send>(mut server: S, mut peer: Peer) -> Rig<S> {
 impl Build for WsTransport<DuplexStream> {
     async fn rig() -> Rig<Self> {
         let (a, b) = duplex(1 << 16);
-        let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+        let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
         let peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
         start(server, Peer::Ws(peer)).await
     }
@@ -277,7 +278,7 @@ async fn oversize_is_too_large<S: Build>() {
     let m = encode_message(3, 0x0301, 0, &[0; 100]);
     peer.write(m).await;
     let r = timeout(LONG, server.recv()).await.unwrap();
-    assert_eq!(r, Err(TransportError::Header(FrameError::TooLarge)));
+    assert_eq!(r, Err(TransportError::Header(HeaderError::TooLarge)));
     assert_eq!(server.close_reason(), Some(CloseReason::TooLarge));
 }
 
@@ -315,9 +316,9 @@ async fn reads_pause_while_control_is_full_and_resume_when_it_drains<S: Build>()
 
 async fn registry_failures_leave_the_connection_open_for_one_reply<S: Build>() {
     for (ty, want) in [
-        (0x7F00u16, FrameError::LocalType),
-        (0x0002, FrameError::WrongChannelOrDir),
-        (0x0300, FrameError::WrongChannelOrDir),
+        (0x7F00u16, HeaderError::LocalType),
+        (0x0002, HeaderError::WrongChannelOrDir),
+        (0x0300, HeaderError::WrongChannelOrDir),
     ] {
         let Rig {
             mut server,

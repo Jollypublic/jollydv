@@ -550,7 +550,8 @@ pub(crate) mod serving {
     use crate::tokens::Tokens;
     use futures_util::{SinkExt, StreamExt};
     use jdv_proto::control::{ClockSync, ErrorMessage, Hello};
-    use jdv_proto::frame::{Dir, HEADER_LEN, Header};
+    use jdv_proto::header::{HEADER_LEN, Header};
+    use jdv_proto::registry::Direction;
     use jdv_proto::testing::message;
     use tokio::io::{DuplexStream, duplex};
     use tokio::task::JoinHandle;
@@ -653,7 +654,7 @@ pub(crate) mod serving {
         strays: usize,
     ) -> (JoinHandle<()>, Client) {
         let (a, b) = duplex(1 << 16);
-        let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         let mut client = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         client
             .send(binary(message(message_type::AUTH, &tok)))
@@ -764,7 +765,7 @@ pub(crate) mod serving {
     #[tokio::test]
     async fn serve_answers_a_token_dead_select_bye_expired() {
         let (a, b) = duplex(1 << 16);
-        let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         refused(&ws, E::TokenDead);
         let (t, body) = next_answering(&mut c).await.expect("a bye");
@@ -1255,7 +1256,8 @@ pub(crate) mod serving {
     #[tokio::test]
     async fn superseded_takes_any_client() {
         let (a, b) = duplex(1 << 16);
-        let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let mut ws =
+            WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         ws.auth_done();
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         let count = Arc::new(crate::tx_count::TxCount::default());
@@ -1271,7 +1273,8 @@ pub(crate) mod serving {
     #[tokio::test]
     async fn refused_takes_any_client() {
         let (a, b) = duplex(1 << 16);
-        let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let mut ws =
+            WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         ws.auth_done();
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         let count = Arc::new(crate::tx_count::TxCount::default());
@@ -1295,7 +1298,8 @@ pub(crate) mod serving {
         use crate::tx_count::{Counted, TxCount};
         let (r, _fake) = setup(None);
         let (a, b) = duplex(1 << 16);
-        let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let mut ws =
+            WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         let tokens = Arc::new(Mutex::new(Tokens::default()));
         let tok = lock(&tokens).issue("alice", 1000, std::time::Instant::now());

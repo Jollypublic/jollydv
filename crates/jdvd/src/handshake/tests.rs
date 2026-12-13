@@ -3,7 +3,8 @@ use crate::login::lock;
 use futures_util::{SinkExt, StreamExt};
 use jdv_proto::control::AudioCodec;
 use jdv_proto::control::ClockSync;
-use jdv_proto::frame::{Dir, HEADER_LEN, Header};
+use jdv_proto::header::{HEADER_LEN, Header};
+use jdv_proto::registry::Direction;
 use jdv_proto::testing::message;
 use jdv_transport::ServerConnection;
 use jdv_transport::ws::WsTransport;
@@ -99,7 +100,7 @@ async fn start_clip(
     clip: bool,
 ) -> (JoinHandle<Outcome>, Client, [u8; 32]) {
     let (a, b) = duplex(1 << 16);
-    let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+    let ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     let mut client = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let tok = lock(&tokens).issue("alice", 1000, std::time::Instant::now());
     let tok = tok.unwrap();
@@ -172,7 +173,7 @@ impl crate::liveness::Client for NoAudio {
 /// not: `welcome.audio`, and what `Negotiated` recorded.
 async fn audio_case(offered: bool, on: bool, carried: bool) -> (Option<AudioCodec>, bool) {
     let (a, b) = duplex(1 << 16);
-    let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+    let ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     assert!(ws.carries_audio(), "a WebSocket carries audio");
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let tokens = Arc::new(Mutex::new(Tokens::default()));
@@ -528,7 +529,7 @@ async fn malformed_clock_reply_gets_bad_message() {
 #[tokio::test]
 async fn refuse_takes_any_client() {
     let (a, b) = duplex(1 << 16);
-    let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+    let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     ws.auth_done();
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let count = Arc::new(crate::tx_count::TxCount::default());
@@ -547,7 +548,7 @@ async fn refuse_takes_any_client() {
 #[tokio::test(start_paused = true)]
 async fn run_takes_any_client() {
     let (a, b) = duplex(1 << 16);
-    let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+    let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let tokens = Arc::new(Mutex::new(Tokens::default()));
     let tok = lock(&tokens).issue("alice", 1000, std::time::Instant::now());

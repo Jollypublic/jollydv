@@ -9,7 +9,7 @@ use http::header::{CACHE_CONTROL, CONNECTION, HOST, HeaderName, HeaderValue, ORI
 use http::{Method, Request, Response, StatusCode as S};
 use hyper::upgrade::Upgraded;
 use hyper_util::rt::TokioIo;
-use jdv_proto::frame::Dir;
+use jdv_proto::registry::Direction;
 use jdv_transport::ws::WsTransport;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
@@ -86,7 +86,13 @@ pub fn accept<B>(
     hs.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     let transport = async move {
         let up = on.await?;
-        Ok(WsTransport::from_raw(TokioIo::new(up), Role::Server, Dir::ServerToClient, None).await)
+        Ok(WsTransport::from_raw(
+            TokioIo::new(up),
+            Role::Server,
+            Direction::ServerToClient,
+            None,
+        )
+        .await)
     };
     Ok((r, transport))
 }
@@ -99,7 +105,7 @@ mod tests {
     use futures_util::SinkExt;
     use http_body_util::Full;
     use hyper::service::service_fn;
-    use jdv_proto::frame::{FLAG_CBOR, FrameError};
+    use jdv_proto::header::{FLAG_CBOR, HeaderError};
     use jdv_proto::{channel, encode_message, message_type};
     use jdv_transport::{Transport, TransportError};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
@@ -246,7 +252,7 @@ mod tests {
     async fn upgraded_transport_is_pre_auth_capped() {
         assert_eq!(
             first_message(65).await,
-            Err(TransportError::Header(FrameError::TooLarge))
+            Err(TransportError::Header(HeaderError::TooLarge))
         );
         assert_eq!(first_message(40).await, Ok(Some(32)));
     }

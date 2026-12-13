@@ -14,7 +14,7 @@ export const MAX_EXTENSION_BODY = 1 << 20;
 /** Who sends a message: client → server or server → client. */
 export type Dir = "c2s" | "s2c";
 
-/** Same cases as jdv-proto's FrameError and BodyError. On a header, all but "short" are `bad_message`. */
+/** Same cases as jdv-proto's HeaderError and BodyError. On a header, all but "short" are `bad_message`. */
 export type ProtoErrorCode =
   | "short" | "length_mismatch" | "bad_channel" | "wrong_channel_or_dir"
   | "too_large" | "flag_mismatch" | "trailing" | "bad_value";

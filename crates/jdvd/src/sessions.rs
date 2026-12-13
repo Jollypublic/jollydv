@@ -13,7 +13,7 @@ use std::time::Duration;
 use std::pin::Pin;
 
 use jdv_proto::control::{Bye, Control, ErrorCode, Role, SessionKind, SessionSelect};
-use jdv_proto::frame::{FLAG_CBOR, FrameError};
+use jdv_proto::header::{FLAG_CBOR, HeaderError};
 use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::TransportError;
 use jdv_transport::ws::CloseReason;
@@ -783,7 +783,9 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
         let m = match m {
             Ok(Some(m)) => m,
             Ok(None) => return ws.close(CloseReason::Normal),
-            Err(TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
+            Err(TransportError::Header(
+                HeaderError::LocalType | HeaderError::WrongChannelOrDir,
+            )) => {
                 return refuse(&ws, ErrorCode::BadMessage, CloseReason::BadMessage);
             }
             Err(e) => return ws.close(CloseReason::for_error(&e)),

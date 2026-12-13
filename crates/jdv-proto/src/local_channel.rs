@@ -5,7 +5,7 @@
 //! unknown ones. jdvd checks a header (channel/type pair, flags, length) before it reads or
 //! allocates a body.
 
-use crate::frame::{FLAG_CBOR, Header, HeaderError};
+use crate::header::{FLAG_CBOR, Header, HeaderError};
 
 /// Body limit of every local-only type except `layout_report` and `start` (§2).
 pub const LOCAL_LIMIT: u32 = 64;

@@ -1,12 +1,13 @@
 use super::*;
 use crate::agent_relay::AgentChannel;
 use crate::liveness::Liveness;
-use jdv_proto::frame::{Dir, HEADER_LEN, Header};
-use jdv_proto::local::{LayoutReport, Ready, Started, encode_message};
+use jdv_proto::header::{HEADER_LEN, Header};
 use jdv_proto::local_channel::LocalDirection::AgentToJdvd;
 use jdv_proto::local_channel::message_type::{
     BACKPRESSURE, LAYOUT_REPORT, LOCAL_KEYFRAME_REQUEST, READY, SHUTDOWN, START, STARTED,
 };
+use jdv_proto::local_channel::{LayoutReport, Ready, Started, encode_message};
+use jdv_proto::registry::Direction;
 use jdv_proto::testing::local_message;
 use jdv_transport::Transport;
 use jdv_transport::ws::WsTransport;
@@ -89,8 +90,8 @@ async fn open() -> (AgentChannel, DuplexStream, Ws, Ws) {
     assert_eq!(read_msg(&mut agent).await.0, START);
     agent.write_all(&started(1)).await.unwrap();
     let (a, b) = duplex(1 << 16);
-    let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
-    let client = WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
+    let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
+    let client = WsTransport::from_raw(b, Role::Client, Direction::ClientToServer, None).await;
     server.auth_done();
     client.auth_done();
     (ch, agent, server, client)

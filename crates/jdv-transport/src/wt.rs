@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use jdv_proto::frame::Dir;
+use jdv_proto::registry::Direction;
 use jdv_proto::stream::{PRE_AUTH_BYTES, StreamFramer, StreamMode};
 use tokio::sync::{Notify, watch};
 use wtransport::error::{ConnectionError, StreamReadError};
@@ -61,7 +61,7 @@ impl WtTransport {
             ended: watch::channel(None).0,
             wake: Notify::new(),
             close: watch::channel(None).0,
-            own: Dir::ServerToClient,
+            own: Direction::ServerToClient,
             ext_limit,
         });
         let (authed, auth_rx) = watch::channel(false);
@@ -76,7 +76,7 @@ impl WtTransport {
             shared,
             bulk: Bulk::default(),
             live: Some(rx),
-            framer: StreamFramer::new(Dir::ClientToServer, StreamMode::Live, true),
+            framer: StreamFramer::new(Direction::ClientToServer, StreamMode::Live, true),
             buf: vec![0; READ_BUF].into_boxed_slice(),
             start: 0,
             end: 0,
@@ -247,7 +247,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::wt_config::tests::pair_with;
     use jdv_proto::encode_message;
-    use jdv_proto::frame::FrameError;
+    use jdv_proto::header::HeaderError;
     use jdv_proto::testing::message;
     use std::time::Duration;
     use tokio::time::{Instant, timeout};
@@ -356,7 +356,7 @@ pub(crate) mod tests {
         assert_eq!(next_msg(&mut l.t).await, second);
         // a first `length` over 56 is refused, and ends the connection
         let mut l = live(&message(0x0003, &[0xa0; 57])).await;
-        let too_large = TransportError::Header(FrameError::TooLarge);
+        let too_large = TransportError::Header(HeaderError::TooLarge);
         assert_eq!(next(&mut l.t).await, Err(too_large));
         assert_eq!(l.t.close_reason(), Some(CloseReason::TooLarge));
     }
@@ -375,8 +375,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn registry_failure_leaves_it_open_for_one_reply() {
         for (bad, e) in [
-            (message(0x0100, &[]), FrameError::WrongChannelOrDir),
-            (encode_message(0, 0x7F00, 0, &[]), FrameError::LocalType),
+            (message(0x0100, &[]), HeaderError::WrongChannelOrDir),
+            (encode_message(0, 0x7F00, 0, &[]), HeaderError::LocalType),
         ] {
             let mut l = live(&auth()).await;
             assert_eq!(next_msg(&mut l.t).await, auth());

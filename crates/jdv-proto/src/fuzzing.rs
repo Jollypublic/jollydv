@@ -13,12 +13,10 @@ use crate::control_socket::{Request, Response};
 use crate::file::CHUNK;
 use crate::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer};
 use crate::file_relay::{Action, FileRelay};
-use crate::frame::{
-    Direction as FrameDir, HEADER_LEN, Header, HeaderError, LOCAL_TYPES, MAX_EXTENSION_BODY,
-    TypeDir, max_body,
-};
+use crate::header::{HEADER_LEN, Header, HeaderError};
 use crate::local_channel::{LocalDirection, table, validate_message};
 use crate::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_OFFER};
+use crate::registry::{Direction as FrameDir, LOCAL_TYPES, MAX_EXTENSION_BODY, TypeDir, max_body};
 use crate::stream::{PRE_AUTH_BYTES, StreamFramer, StreamMode};
 
 /// agent → jdvd: a message accepted by `validate_message` is in the table and within its limit.

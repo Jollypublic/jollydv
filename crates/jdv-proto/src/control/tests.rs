@@ -505,10 +505,10 @@ fn sas_is_optional() {
 
 #[test]
 fn the_registry_has_0x000c_server_to_client() {
-    let r = crate::frame::type_info(0x000C).unwrap();
+    let r = crate::registry::type_info(0x000C).unwrap();
     assert_eq!(r.name, "console_state");
     assert_eq!(r.channel, 0);
-    assert_eq!(r.dir, crate::frame::TypeDir::ServerToClient);
+    assert_eq!(r.dir, crate::registry::TypeDir::ServerToClient);
     assert!(r.cbor);
 }
 

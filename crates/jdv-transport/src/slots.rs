@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use jdv_proto::frame::HEADER_LEN;
+use jdv_proto::header::HEADER_LEN;
 use tokio::sync::watch;
 
 use crate::TransportError;

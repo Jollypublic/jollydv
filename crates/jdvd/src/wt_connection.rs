@@ -93,8 +93,9 @@ pub(crate) mod tests {
     use data_encoding::BASE64URL_NOPAD;
     use futures_util::SinkExt;
     use jdv_proto::control::{Bye, Control, ErrorCode, ErrorMessage, Hello, Welcome};
-    use jdv_proto::frame::{Dir, HEADER_LEN, Header};
+    use jdv_proto::header::{HEADER_LEN, Header};
     use jdv_proto::media::Codec;
+    use jdv_proto::registry::Direction;
     use jdv_proto::{message_type, testing::message};
     use jdv_transport::{ws::WsTransport, wt_config::server_config};
     use std::net::{Ipv4Addr, SocketAddr};
@@ -264,7 +265,8 @@ pub(crate) mod tests {
         /// state, whose client has sent `auth` with `tok`.
         async fn ws(&self, tok: &[u8; 32]) -> Ws {
             let (a, b) = tokio::io::duplex(1 << 16);
-            let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+            let ws =
+                WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
             let sh = self.sh.clone();
             tokio::spawn(async move {
                 let (tx, _rx) = oneshot::channel();

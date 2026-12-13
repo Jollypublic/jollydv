@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use jdv_proto::control::{AuthOk, Bye, Control, Error, ErrorCode, Role};
+use jdv_proto::control::{AuthOk, Bye, Control, ErrorCode, ErrorMessage, Role};
 use jdv_proto::header::FLAG_CBOR;
 use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::ws::CloseReason;
@@ -17,10 +17,6 @@ use crate::control_rate::ControlRate;
 use crate::liveness::{Client, Liveness, Origin};
 use crate::login::{EXPIRES_MS, lock};
 use crate::tokens::{Hash, Open, Tokens, WinAccount};
-
-/// The error message's type, for the tests in other files until they use the protocol's constant.
-#[cfg(test)]
-pub(crate) use jdv_proto::message_type::ERROR as TYPE_ERROR;
 const DEADLINE: Duration = Duration::from_secs(5);
 
 /// An authenticated connection. Dropping it tells the token store the connection closed.
@@ -185,7 +181,7 @@ pub async fn authenticate<C: Client>(
             return None;
         }
         Open::Unknown => {
-            let body = Error {
+            let body = ErrorMessage {
                 code: ErrorCode::AuthFailed,
                 detail: None,
             }
@@ -227,9 +223,10 @@ pub async fn authenticate<C: Client>(
 mod tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
-    use jdv_proto::control::Clock;
-    use jdv_proto::frame::{Dir, HEADER_LEN};
+    use jdv_proto::control::ClockSync;
+    use jdv_proto::header::HEADER_LEN;
     use jdv_proto::header::Header;
+    use jdv_proto::registry::Direction;
     use jdv_transport::Transport;
     use jdv_transport::ws::WsTransport;
     use tokio::io::{DuplexStream, duplex};
@@ -242,7 +239,8 @@ mod tests {
 
     async fn setup() -> (WsTransport<DuplexStream>, Client) {
         let (a, b) = duplex(1 << 16);
-        let server = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let server =
+            WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         let client = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         (server, client)
     }
@@ -339,7 +337,7 @@ mod tests {
         };
         let h = Header::decode(&b).unwrap();
         assert_eq!(h.message_type, message_type::ERROR);
-        let e = Error::decode(&b[HEADER_LEN..]).unwrap();
+        let e = ErrorMessage::decode(&b[HEADER_LEN..]).unwrap();
         assert_eq!(e.code, ErrorCode::AuthFailed);
         assert!(!matches!(client.next().await, Some(Ok(Message::Binary(_)))));
     }
@@ -490,7 +488,7 @@ mod tests {
         c2.send(auth_msg(&tok)).await.unwrap();
         let (tx, _r2) = oneshot::channel();
         let mut b = authenticate(&mut ws2, &tokens, tx, origin).await.unwrap();
-        let t1 = |f: Vec<u8>| Clock::decode(&f[HEADER_LEN..]).unwrap().t1_us;
+        let t1 = |f: Vec<u8>| ClockSync::decode(&f[HEADER_LEN..]).unwrap().t1_us;
         let (sa, sb) = (
             a.liveness.next().await.unwrap(),
             b.liveness.next().await.unwrap(),
@@ -516,7 +514,7 @@ mod tests {
             };
             assert_eq!(Header::decode(&b).unwrap().message_type, want);
             if want == message_type::ERROR {
-                let e = Error::decode(&b[HEADER_LEN..]).unwrap();
+                let e = ErrorMessage::decode(&b[HEADER_LEN..]).unwrap();
                 assert_eq!(e.code, ErrorCode::AuthFailed);
                 assert!(!matches!(client.next().await, Some(Ok(Message::Binary(_)))));
             }

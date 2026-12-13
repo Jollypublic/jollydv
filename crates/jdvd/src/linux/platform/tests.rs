@@ -193,14 +193,15 @@ fn the_on_disk_name_differs_across_restarts() {
 /// The registry's fake platform: its `exited` resolving `Failed` while its agent stays
 /// connected is what the worker's `ended xorg` looks like to the session's watcher.
 mod xorg_exit {
-    use crate::auth::TYPE_ERROR;
     use crate::lifecycle::TICK;
     use crate::lifecycle::tests::{
-        PAUSE, SHUTDOWN, agent, attach_as, bye_reason, ended, new_session, read, started,
+        agent, attach_as, bye_reason, ended, new_session, read, started,
     };
     use crate::sessions::tests::serving::next_answering;
     use crate::sessions::tests::{Fake, select_id, setup};
-    use jdv_proto::control::{Codec, Control, Error, ErrorCode};
+    use jdv_proto::control::{Control, ErrorCode, ErrorMessage};
+    use jdv_proto::local_channel::message_type::{PAUSE, SHUTDOWN};
+    use jdv_proto::media::Codec;
     use std::sync::atomic::Ordering::SeqCst;
     use tokio::time::Instant;
 
@@ -211,8 +212,11 @@ mod xorg_exit {
     /// `error internal`, `bye shutdown`, then the close.
     async fn ended_fatally(c: &mut crate::sessions::tests::serving::Client) {
         let (t, body) = next_answering(c).await.expect("error");
-        assert_eq!(t, TYPE_ERROR);
-        assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Internal);
+        assert_eq!(t, jdv_proto::message_type::ERROR);
+        assert_eq!(
+            ErrorMessage::decode(&body).unwrap().code,
+            ErrorCode::Internal
+        );
         assert_eq!(bye_reason(c).await, "shutdown");
         assert!(next_answering(c).await.is_none(), "then the close");
     }
@@ -330,7 +334,7 @@ fn creates_and_tears_down_a_session_for_a_non_root_user() {
     let rt = rt();
     let worker = agent.with_file_name("jdv-session-worker");
     // nobody is below the first ordinary uid: an allow-list that lets it launch.
-    let all: crate::login::Allowed = Arc::new(|_, _| Ok(true));
+    let all: crate::sign_in::Allowed = Arc::new(|_, _| Ok(true));
     let p = LinuxPlatform::new(rt.handle().clone(), "us".into(), worker, false, all);
     let id = format!("launch-{}", std::process::id());
     let uid = SpawnSpec::for_user("nobody").expect("nobody").uid;

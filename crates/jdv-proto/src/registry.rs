@@ -10,9 +10,6 @@ pub enum Direction {
     ServerToClient,
 }
 
-// The old name, kept for its users.
-pub use self::Direction as Dir;
-
 /// Which directions a type may travel in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeDir {

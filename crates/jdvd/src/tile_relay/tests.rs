@@ -2,12 +2,13 @@ use super::*;
 use crate::agent_relay::AgentChannel;
 use crate::agent_relay::tests::{msg, ready, report};
 use crate::liveness::Liveness;
-use jdv_proto::frame::{Dir, HEADER_LEN, Header};
-use jdv_proto::local::{LayoutReport, Started, encode_message};
+use jdv_proto::header::{HEADER_LEN, Header};
 use jdv_proto::local_channel::message_type::{
     LAYOUT_REPORT, PAUSE, SHUTDOWN, START, STARTED, TILE_DROPPED,
 };
+use jdv_proto::local_channel::{LayoutReport, Started, encode_message};
 use jdv_proto::media::{Codec, VideoFrame};
+use jdv_proto::registry::Direction;
 use jdv_proto::tiles::{MAX_TILE_BYTES, TILE_FIXED};
 use jdv_transport::Transport;
 use jdv_transport::ws::WsTransport;
@@ -61,7 +62,7 @@ fn ack(tile_seq: u64) -> Vec<u8> {
 /// A client transport whose writer never runs between offers, and monitor 0 (1920x1080).
 async fn client() -> (Ws, DuplexStream, Vec<Monitor>) {
     let (a, b) = duplex(1 << 16);
-    let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+    let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
     let l = LayoutReport::decode(&report()[HEADER_LEN..]).unwrap();
     (server, b, l.monitors)
 }
@@ -204,8 +205,8 @@ async fn open_on(link: usize, report: &[u8]) -> (AgentChannel, DuplexStream, Ws,
     let started = msg(STARTED, &Started { epoch: 1 }.encode());
     agent.write_all(&started).await.unwrap();
     let (a, b) = duplex(link);
-    let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
-    let client = WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
+    let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
+    let client = WsTransport::from_raw(b, Role::Client, Direction::ClientToServer, None).await;
     server.auth_done();
     client.auth_done();
     (ch, agent, server, client)

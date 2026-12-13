@@ -26,9 +26,6 @@ pub enum HeaderError {
     LocalType,
 }
 
-// The old name, kept for its users.
-pub use self::HeaderError as FrameError;
-
 /// The 8-byte message header (§1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Header {

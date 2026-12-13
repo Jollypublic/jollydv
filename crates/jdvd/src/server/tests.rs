@@ -1501,7 +1501,7 @@ async fn class_client(f: &Fx, i: usize) -> Result<(), String> {
     }
     let mut msg = vec![0; len];
     t.read_exact(&mut msg).await.map_err(at("auth_ok"))?;
-    let got = jdv_proto::frame::Header::decode(&msg).map(|h| h.message_type);
+    let got = jdv_proto::header::Header::decode(&msg).map(|h| h.message_type);
     (fh[0] == 0x82 && got == Ok(jdv_proto::message_type::AUTH_OK))
         .then_some(())
         .ok_or(format!("{i} auth_ok: {fh:?} {got:?}"))
