@@ -173,7 +173,7 @@ fn bye(reason: &str) -> tokio_tungstenite::tungstenite::Message {
     let body = Bye {
         reason: reason.into(),
     };
-    let f = crate::auth::frame(0x000F, &body.encode());
+    let f = jdv_proto::encode_message(channel::CONTROL, 0x000F, FLAG_CBOR, &body.encode());
     tokio_tungstenite::tungstenite::Message::Binary(f.into())
 }
 
@@ -745,13 +745,8 @@ pub(crate) async fn sent(a: &mut UnixStream) -> Vec<u16> {
 /// A `key` press of KeyA on monitor 0 (channel 3, type 0x0300).
 fn key() -> tokio_tungstenite::tungstenite::Message {
     let body = [0u8, 0, 1, 0, 4, b'K', b'e', b'y', b'A'];
-    let h = Header {
-        channel: 3,
-        message_type: 0x0300,
-        flags: 0,
-        length: body.len() as u32,
-    };
-    tokio_tungstenite::tungstenite::Message::Binary([&h.encode()[..], &body].concat().into())
+    let m = encode_message(channel::INPUT, message_type::KEY, 0, &body);
+    tokio_tungstenite::tungstenite::Message::Binary(m.into())
 }
 
 /// The parked connection `c` sends `session_select` and 100 key presses in one burst, then

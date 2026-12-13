@@ -44,6 +44,7 @@ use jdv_proto::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer, IO
 use jdv_proto::file_quota::{Quota, QuotaLimits};
 use jdv_proto::file_relay::{self as fr, Action, FileRelay};
 use jdv_proto::frame::{FrameError, HEADER_LEN, Header};
+use jdv_proto::header::{FLAG_CBOR, encode_message};
 use jdv_proto::local_channel::{self, Ack, AudioOn, Backpressure, LayoutReport, LocalDirection};
 use jdv_proto::local_channel::{AudioState, CaptureState, InputDesktop, Start, Started};
 use jdv_proto::local_channel::{LocalType, Ready, ReportedMonitor};
@@ -51,7 +52,7 @@ use jdv_proto::media::{Codec, FrameAck};
 use jdv_proto::{channel, message_type};
 use jdv_transport::slots::{SendVideo, SlotState};
 use jdv_transport::ws::CloseReason;
-use jdv_transport::{Session, Transport, TransportError};
+use jdv_transport::{ServerConnection, Transport, TransportError};
 
 use crate::clipboard::{Clipboard, Out, Who};
 use crate::control_rate::ControlRate;
@@ -279,7 +280,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
 
 /// Ends one client connection after a transport error: a registry failure gets `error`
 /// `bad_message` first (the transport leaves the stream open for it), anything else just a close.
-fn end_client<C: Session>(client: &C, e: &TransportError) {
+fn end_client<C: ServerConnection>(client: &C, e: &TransportError) {
     if matches!(
         e,
         TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)
@@ -307,13 +308,18 @@ fn is_well_formed(message_type: u16, body: &[u8]) -> bool {
 }
 
 /// `error bad_message`, then a close; `why` goes to the log.
-fn bad_message<C: Session>(client: &C, why: &'static str) {
+fn bad_message<C: ServerConnection>(client: &C, why: &'static str) {
     log::warn!(target: "jdv::relay", "bad_message: {why}");
     let body = ErrorMessage {
         code: ErrorCode::BadMessage,
         detail: None,
     };
-    let _ = client.send(crate::auth::frame(message_type::ERROR, &body.encode()));
+    let _ = client.send(encode_message(
+        channel::CONTROL,
+        message_type::ERROR,
+        FLAG_CBOR,
+        &body.encode(),
+    ));
     client.close(CloseReason::BadMessage);
 }
 
@@ -799,7 +805,7 @@ impl AgentChannel {
     /// `auth_ok`: going over either is `error bad_message` and a close.
     /// `audio` is whether the connection's `welcome` carried `audio`: without it,
     /// an `audio_request` is skipped and counted with the unknown types.
-    pub async fn attach_counted<C: Session + SendStamped>(
+    pub async fn attach_counted<C: ServerConnection + SendStamped>(
         &mut self,
         client: &mut C,
         live: &mut Liveness,
@@ -825,7 +831,7 @@ impl AgentChannel {
 
     /// [`Self::attach_counted`] with a fresh window, for tests of one attach.
     #[cfg(test)]
-    pub async fn attach<C: Session + SendStamped>(
+    pub async fn attach<C: ServerConnection + SendStamped>(
         &mut self,
         client: &mut C,
         live: &mut Liveness,
@@ -834,7 +840,7 @@ impl AgentChannel {
             .await
     }
 
-    async fn relay<C: Session + SendStamped>(
+    async fn relay<C: ServerConnection + SendStamped>(
         &mut self,
         client: &mut C,
         live: &mut Liveness,
@@ -922,7 +928,7 @@ impl AgentChannel {
                         && let Some(b) =
                             self.cursor.on_cursor(&m.body, self.open.is_some(), Instant::now())?
                     {
-                        drop(client.send(crate::auth::frame(message_type::CURSOR, &b)));
+                        drop(client.send(encode_message(channel::CONTROL, message_type::CURSOR, FLAG_CBOR, &b)));
                     } else if CLIP.contains(&m.ty.id) {
                         self.on_agent_clip(&m, client)?;
                     } else if FILE.contains(&m.ty.id) {
@@ -1055,7 +1061,7 @@ impl AgentChannel {
     /// Writes the current layout through the client's layout slot and returns its monitors.
     /// Nothing is written before the first `start` (lifecycle.rs starts an epoch before it attaches),
     /// whose codec each monitor carries; no media goes out without one.
-    fn write_layout<C: Session>(&self, client: &C) -> Vec<ReportedMonitor> {
+    fn write_layout<C: ServerConnection>(&self, client: &C) -> Vec<ReportedMonitor> {
         let (Some(l), Some(codec)) = (&self.layout, self.video.codec()) else {
             return Vec::new();
         };
@@ -1073,7 +1079,12 @@ impl AgentChannel {
             kind: SessionKind::Virtual,
             monitors: monitors.collect(),
         };
-        let _ = client.send(crate::auth::frame(message_type::LAYOUT, &layout.encode()));
+        let _ = client.send(encode_message(
+            channel::CONTROL,
+            message_type::LAYOUT,
+            FLAG_CBOR,
+            &layout.encode(),
+        ));
         l.monitors.clone()
     }
 
@@ -1084,7 +1095,7 @@ impl AgentChannel {
     /// is done and the time the window opens is returned. A change to `x`, `y` or `scale` alone
     /// counts too, which costs a keyframe but never sends media against a stale layout. At
     /// `attach` the layout is written even unchanged, whatever the rate.
-    async fn barrier<C: Session>(&mut self, client: &C, attach: bool) -> Option<Instant> {
+    async fn barrier<C: ServerConnection>(&mut self, client: &C, attach: bool) -> Option<Instant> {
         let l = self.layout.as_ref()?;
         if self.video.codec().is_none() || (!attach && l.monitors == self.written) {
             return None;
@@ -1116,7 +1127,7 @@ impl AgentChannel {
     }
 
     /// An agent `video_frame`, open epoch or not: agent_video.rs's checks, then `send_video`.
-    async fn on_video_frame<C: Session>(
+    async fn on_video_frame<C: ServerConnection>(
         &mut self,
         m: &Msg,
         client: &C,
@@ -1249,13 +1260,18 @@ impl AgentChannel {
     }
 
     /// The `console_state` the attached client is owed, after its `layout`.
-    fn send_console<C: Session>(&mut self, client: &C) {
+    fn send_console<C: ServerConnection>(&mut self, client: &C) {
         if let Some(b) = self
             .console
             .as_mut()
             .and_then(crate::win_console::Watch::message)
         {
-            drop(client.send(crate::auth::frame(message_type::CONSOLE_STATE, &b)));
+            drop(client.send(encode_message(
+                channel::CONTROL,
+                message_type::CONSOLE_STATE,
+                FLAG_CBOR,
+                &b,
+            )));
         }
     }
 
@@ -1273,7 +1289,7 @@ impl AgentChannel {
     /// Whatever [`Self::next_deadline`] made due: the clipboard's ended rate windows, a pending
     /// `resize` or `cursor` whose window opened, and `stats` (protocol §4), each key left out
     /// until it has a value.
-    fn on_deadline<C: Session>(&mut self, client: &C, live: &Liveness) {
+    fn on_deadline<C: ServerConnection>(&mut self, client: &C, live: &Liveness) {
         let now = Instant::now();
         self.clip.on_deadline(now);
         #[cfg(any(windows, test))]
@@ -1291,7 +1307,12 @@ impl AgentChannel {
             let _ = self.tx.send(m);
         }
         if let Some(b) = self.cursor.on_deadline(now) {
-            drop(client.send(crate::auth::frame(message_type::CURSOR, &b)));
+            drop(client.send(encode_message(
+                channel::CONTROL,
+                message_type::CURSOR,
+                FLAG_CBOR,
+                &b,
+            )));
         }
         if now < self.stats_due {
             return;
@@ -1316,7 +1337,12 @@ impl AgentChannel {
             audio_drops: self.client_audio.then_some(audio_drops),
             ..Stats::default()
         };
-        let _ = client.send(crate::auth::frame(message_type::STATS, &s.encode()));
+        let _ = client.send(encode_message(
+            channel::CONTROL,
+            message_type::STATS,
+            FLAG_CBOR,
+            &s.encode(),
+        ));
         if now >= self.tx_since + TX_PERIOD {
             self.log_tx();
         }
@@ -1335,7 +1361,11 @@ impl AgentChannel {
     /// An agent `clip_*`: checked against the open epoch and re-encoded, then sent on. A full
     /// bulk queue stops the agent's transfer (§2, Overflow, clipboard), or forgets its request;
     /// an odd offer or an undecodable body is fatal.
-    fn on_agent_clip<C: Session>(&mut self, m: &Msg, client: &C) -> Result<(), ChannelError> {
+    fn on_agent_clip<C: ServerConnection>(
+        &mut self,
+        m: &Msg,
+        client: &C,
+    ) -> Result<(), ChannelError> {
         let (ty, open, now) = (m.ty.id, self.open.is_some(), Instant::now());
         match self.clip.handle(Who::Agent, now, open, ty, &m.body) {
             Out::Forward(_) if !self.clip_on => {}
@@ -1365,7 +1395,12 @@ impl AgentChannel {
 
     /// A client `clip_*`, sent on to the agent re-encoded. A fault gets `error` and keeps the
     /// connection; false when it was closed with `bad_message`.
-    async fn on_client_clip<C: Session>(&mut self, client: &C, ty: u16, body: &[u8]) -> bool {
+    async fn on_client_clip<C: ServerConnection>(
+        &mut self,
+        client: &C,
+        ty: u16,
+        body: &[u8],
+    ) -> bool {
         match self
             .clip
             .handle(Who::Client, Instant::now(), true, ty, body)
@@ -1383,7 +1418,12 @@ impl AgentChannel {
             }
             Out::Error(code) => {
                 let e = ErrorMessage { code, detail: None };
-                let _ = client.send(crate::auth::frame(message_type::ERROR, &e.encode()));
+                let _ = client.send(encode_message(
+                    channel::CONTROL,
+                    message_type::ERROR,
+                    FLAG_CBOR,
+                    &e.encode(),
+                ));
             }
             Out::Drop => {}
             Out::Body | Out::Bad => {
@@ -1398,7 +1438,7 @@ impl AgentChannel {
     /// agent messages through the queue to the agent, `bad_message` (then false) and the agent's
     /// fatal rule through their usual paths; records and summaries go to [`Self::file_log`]. A
     /// message the client's queue refuses is handled by [`Self::file_refused`] first.
-    async fn on_file<C: Session>(
+    async fn on_file<C: ServerConnection>(
         &mut self,
         client: &C,
         acts: Vec<Action>,
@@ -1482,7 +1522,7 @@ impl AgentChannel {
     }
 
     /// Sends each pending `file_cancel` the client's queue now takes; the rest stay pending.
-    fn send_pending_cancels<C: Session>(&mut self, client: &C) {
+    fn send_pending_cancels<C: ServerConnection>(&mut self, client: &C) {
         for slot in &mut self.file_pending {
             if let Some(m) = slot.clone()
                 && client.send(m) != Err(TransportError::Full)
@@ -1548,7 +1588,11 @@ impl AgentChannel {
     /// An agent `audio`, checked by the relay whether dropped or not: a
     /// `Forward` goes to the client's channel 7 queue, and a send the transport refuses is counted
     /// as a drop; a `Fatal` takes the fatal path, as a bad `frame_seq` does.
-    fn on_agent_audio<C: Session>(&mut self, m: &Msg, client: &C) -> Result<(), ChannelError> {
+    fn on_agent_audio<C: ServerConnection>(
+        &mut self,
+        m: &Msg,
+        client: &C,
+    ) -> Result<(), ChannelError> {
         // Before the epoch's `started` (§2) media is dropped silently: only `agent_audio_early`'s checks run.
         let out = if self.open.is_some() {
             self.audio.agent_audio(&m.body, self.now_us())
@@ -1642,16 +1686,26 @@ impl AgentChannel {
 }
 
 /// The fatal path on the client's side: `error internal`, `bye shutdown`, then a close.
-pub(crate) fn end_fatal<C: Session>(client: &C) {
+pub(crate) fn end_fatal<C: ServerConnection>(client: &C) {
     let e = ErrorMessage {
         code: ErrorCode::Internal,
         detail: None,
     };
-    let _ = client.send(crate::auth::frame(message_type::ERROR, &e.encode()));
+    let _ = client.send(encode_message(
+        channel::CONTROL,
+        message_type::ERROR,
+        FLAG_CBOR,
+        &e.encode(),
+    ));
     let bye = Bye {
         reason: "shutdown".into(),
     };
-    let _ = client.send(crate::auth::frame(message_type::BYE, &bye.encode()));
+    let _ = client.send(encode_message(
+        channel::CONTROL,
+        message_type::BYE,
+        FLAG_CBOR,
+        &bye.encode(),
+    ));
     client.close(CloseReason::Normal);
 }
 

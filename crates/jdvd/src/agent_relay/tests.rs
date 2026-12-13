@@ -1,7 +1,7 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use jdv_proto::frame::Dir as FDir;
-use jdv_proto::local_channel::{AGENT_TO_JDVD, ReportedMonitor, encode_message};
+use jdv_proto::local_channel::{ReportedMonitor, encode_message};
 use jdv_transport::Transport;
 use jdv_transport::ws::WsTransport;
 use tokio::io::{DuplexStream, duplex};
@@ -66,9 +66,9 @@ fn module_has_no_filesystem_code() {
     }
 }
 
+/// A message from the agent; the other relays' tests use it too.
 pub(crate) fn msg(id: u16, body: &[u8]) -> Vec<u8> {
-    let t = AGENT_TO_JDVD.iter().find(|t| t.id == id).unwrap();
-    encode_message(id, t.channel, t.cbor, body)
+    jdv_proto::testing::local_message(LocalDirection::AgentToJdvd, id, body)
 }
 
 pub(crate) fn ready(proto: u64) -> Vec<u8> {
@@ -724,7 +724,7 @@ impl Transport for Refusing {
     }
 }
 
-impl Session for Refusing {
+impl ServerConnection for Refusing {
     fn send_video(&self, _: Vec<u8>) -> Result<SendVideo, TransportError> {
         unreachable!()
     }
@@ -3021,8 +3021,8 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
 use crate::tx_count::Counted;
 use jdv_proto::file::quota_cancel;
 
-/// Runs `script` while one attach relays over `server`, of any `Session` type.
-async fn during_on<C: Session + SendStamped>(
+/// Runs `script` while one attach relays over `server`, of any `ServerConnection` type.
+async fn during_on<C: ServerConnection + SendStamped>(
     ch: &mut AgentChannel,
     server: &mut C,
     script: impl Future<Output = ()>,
@@ -3035,7 +3035,8 @@ async fn during_on<C: Session + SendStamped>(
 }
 
 /// One attach, over the WebSocket pair or, `wrapped`, that pair inside `Counted` (another
-/// `Session` type, standing for WebTransport's): the client's valid offer `id` reaches the agent.
+/// `ServerConnection` type, standing for WebTransport's): the client's valid offer `id`
+/// reaches the agent.
 async fn forwarded_on(ch: &mut AgentChannel, agent: &mut DuplexStream, id: u64, wrapped: bool) {
     let (mut server, client) = authed_pair().await;
     let o = fo(id, "report.txt", 1).encode();
@@ -3276,7 +3277,7 @@ async fn a_refused_audio_send_is_counted_as_a_drop_and_changes_nothing_else() {
 }
 
 /// Feeds agent `audio` packets `seqs` to the handler one by one, as `attach` would.
-async fn feed<C: Session>(
+async fn feed<C: ServerConnection>(
     ch: &mut AgentChannel,
     agent: &mut DuplexStream,
     client: &C,
@@ -3378,7 +3379,12 @@ async fn a_video_frame_and_a_control_message_queued_with_the_packets_keep_their_
         detail: None,
     };
     server
-        .send(crate::auth::frame(message_type::ERROR, &e.encode()))
+        .send(jdv_proto::encode_message(
+            channel::CONTROL,
+            message_type::ERROR,
+            FLAG_CBOR,
+            &e.encode(),
+        ))
         .unwrap();
     for m in [
         msg(message_type::AUDIO, &abody(1, 0)),

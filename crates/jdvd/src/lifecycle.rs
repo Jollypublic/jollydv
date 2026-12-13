@@ -12,6 +12,7 @@ use std::time::Duration;
 use jdv_platform_win::leave::Event;
 use jdv_proto::control::{self, Control, ErrorCode};
 use jdv_proto::file_quota::QuotaLimits;
+use jdv_proto::header::{FLAG_CBOR, encode_message};
 use jdv_proto::{channel, message_type};
 use jdv_transport::ws::CloseReason;
 use tokio::sync::oneshot;
@@ -358,7 +359,12 @@ fn bye<C: Client>(ws: &C, reason: &str) {
     let body = control::Bye {
         reason: reason.into(),
     };
-    let _ = ws.send(crate::auth::frame(message_type::BYE, &body.encode()));
+    let _ = ws.send(encode_message(
+        channel::CONTROL,
+        message_type::BYE,
+        FLAG_CBOR,
+        &body.encode(),
+    ));
     ws.close(CloseReason::Normal);
 }
 
