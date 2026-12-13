@@ -1,6 +1,6 @@
 //! Running as a Windows service: `jdvd.exe` is a LocalSystem service in session 0 (ADR-001 §1).
 //!
-//! The trait, its types, the event [`Queue`] and the [`Fake`] build on every target; only `Win32` is
+//! The trait, its types, the event [`Queue`] and the [`FakeService`] build on every target; only `Win32Service` is
 //! `cfg(windows)`. The control handler runs on the service control manager's thread and must never block:
 //! it only pushes to the queue, which never waits for a reader.
 
@@ -133,13 +133,15 @@ impl Queue {
 /// A service for tests: runs `main` on the caller's thread, records what is reported, and hands out its script of
 /// events in order; an exhausted script is [`io::ErrorKind::UnexpectedEof`].
 #[derive(Debug, Default)]
-pub struct Fake {
+pub struct FakeService {
     script: Mutex<VecDeque<Popped>>,
     reported: Mutex<Vec<State>>,
     names: Mutex<Vec<String>>,
 }
 
-impl Fake {
+pub use FakeService as Fake;
+
+impl FakeService {
     pub fn new(script: impl IntoIterator<Item = Popped>) -> Self {
         Self {
             script: Mutex::new(script.into_iter().collect()),
@@ -164,7 +166,7 @@ impl Fake {
     }
 }
 
-impl Service for Fake {
+impl Service for FakeService {
     fn run(&self, name: &str, main: Box<dyn FnOnce() + Send>) -> io::Result<()> {
         self.names
             .lock()
@@ -192,7 +194,7 @@ impl Service for Fake {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::{Win32Service, Win32Service as Win32};
 
 #[cfg(windows)]
 mod win32 {
@@ -214,7 +216,7 @@ mod win32 {
     /// measures.
     const WAIT_HINT_MS: u32 = 20_000;
 
-    /// What the handler pushes and [`Win32::next_event`] pops.
+    /// What the handler pushes and [`Win32Service::next_event`] pops.
     static QUEUE: LazyLock<Queue> = LazyLock::new(Queue::new);
     /// The service's name, NUL-terminated, and its main, from `run` to the service main.
     type Starting = (Vec<u16>, Box<dyn FnOnce() + Send>);
@@ -237,9 +239,9 @@ mod win32 {
     /// [`SetServiceStatus`]: windows::Win32::System::Services::SetServiceStatus
     /// [`WTSSESSION_NOTIFICATION`]: windows::Win32::System::RemoteDesktop::WTSSESSION_NOTIFICATION
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32Service;
 
-    impl Service for Win32 {
+    impl Service for Win32Service {
         /// Calls the dispatcher with one entry; a failure, such as 1063 for a process the service control manager
         /// did not start, is returned unchanged. `jdvd --foreground` never calls it. A panic in `main` ends the
         /// process: it cannot unwind into the dispatcher.
@@ -384,7 +386,9 @@ mod win32 {
                 State::Stopped,
                 State::StoppedOnError(1),
             ] {
-                let error = Win32.report(state).expect_err("no handler is registered");
+                let error = Win32Service
+                    .report(state)
+                    .expect_err("no handler is registered");
                 assert_eq!(error.kind(), io::ErrorKind::NotConnected);
             }
         }
@@ -414,7 +418,9 @@ mod win32 {
             let (popped, events) = mpsc::channel();
             std::thread::spawn(move || {
                 for _ in 0..2 {
-                    popped.send(Win32.next_event()).expect("the test waits");
+                    popped
+                        .send(Win32Service.next_event())
+                        .expect("the test waits");
                 }
             });
             let next = || {
@@ -507,7 +513,7 @@ mod tests {
 
     #[test]
     fn the_fake_replays_its_script() {
-        let fake = Fake::new([
+        let fake = FakeService::new([
             Popped::Event(change(3)),
             Popped::Wake,
             Popped::Event(Event::Stop),

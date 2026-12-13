@@ -10,16 +10,16 @@ fn calls(tail: &str) -> Vec<String> {
     all.split(',').map(String::from).collect()
 }
 
-fn fake(fails: &[(&'static str, u32)], taken: &[&str]) -> Fake {
+fn fake(fails: &[(&'static str, u32)], taken: &[&str]) -> FakeUserFs {
     let taken = taken.iter().map(|&n| n.to_string()).collect();
-    Fake {
+    FakeUserFs {
         fails: fails.to_vec(),
         taken,
-        ..Fake::default()
+        ..FakeUserFs::default()
     }
 }
 
-fn all_taken() -> Fake {
+fn all_taken() -> FakeUserFs {
     let mut fs = fake(&[], &["a.txt"]);
     let more = (1..=SUFFIXES).map(|n| format!("a ({n}).txt"));
     fs.taken.extend(more);
@@ -40,7 +40,7 @@ fn no_token_is_unavailable_and_writes_nothing() {
 #[test]
 fn a_bad_name_makes_no_call() {
     for name in ["..\\a.txt", "a/b.txt", "", "CON"] {
-        let mut fs = Fake::default();
+        let mut fs = FakeUserFs::default();
         assert_eq!(
             store(&mut fs, name, b"x"),
             Err(StoreError::BadName),
@@ -143,14 +143,14 @@ fn the_partial_is_removed_when_every_name_is_taken() {
 
 #[test]
 fn free_bytes_needs_the_guard() {
-    let mut fs = Fake {
+    let mut fs = FakeUserFs {
         free: 5 << 30,
-        ..Fake::default()
+        ..FakeUserFs::default()
     };
     let g = fs.impersonate(&()).expect("the fake's guard");
     assert_eq!(fs.free_bytes(&g, &"folder"), Ok(5 << 30));
     assert_eq!(fs.calls, ["impersonate", "free_bytes"]);
-    let stray = Fake::default()
+    let stray = FakeUserFs::default()
         .impersonate(&())
         .expect("another fake's guard");
     let call = std::panic::catch_unwind(AssertUnwindSafe(|| fs.free_bytes(&stray, &"folder")));
@@ -261,7 +261,7 @@ fn a_record_that_overruns_the_buffer_ends_the_parse() {
 }
 
 /// What `open_read` answers for `name` at `size` in a folder holding `a.txt` of 3 bytes, and the calls made.
-fn read_open(fs: &mut Fake, name: &str, size: u64) -> (Result<H, ReadError>, Vec<String>) {
+fn read_open(fs: &mut FakeUserFs, name: &str, size: u64) -> (Result<H, ReadError>, Vec<String>) {
     fs.entries = vec![entry("a.txt", 3, 2, 0x20)];
     let g = fs.impersonate(&()).expect("the fake's guard");
     let opened = open_read(fs, &g, &"folder", name, size);
@@ -270,7 +270,7 @@ fn read_open(fs: &mut Fake, name: &str, size: u64) -> (Result<H, ReadError>, Vec
 
 #[test]
 fn a_missing_file_is_gone() {
-    let (opened, calls) = read_open(&mut Fake::default(), "b.txt", 3);
+    let (opened, calls) = read_open(&mut FakeUserFs::default(), "b.txt", 3);
     assert_eq!(
         (opened, calls),
         (Err(ReadError::Gone), vec!["open_read b.txt".into()])
@@ -280,7 +280,7 @@ fn a_missing_file_is_gone() {
 #[test]
 fn a_bad_name_is_gone_and_makes_no_call() {
     for name in ["..\\a.txt", "a/b.txt", "a.txt:s", "", "CON"] {
-        let (opened, calls) = read_open(&mut Fake::default(), name, 3);
+        let (opened, calls) = read_open(&mut FakeUserFs::default(), name, 3);
         assert_eq!((opened, calls), (Err(ReadError::Gone), vec![]), "{name}");
     }
 }
@@ -296,7 +296,7 @@ fn a_reparse_point_is_refused_for_a_download() {
 
 #[test]
 fn another_size_is_gone() {
-    let (opened, calls) = read_open(&mut Fake::default(), "A.TXT", 4);
+    let (opened, calls) = read_open(&mut FakeUserFs::default(), "A.TXT", 4);
     assert_eq!(opened, Err(ReadError::Gone));
     assert_eq!(
         calls,
@@ -307,7 +307,7 @@ fn another_size_is_gone() {
         ]
     );
     assert_eq!(
-        read_open(&mut Fake::default(), "a.txt", 3).0,
+        read_open(&mut FakeUserFs::default(), "a.txt", 3).0,
         Ok("download")
     );
 }
@@ -325,7 +325,7 @@ fn a_read_needs_the_guard() {
     let mut fs = fake(&[], &[]);
     fs.content = b"abc".to_vec();
     let (g, mut buf) = (fs.impersonate(&()).expect("the fake's guard"), [0; 2]);
-    let mut read = |fs: &mut Fake, g| {
+    let mut read = |fs: &mut FakeUserFs, g| {
         fs.read(g, &mut "download", &mut buf)
             .map(|n| buf[..n].to_vec())
     };
@@ -334,7 +334,7 @@ fn a_read_needs_the_guard() {
         (read(&mut fs, &g), read(&mut fs, &g)),
         (Ok(b"c".to_vec()), Ok(vec![]))
     );
-    let stray = Fake::default()
+    let stray = FakeUserFs::default()
         .impersonate(&())
         .expect("another fake's guard");
     let call = std::panic::catch_unwind(AssertUnwindSafe(|| read(&mut fs, &stray)));
@@ -343,7 +343,7 @@ fn a_read_needs_the_guard() {
 
 #[test]
 fn the_guard_is_dropped_at_the_end() {
-    let mut fs = Fake::default();
+    let mut fs = FakeUserFs::default();
     assert!(store(&mut fs, "a.txt", b"x").is_ok());
     assert!(!fs.impersonating());
     fs.fails = vec![("write", 112)];
@@ -352,7 +352,7 @@ fn the_guard_is_dropped_at_the_end() {
 }
 
 /// A session on `fs` with one upload begun.
-fn begun(fs: &mut Fake) -> (Session<Fake>, Upload<Fake>) {
+fn begun(fs: &mut FakeUserFs) -> (Session<FakeUserFs>, Upload<FakeUserFs>) {
     let session = open(fs).expect("a session");
     let up = session.begin(fs).expect("an upload");
     (session, up)
@@ -360,7 +360,7 @@ fn begun(fs: &mut Fake) -> (Session<Fake>, Upload<Fake>) {
 
 #[test]
 fn the_steps_make_the_calls_of_store_in_order() {
-    let mut fs = Fake::default();
+    let mut fs = FakeUserFs::default();
     let (session, mut up) = begun(&mut fs);
     assert_eq!(session.write(&mut fs, &mut up, b"ab"), Ok(()));
     assert_eq!(session.write(&mut fs, &mut up, b"c"), Ok(()));
@@ -377,7 +377,7 @@ fn the_steps_make_the_calls_of_store_in_order() {
 
 #[test]
 fn two_uploads_share_one_session_and_one_impersonation() {
-    let mut fs = Fake::default();
+    let mut fs = FakeUserFs::default();
     let (session, first) = begun(&mut fs);
     let second = session.begin(&mut fs).expect("a second upload");
     assert_eq!(session.commit(&mut fs, first, "a.txt"), stored("a.txt"));
@@ -395,7 +395,7 @@ fn two_uploads_share_one_session_and_one_impersonation() {
 
 #[test]
 fn the_guard_lives_until_the_session_is_dropped() {
-    let mut fs = Fake::default();
+    let mut fs = FakeUserFs::default();
     let (session, up) = begun(&mut fs);
     assert_eq!(session.commit(&mut fs, up, "a.txt"), stored("a.txt"));
     let up = session.begin(&mut fs).expect("an upload");
@@ -426,7 +426,7 @@ fn a_failed_begin_leaves_the_session_usable() {
 
 #[test]
 fn abandon_removes_the_partial() {
-    let mut fs = Fake::default();
+    let mut fs = FakeUserFs::default();
     let (session, mut up) = begun(&mut fs);
     assert_eq!(session.write(&mut fs, &mut up, b"x"), Ok(()));
     assert_eq!(session.abandon(&mut fs, up), Ok(()));
@@ -439,7 +439,7 @@ fn a_failed_commit_removes_the_partial() {
     // Every name taken, a name the protocol refuses (before any call), and a flush that fails.
     let cases = [
         (all_taken(), "a.txt", StoreError::Exists),
-        (Fake::default(), "..\\a.txt", StoreError::BadName),
+        (FakeUserFs::default(), "..\\a.txt", StoreError::BadName),
         (
             fake(&[("flush", 5)], &[]),
             "a.txt",

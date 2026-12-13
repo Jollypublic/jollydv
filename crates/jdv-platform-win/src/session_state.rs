@@ -12,7 +12,7 @@
 //! gate, its selftest). A failed query returns `GetLastError` unchanged, and the callers take any `Err` as
 //! "unknown": no state is claimed. [`SessionState::cad`] reads `DisableCAD` for [`cad_required`].
 //!
-//! The seam and its fake build on every target; only `Win32` is `cfg(windows)`.
+//! The seam and its fake build on every target; only `Win32SessionState` is `cfg(windows)`.
 //!
 //! [`cad_required`]: crate::lock_plan::cad_required
 
@@ -87,7 +87,7 @@ impl SessionState for FakeSessionState {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::{Win32SessionState, Win32SessionState as Win32};
 
 #[cfg(windows)]
 mod win32 {
@@ -107,9 +107,9 @@ mod win32 {
     /// [`WTSQuerySessionInformationW`]: windows::Win32::System::RemoteDesktop::WTSQuerySessionInformationW
     /// [`RegGetValueW`]: windows::Win32::System::Registry::RegGetValueW
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32SessionState;
 
-    impl SessionState for Win32 {
+    impl SessionState for Win32SessionState {
         fn query(&self, session: u32) -> Result<Console, u32> {
             let (mut buffer, mut bytes) = (PWSTR::null(), 0);
             // SAFETY: no server handle is the local server (WTS_CURRENT_SERVER_HANDLE); `buffer` and `bytes` are live
@@ -182,7 +182,7 @@ mod win32 {
             let session = Win32Console
                 .session_of(std::process::id())
                 .expect("this process's session");
-            if let Err(code) = Win32.query(session) {
+            if let Err(code) = Win32SessionState.query(session) {
                 assert_ne!(code, 0, "session {session}: a failure carries its code");
             }
         }
@@ -190,7 +190,9 @@ mod win32 {
         #[test]
         fn a_session_that_does_not_exist_is_an_error() {
             // Far above any session a host makes, and clear of 0xFFFFFFFF (WTS_CURRENT_SESSION) and 0xFFFFFFFE.
-            let code = Win32.query(0x00FF_FFFF).expect_err("no such session");
+            let code = Win32SessionState
+                .query(0x00FF_FFFF)
+                .expect_err("no such session");
             assert_ne!(code, 0);
         }
     }

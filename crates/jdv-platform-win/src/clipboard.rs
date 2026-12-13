@@ -1,12 +1,13 @@
 //! The clipboard's real calls.
 //!
-//! The [`Clipboard`] seam and its fake build on every target; only `Win32` is `cfg(windows)`: one thread whose one
-//! message-only window listens for updates, takes only its own messages, never changes desktop and makes every call.
+//! The [`Clipboard`] seam and its fake build on every target; only `Win32Clipboard` is `cfg(windows)`: one thread
+//! whose one message-only window listens for updates, takes only its own messages, never changes desktop and makes
+//! every call.
 // gate: PA-47, PA-48, PA-49, PA-50, PA-98 (PA-48's readers; PA-50 is checked later)
 
 use std::{thread, time::Duration};
 
-use crate::clip_text::{Next, Retry};
+use crate::clipboard_text::{Next, Retry};
 
 /// Why a clipboard call gave nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,9 +24,9 @@ pub enum ClipError {
 
 /// The clipboard as the agent's bridge uses it.
 pub trait Clipboard {
-    /// The `CF_UNICODETEXT` units the clipboard's allocation holds, for `clip_text::from_clipboard`.
+    /// The `CF_UNICODETEXT` units the clipboard's allocation holds, for `clipboard_text::from_clipboard`.
     fn read(&mut self) -> Result<Vec<u16>, ClipError>;
-    /// Empties the clipboard and places `units`, `clip_text::to_clipboard`'s, kept out of history.
+    /// Empties the clipboard and places `units`, `clipboard_text::to_clipboard`'s, kept out of history.
     fn write(&mut self, units: Vec<u16>) -> Result<(), ClipError>;
     /// Whether the clipboard's owner is the agent's own window: a change that is its own write.
     fn owner_is_self(&self) -> bool;
@@ -93,7 +94,7 @@ impl Clipboard for FakeClipboard {
 pub(crate) static TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(windows)]
-pub use win32::{Win32, sequence};
+pub use win32::{Win32Clipboard, Win32Clipboard as Win32, sequence};
 #[cfg(windows)]
 mod win32 {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -105,7 +106,7 @@ mod win32 {
     use windows::{Win32::UI::WindowsAndMessaging::*, core::Error, core::PCWSTR, core::w};
 
     use super::{ClipError, Clipboard, open_with};
-    use crate::{clip_text::MAX_TEXT, userfile::code};
+    use crate::{clipboard_text::MAX_TEXT, userfile::code};
 
     /// `CF_UNICODETEXT`, 13 among Microsoft's standard clipboard formats.
     const TEXT: u32 = 13;
@@ -118,13 +119,13 @@ mod win32 {
     type Job = Box<dyn FnOnce(HWND) + Send>;
 
     /// The seam as Win32 calls, each made on the clipboard thread, which ends when this is dropped.
-    pub struct Win32 {
+    pub struct Win32Clipboard {
         jobs: Sender<Job>,
         heard: Receiver<()>,
         hwnd: usize,
     }
 
-    impl Win32 {
+    impl Win32Clipboard {
         /// Starts the clipboard thread on the calling process's desktop, once its window listens.
         pub fn start() -> Result<Self, ClipError> {
             let ((jobs, queue), (hear, heard), (started, wait)) =
@@ -159,7 +160,7 @@ mod win32 {
         }
     }
 
-    impl Clipboard for Win32 {
+    impl Clipboard for Win32Clipboard {
         fn read(&mut self) -> Result<Vec<u16>, ClipError> {
             self.call(|window| opened(window, text))
         }
@@ -175,7 +176,7 @@ mod win32 {
         }
     }
 
-    impl Drop for Win32 {
+    impl Drop for Win32Clipboard {
         fn drop(&mut self) {
             let _ = self.post(STOP);
         }
@@ -310,11 +311,11 @@ mod win32 {
         use windows::Win32::{Foundation::ERROR_NO_TOKEN, Security::TOKEN_QUERY};
 
         use super::{super::TESTS, *};
-        use crate::clip_text::{from_clipboard, to_clipboard};
+        use crate::clipboard_text::{from_clipboard, to_clipboard};
 
-        fn started() -> (MutexGuard<'static, ()>, Win32) {
+        fn started() -> (MutexGuard<'static, ()>, Win32Clipboard) {
             let lock = TESTS.lock().unwrap_or_else(PoisonError::into_inner);
-            (lock, Win32::start().expect("the clipboard thread"))
+            (lock, Win32Clipboard::start().expect("the clipboard thread"))
         }
         fn units(text: &str) -> Vec<u16> {
             to_clipboard(text).expect("a text without NUL")
@@ -385,7 +386,7 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip_text::OPENS;
+    use crate::clipboard_text::OPENS;
 
     #[test]
     fn the_fake_fails_open_the_scripted_number_of_times() {

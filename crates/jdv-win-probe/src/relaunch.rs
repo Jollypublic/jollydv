@@ -1,5 +1,5 @@
 //! The relaunch's platform-neutral half: the child's argv, the relay of its lines, and the
-//! `relaunch` and `sas` verdicts. A [`Spawner`] starts the child: on Windows `win32::Win32`, whose module also
+//! `relaunch` and `sas` verdicts. A [`Spawner`] starts the child: on Windows `win32::Win32Spawner`, whose module also
 //! holds the child's side of the pipes; in the tests a fake or [`Unsupported`].
 //!
 //! PA-01: the parent writes a nonce down the child's read pipe, the
@@ -373,7 +373,7 @@ impl Spawner for Unsupported {
 
 #[cfg(windows)]
 pub mod win32 {
-    //! The relaunch's Win32 half: the parent's [`Win32`] spawner, through `jdv-platform-win`'s
+    //! The relaunch's Win32 half: the parent's spawner, [`Win32Spawner`], through `jdv-platform-win`'s
     //! `launch` seam, and the child's side of the two pipes, [`child`].
     use super::{NONCE_WAIT, Outcome, RELAYED, Spawner, child_args};
     use jdv_platform_win::launch::{self, Launch, Spawn};
@@ -393,9 +393,9 @@ pub mod win32 {
 
     /// Starts the probe's own executable as the child, passing it one end of each of two anonymous pipes: it writes
     /// its lines to the first and watches the second, whose other end the parent holds until the child is done.
-    pub struct Win32;
+    pub struct Win32Spawner;
 
-    impl Spawner for Win32 {
+    impl Spawner for Win32Spawner {
         fn run(
             &mut self,
             session: u32,
@@ -435,7 +435,7 @@ pub mod win32 {
                 desktop,
                 pipes,
             };
-            let launched = launch::Win32.launch(&spawn);
+            let launched = launch::Win32Launch.launch(&spawn);
             // The child holds its own copies now; with ours closed, its exit ends the read below.
             drop((their_read, their_write));
             let process = launched.map_err(|e| {

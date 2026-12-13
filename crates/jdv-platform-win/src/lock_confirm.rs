@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crate::lock_plan::LockState;
 
 /// How often the lock flag is read while the confirmation is pending.
-// draft: `console::RETRY`'s period; PA-33
+// draft: `console_tracker::RETRY_US`'s period; PA-33
 pub const READ: Duration = Duration::from_millis(300);
 
 /// How long after the agent's reply the flag is read; also how long the agent may wait before it calls.

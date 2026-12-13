@@ -1,5 +1,5 @@
 //! The error line of a stop, in the Application event log.
-//! The seam [`EventLog`], its [`Fake`] and the cut [`string`] build on every target; only `Win32` is
+//! The seam [`EventLog`], its [`FakeEventLog`] and the cut [`string`] build on every target; only `Win32EventLog` is
 //! `cfg(windows)`. No source is registered and no message file shipped: an event under an unknown source goes to the
 //! Application log without a description, and the line is its one string. Anyone signed in can write under the same
 //! source, so an event is for a person to read and nothing decides on it.
@@ -35,12 +35,14 @@ pub fn string(line: &str) -> Vec<u16> {
 
 /// The seam for tests: keeps each call's ID and line, and answers `fail`'s code if it has one.
 #[derive(Debug, Default)]
-pub struct Fake {
+pub struct FakeEventLog {
     pub fail: Option<u32>,
     calls: Mutex<Vec<(u32, String)>>,
 }
 
-impl Fake {
+pub use FakeEventLog as Fake;
+
+impl FakeEventLog {
     /// Each call so far, in order: its ID and its line as given.
     pub fn calls(&self) -> Vec<(u32, String)> {
         self.calls
@@ -50,7 +52,7 @@ impl Fake {
     }
 }
 
-impl EventLog for Fake {
+impl EventLog for FakeEventLog {
     fn error(&self, id: u32, line: &str) -> Result<(), u32> {
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         calls.push((id, line.to_owned()));
@@ -59,7 +61,17 @@ impl EventLog for Fake {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::{Win32EventLog, Win32EventLog as Win32};
+
+/// This process's open handles, for the tests that check a call leaves none behind.
+#[cfg(all(test, windows))]
+pub(crate) fn handles() -> u32 {
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+    let mut count = 0;
+    // SAFETY: the pseudo-handle needs no closing; `count` is a live u32 the call writes.
+    unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }.expect("handle count");
+    count
+}
 
 #[cfg(windows)]
 mod win32 {
@@ -75,13 +87,13 @@ mod win32 {
 
     /// `RegisterEventSourceW` for the local source `jdvd`, one `ReportEventW`, then `DeregisterEventSource`.
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32EventLog;
 
     fn code(error: &windows::core::Error) -> u32 {
         WIN32_ERROR::from_error(error).map_or(error.code().0.cast_unsigned(), |c| c.0)
     }
 
-    impl EventLog for Win32 {
+    impl EventLog for Win32EventLog {
         fn error(&self, id: u32, line: &str) -> Result<(), u32> {
             let source: Vec<u16> = SOURCE.encode_utf16().chain(once(0)).collect();
             let text: Vec<u16> = string(line).into_iter().chain(once(0)).collect();
@@ -116,20 +128,11 @@ mod win32 {
         use std::process::Command;
         use std::sync::{Mutex, PoisonError};
 
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
-
         use super::*;
+        use crate::eventlog::handles;
 
         /// The two tests write under the same source, so the read-back's newest event is its own.
         static WRITES: Mutex<()> = Mutex::new(());
-
-        fn handles() -> u32 {
-            let mut count = 0;
-            // SAFETY: the pseudo-handle needs no closing; `count` is a live u32 the call writes.
-            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }
-                .expect("handle count");
-            count
-        }
 
         /// The newest event of source `jdvd` in the Application log: its ID and its first property, read by
         /// System32's PowerShell. `-FilterXPath`, since `-ProviderName` can fail for an unregistered source.
@@ -155,14 +158,19 @@ mod win32 {
         fn an_event_is_written_and_read_back() {
             let _one = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
             let line = format!("jdvd: event log test, process {}", std::process::id());
-            assert_eq!(Win32.error(5, &line), Ok(()));
+            assert_eq!(Win32EventLog.error(5, &line), Ok(()));
             assert_eq!(newest(), ("5".to_owned(), line));
         }
 
         #[test]
         fn no_handle_is_left_after_100_writes() {
             let _one = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
-            let write = || assert_eq!(Win32.error(5, "jdvd: event log handle test"), Ok(()));
+            let write = || {
+                assert_eq!(
+                    Win32EventLog.error(5, "jdvd: event log handle test"),
+                    Ok(())
+                )
+            };
             // The first write loads what the event log client keeps loaded. Other tests run alongside, so a round
             // is retried: a handle leaked per write shows in every round.
             write();
@@ -187,7 +195,7 @@ mod tests {
 
     #[test]
     fn the_fake_keeps_the_id_and_the_line() {
-        let fake = Fake::default();
+        let fake = FakeEventLog::default();
         assert_eq!(fake.error(3, "jdvd: the bundle"), Ok(()));
         assert_eq!(fake.error(1, "jdvd: a\0flag"), Ok(()));
         let calls = vec![
@@ -195,9 +203,9 @@ mod tests {
             (1, "jdvd: a\0flag".to_owned()),
         ];
         assert_eq!(fake.calls(), calls);
-        let failing = Fake {
+        let failing = FakeEventLog {
             fail: Some(87),
-            ..Fake::default()
+            ..FakeEventLog::default()
         };
         assert_eq!(failing.error(2, "jdvd: data"), Err(87));
         assert_eq!(failing.calls(), vec![(2, "jdvd: data".to_owned())]);

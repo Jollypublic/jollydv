@@ -1,6 +1,6 @@
 //! What `jdvd` trusts on Windows: the files it serves and its own certificate pair. The
 //! rule [`judge`] is pure and builds on every target, over datadir's [`DirFacts`] and [`Entry`]; the seam
-//! [`Trusted`] and its [`Fake`] build on every target too, and only `Win32` is `cfg(windows)`.
+//! [`Trusted`] and its [`FakeTrusted`] build on every target too, and only `Win32Trusted` is `cfg(windows)`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -85,12 +85,14 @@ pub trait Trusted {
 
 /// The seam for tests: each scripted path's answers, and [`NOT_FOUND`] (2) for any other path.
 #[derive(Clone, Debug, Default)]
-pub struct Fake {
+pub struct FakeTrusted {
     pub facts: HashMap<PathBuf, Result<DirFacts, u32>>,
     pub read: HashMap<PathBuf, Result<(DirFacts, Vec<u8>), u32>>,
 }
 
-impl Trusted for Fake {
+pub use FakeTrusted as Fake;
+
+impl Trusted for FakeTrusted {
     fn facts(&self, path: &Path) -> Result<DirFacts, u32> {
         self.facts.get(path).cloned().unwrap_or(Err(NOT_FOUND))
     }
@@ -101,7 +103,7 @@ impl Trusted for Fake {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::{Win32Trusted, Win32Trusted as Win32};
 
 #[cfg(windows)]
 mod win32 {
@@ -117,17 +119,18 @@ mod win32 {
     /// The seam as Win32 calls: datadir's one open, which follows no reparse point, and the attributes, the owner
     /// and the list from that handle; `read` then takes the bytes from the same handle with [`ReadFile`].
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32Trusted;
 
-    impl Trusted for Win32 {
+    impl Trusted for Win32Trusted {
         fn facts(&self, path: &Path) -> Result<DirFacts, u32> {
-            datadir::Win32.facts(path)
+            datadir::Win32DataDir.facts(path)
         }
 
         fn read(&self, path: &Path, max: u64) -> Result<(DirFacts, Vec<u8>), u32> {
             // Reading is all that is shared: a file another handle holds open for writing or delete fails with 32,
             // and none can be opened for either while this handle is open.
-            let (handle, facts) = datadir::Win32::opened(path, FILE_READ_DATA.0, FILE_SHARE_READ)?;
+            let (handle, facts) =
+                datadir::Win32DataDir::opened(path, FILE_READ_DATA.0, FILE_SHARE_READ)?;
             let (mut bytes, mut chunk) = (Vec::new(), vec![0; 65_536]);
             // Nothing is read from a reparse point or a directory: `judge` refuses these facts for a file.
             if facts.reparse_point || facts.directory {
@@ -156,9 +159,8 @@ mod win32 {
         use std::path::PathBuf;
         use std::process::Command;
 
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
-
         use super::*;
+        use crate::eventlog::handles;
         use crate::membership::Sid;
         use crate::trusted::Kind::{Directory, File};
         use crate::trusted::Refused::{Grants, NotFile, ReparsePoint};
@@ -196,7 +198,10 @@ mod win32 {
         fn tree(name: &str, users: Option<&str>) -> Tree {
             let name = format!("jdv-trusted-{name}-{}", std::process::id());
             let tree = Tree(std::env::temp_dir().join(name));
-            assert_eq!(datadir::Win32.create(&tree.0), Ok(datadir::Created::New));
+            assert_eq!(
+                datadir::Win32DataDir.create(&tree.0),
+                Ok(datadir::Created::New)
+            );
             if let Some(rights) = users {
                 let users = format!("*S-1-5-32-545:(OI)(CI){rights}");
                 system32("icacls.exe", &[], &tree.0, &["/grant", &users, "/Q"]);
@@ -217,7 +222,10 @@ mod win32 {
         #[test]
         fn the_installer_s_tree_passes_readable() {
             let tree = tree("installed", Some("RX"));
-            let (dir, file) = (Win32.facts(&tree.0), Win32.facts(&tree.0.join("a")));
+            let (dir, file) = (
+                Win32Trusted.facts(&tree.0),
+                Win32Trusted.facts(&tree.0.join("a")),
+            );
             let (dir, file) = (dir.expect("the directory"), file.expect("the file"));
             assert_eq!(judge(&dir, Directory, Readable), Ok(()), "{dir:?}");
             assert_eq!(judge(&file, File, Readable), Ok(()), "{file:?}");
@@ -236,19 +244,25 @@ mod win32 {
                 &file,
                 &["/grant", "*S-1-5-32-545:M", "/Q"],
             );
-            let (facts, bytes) = Win32.read(&file, 64).expect("read");
+            let (facts, bytes) = Win32Trusted.read(&file, 64).expect("read");
             // icacls's (M) is 0x1301BF; the bytes are given all the same, and it is `judge` that refuses.
             let refused = Err(Grants(users(), 0x0013_01BF));
             assert_eq!(judge(&facts, File, Readable), refused, "{facts:?}");
-            assert_eq!((Win32.facts(&file), bytes), (Ok(facts), PAGE.to_vec()));
-            let dir = Win32.facts(&tree.0).expect("the directory");
+            assert_eq!(
+                (Win32Trusted.facts(&file), bytes),
+                (Ok(facts), PAGE.to_vec())
+            );
+            let dir = Win32Trusted.facts(&tree.0).expect("the directory");
             assert_eq!(judge(&dir, Directory, Readable), Ok(()), "{dir:?}");
         }
 
         #[test]
         fn a_data_tree_passes_private() {
             let tree = tree("data", None);
-            let (dir, file) = (Win32.facts(&tree.0), Win32.read(&tree.0.join("a"), 64));
+            let (dir, file) = (
+                Win32Trusted.facts(&tree.0),
+                Win32Trusted.read(&tree.0.join("a"), 64),
+            );
             let (dir, (file, _)) = (dir.expect("the directory"), file.expect("the file"));
             assert_eq!(judge(&dir, Directory, Private), Ok(()), "{dir:?}");
             assert_eq!(judge(&file, File, Private), Ok(()), "{file:?}");
@@ -264,8 +278,8 @@ mod win32 {
             // Followed, the link gives the file's bytes; opened as itself, none.
             assert_eq!(std::fs::read(&link).expect("through the link"), PAGE);
             for (path, kind) in [(&junction, Directory), (&link, File)] {
-                let (facts, bytes) = Win32.read(path, 64).expect("read");
-                assert_eq!(Win32.facts(path).as_ref(), Ok(&facts), "{path:?}");
+                let (facts, bytes) = Win32Trusted.read(path, 64).expect("read");
+                assert_eq!(Win32Trusted.facts(path).as_ref(), Ok(&facts), "{path:?}");
                 assert!(
                     facts.reparse_point && bytes.is_empty(),
                     "{path:?} {facts:?} {bytes:?}"
@@ -273,7 +287,7 @@ mod win32 {
                 assert_eq!(judge(&facts, kind, Readable), Err(ReparsePoint), "{path:?}");
             }
             // A directory is opened and judged, and nothing is read from it either.
-            let (facts, bytes) = Win32.read(&tree.0, 64).expect("read");
+            let (facts, bytes) = Win32Trusted.read(&tree.0, 64).expect("read");
             assert!(facts.directory && bytes.is_empty(), "{facts:?} {bytes:?}");
             assert_eq!(judge(&facts, File, Readable), Err(NotFile));
         }
@@ -282,27 +296,30 @@ mod win32 {
         fn read_gives_the_bytes_and_the_facts_of_one_handle() {
             let tree = tree("read", Some("RX"));
             let file = tree.0.join("a");
-            let (facts, bytes) = Win32.read(&file, PAGE.len() as u64).expect("read");
+            let (facts, bytes) = Win32Trusted.read(&file, PAGE.len() as u64).expect("read");
             assert_eq!(bytes, PAGE);
             assert_eq!(judge(&facts, File, Readable), Ok(()), "{facts:?}");
-            assert_eq!(Win32.facts(&file), Ok(facts));
+            assert_eq!(Win32Trusted.facts(&file), Ok(facts));
             // The handle shares reading only: with a writer's handle open the read is 32, not a file that can
             // change under it. The facts ask for no data, so they are still given.
             let writer = std::fs::OpenOptions::new().write(true).open(&file);
-            assert_eq!(Win32.read(&file, 64), Err(32), "{writer:?}");
-            assert!(writer.is_ok() && Win32.facts(&file).is_ok());
+            assert_eq!(Win32Trusted.read(&file, 64), Err(32), "{writer:?}");
+            assert!(writer.is_ok() && Win32Trusted.facts(&file).is_ok());
         }
 
         #[test]
         fn one_byte_over_max_is_223() {
             let tree = tree("max", Some("RX"));
             let (file, big) = (tree.0.join("a"), vec![7; 100_000]);
-            assert_eq!(Win32.read(&file, PAGE.len() as u64 - 1), Err(223));
-            assert_eq!(Win32.read(&file, 0), Err(223));
+            assert_eq!(Win32Trusted.read(&file, PAGE.len() as u64 - 1), Err(223));
+            assert_eq!(Win32Trusted.read(&file, 0), Err(223));
             // More than one chunk: all of it at its length, and 223 one byte under.
             std::fs::write(&file, &big).expect("write the file");
-            assert_eq!(Win32.read(&file, 99_999), Err(223));
-            assert_eq!(Win32.read(&file, 100_000).map(|(_, bytes)| bytes), Ok(big));
+            assert_eq!(Win32Trusted.read(&file, 99_999), Err(223));
+            assert_eq!(
+                Win32Trusted.read(&file, 100_000).map(|(_, bytes)| bytes),
+                Ok(big)
+            );
         }
 
         #[test]
@@ -316,17 +333,9 @@ mod win32 {
                 (PathBuf::from("a\0b"), 87),
             ];
             for (path, code) in cases {
-                assert_eq!(Win32.facts(&path), Err(code), "{path:?}");
-                assert_eq!(Win32.read(&path, 64), Err(code), "{path:?}");
+                assert_eq!(Win32Trusted.facts(&path), Err(code), "{path:?}");
+                assert_eq!(Win32Trusted.read(&path, 64), Err(code), "{path:?}");
             }
-        }
-
-        fn handles() -> u32 {
-            let mut count = 0;
-            // SAFETY: the pseudo-handle needs no closing; `count` is a live u32 the call writes.
-            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }
-                .expect("handle count");
-            count
         }
 
         #[test]
@@ -335,10 +344,10 @@ mod win32 {
             let (file, missing) = (tree.0.join("a"), tree.0.join("none"));
             // Each path out of `read` and `facts`: the bytes, a directory, 223, and a failed open.
             let reads = || {
-                assert!(Win32.read(&file, 64).is_ok() && Win32.facts(&file).is_ok());
-                assert!(Win32.read(&tree.0, 64).is_ok());
-                assert_eq!(Win32.read(&file, 1), Err(223));
-                assert_eq!(Win32.read(&missing, 64), Err(2));
+                assert!(Win32Trusted.read(&file, 64).is_ok() && Win32Trusted.facts(&file).is_ok());
+                assert!(Win32Trusted.read(&tree.0, 64).is_ok());
+                assert_eq!(Win32Trusted.read(&file, 1), Err(223));
+                assert_eq!(Win32Trusted.read(&missing, 64), Err(2));
             };
             // Other tests run alongside, so a round is retried: a handle left per read shows in every round.
             // A handle left per call adds at least 100 a round; the runner's parallel tests add a few (#1987).
@@ -584,7 +593,7 @@ mod tests {
     fn the_fake_gives_its_script_and_2_otherwise() {
         let (dir, file) = (PathBuf::from(r"C:\web"), PathBuf::from(r"C:\web\a"));
         let read = Ok((installed(File), b"<html>".to_vec()));
-        let mut fake = Fake::default();
+        let mut fake = FakeTrusted::default();
         fake.facts.insert(dir.clone(), Ok(installed(Directory)));
         fake.read.insert(file.clone(), read.clone());
         assert_eq!(fake.facts(&dir), Ok(installed(Directory)));

@@ -5,13 +5,11 @@
 //! directory. Each failure is a named [`SystemError`] carrying the call and its code, as `spec/win32-contract.md`
 //! lists them.
 
-use windows::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError, MAX_PATH, WIN32_ERROR,
-};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::core::{Owned, PCWSTR};
 
+use super::process::system_dir;
 use crate::names::UNINSTALL_KEY_NAME;
 use crate::system::{SysResult, SystemError};
 
@@ -143,18 +141,6 @@ fn value(name: &str) -> SysResult<Option<String>> {
     check(&format!("RegGetValueW({name})"), got)?;
     let units = (bytes as usize / 2).min(buffer.len());
     Ok(Some(String::from_utf16_lossy(&buffer[..units]).trim_end_matches('\0').to_owned()))
-}
-
-/// The system directory (`%SystemRoot%\System32`), from `GetSystemDirectoryW`.
-fn system_dir() -> SysResult<String> {
-    let mut buffer = [0u16; MAX_PATH as usize + 1];
-    // SAFETY: the slice is live and writable; the wrapper passes its length.
-    let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
-    if len == 0 || len > buffer.len() {
-        // SAFETY: reads this thread's last-error value, which the failed call set.
-        return Err(failed("GetSystemDirectoryW", unsafe { GetLastError() }.0));
-    }
-    Ok(String::from_utf16_lossy(&buffer[..len]))
 }
 
 /// One value of the key.

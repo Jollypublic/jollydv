@@ -200,7 +200,7 @@ fn text_with(probe: &mut dyn Probe, sound: &mut Sound, argv: &str) -> (String, S
 }
 
 /// The audio fake, each call logged.
-struct Sound(audio_probe::Fake, Vec<String>);
+struct Sound(audio_probe::FakeAudioProbe, Vec<String>);
 
 #[rustfmt::skip] // a table: one call, its log and the fake's answer
 impl AudioProbe for Sound {
@@ -229,7 +229,7 @@ fn sound() -> Sound {
     let service = |name| Service { name, state: 4, start: 2 };
     let read = audio_probe::Read { packets: 1000, non_silent: 990, frames: 480_000, silent: 10, max_abs: 0.5,
         lag_us: Some((900, 4000)), ..audio_probe::Read::default() };
-    Sound(audio_probe::Fake { services: Ok(SERVICES.map(service)), default_render: Ok("Speakers".into()),
+    Sound(audio_probe::FakeAudioProbe { services: Ok(SERVICES.map(service)), default_render: Ok("Speakers".into()),
         render_count: Ok(1), init: [Ok(MIX); 2], read: Ok(read) }, Vec::new())
 }
 
@@ -265,7 +265,7 @@ PROBE summary PASS passed=10 failed=0
 #[rustfmt::skip]
 #[test]
 fn each_audio_line_fails_with_the_call_and_goes_on() {
-    type Edge = (&'static str, fn(&mut audio_probe::Fake), String);
+    type Edge = (&'static str, fn(&mut audio_probe::FakeAudioProbe), String);
     let edges: [Edge; 8] = [
         ("audio.services", |f| f.services = Err(w32("OpenServiceW", 1060)), "FAIL OpenServiceW 0x00000424".into()),
         ("audio.endpoint", |f| f.default_render = Err(hr("GetDefaultAudioEndpoint", 0x8007_0490)),

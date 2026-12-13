@@ -24,10 +24,10 @@ pub(super) fn follow(holder: Holder) -> Result<Followed, Failure> {
     thread.join().unwrap_or(Err(lost))
 }
 
-/// The calling thread's desktop, what it holds, the attach to the input desktop (`desktop::Win32::attach`, as
+/// The calling thread's desktop, what it holds, the attach to the input desktop (`desktop::Win32Desktop::attach`, as
 /// the probe's), and its desktop again. The device or the window is released only after that second read.
 fn on_thread(holder: Holder) -> Result<Followed, Failure> {
-    let desk = desktop::Win32;
+    let desk = desktop::Win32Desktop;
     let name = || {
         let name = desk.thread_name();
         name.map_err(|e| Failure::from_io("GetThreadDesktop", &e))

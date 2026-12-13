@@ -1,7 +1,7 @@
 //! The leave rule.
 //!
 //! No OS call. The caller feeds [`Leave::on`] each event about the console session's connection with its time
-//! (microseconds on the caller's monotonic clock, as in [`crate::console`]), in time order, and ticks at
+//! (microseconds on the caller's monotonic clock, as in [`crate::console_tracker`]), in time order, and ticks at
 //! [`Leave::deadline`] while one is set. A dropped connection is leaving only when none attached again within
 //! [`GRACE`]; `bye logout` and the token's expiry are leaving at once; a supersede is never leaving. The grace is
 //! decided by the time an event carries, not by which event the caller handles first: an attach at or after the

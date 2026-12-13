@@ -1,6 +1,6 @@
 //! The data directory's path and its check. A user may create a folder in `C:\ProgramData` and own it, so `jdvd` takes
 //! its data and TLS directories' [`DirFacts`] and [`judge`]s them before any read or write. The `DataDir` seam,
-//! its fake and `judge` build on every target; only `Win32` is `cfg(windows)`. A missing one is created with its
+//! its fake and `judge` build on every target; only `Win32DataDir` is `cfg(windows)`. A missing one is created with its
 //! list given at creation, then checked like a found one.
 
 use std::collections::HashMap;
@@ -139,7 +139,7 @@ impl DataDir for FakeDataDir {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::{Win32DataDir, Win32DataDir as Win32};
 #[cfg(windows)]
 pub(crate) use win32::{code, sid};
 
@@ -167,9 +167,9 @@ mod win32 {
     /// The seam as Win32 calls: [`SHGetKnownFolderPath`]; [`CreateFileW`], then [`GetFileInformationByHandleEx`]
     /// and [`GetSecurityInfo`] on that one handle, never the path again; [`CreateDirectoryW`] with [`LIST`].
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32DataDir;
 
-    impl Win32 {
+    impl Win32DataDir {
         /// The object at `path`, opened once as itself (a reparse point is not followed) for reading its attributes
         /// and its security, and for `extra`, sharing `share`; with its facts, each read from that handle and never
         /// from the path again. The handle is returned for a caller that reads more from it (`trusted`).
@@ -228,7 +228,7 @@ mod win32 {
         }
     }
 
-    impl DataDir for Win32 {
+    impl DataDir for Win32DataDir {
         fn program_data(&self) -> Result<PathBuf, u32> {
             // SAFETY: a GUID constant and no token. Microsoft says to free the out-pointer with CoTaskMemFree
             // whether the call succeeds or not; on a failure the wrapper returns only the error, so a buffer it may
@@ -351,8 +351,8 @@ mod win32 {
         #[test]
         fn a_created_directory_passes_judge() {
             let dir = missing("created");
-            assert_eq!(Win32.create(&dir), Ok(Created::New));
-            let facts = Win32.facts(&dir);
+            assert_eq!(Win32DataDir.create(&dir), Ok(Created::New));
+            let facts = Win32DataDir.facts(&dir);
             std::fs::remove_dir(&dir).expect("remove the directory");
             // The runner's own owner is not jdvd's: compared only as SYSTEM, the owner jdvd's create gives.
             let mut facts = facts.expect("facts");
@@ -363,7 +363,7 @@ mod win32 {
         #[test]
         fn creating_twice_reports_existed() {
             let dir = missing("twice");
-            let (first, second) = (Win32.create(&dir), Win32.create(&dir));
+            let (first, second) = (Win32DataDir.create(&dir), Win32DataDir.create(&dir));
             std::fs::remove_dir(&dir).expect("remove the directory");
             assert_eq!((first, second), (Ok(Created::New), Ok(Created::Existed)));
         }
@@ -371,7 +371,7 @@ mod win32 {
         #[test]
         fn a_missing_parent_is_an_error_not_a_tree() {
             let parent = missing("parent");
-            let made = Win32.create(&parent.join("child"));
+            let made = Win32DataDir.create(&parent.join("child"));
             assert_eq!(made, Err(ERROR_PATH_NOT_FOUND.0));
             assert!(!parent.exists());
         }
@@ -386,13 +386,18 @@ mod win32 {
 
         #[test]
         fn program_data_is_absolute() {
-            assert!(Win32.program_data().expect("ProgramData").is_absolute());
+            assert!(
+                Win32DataDir
+                    .program_data()
+                    .expect("ProgramData")
+                    .is_absolute()
+            );
         }
 
         #[test]
         fn a_directory_the_runner_made_is_refused() {
             let dir = scratch("made");
-            let facts = Win32.facts(&dir);
+            let facts = Win32DataDir.facts(&dir);
             std::fs::remove_dir(&dir).expect("remove the directory");
             assert!(judge(&facts.expect("facts")).is_err());
         }
@@ -412,7 +417,7 @@ mod win32 {
                 .args(args)
                 .status()
                 .expect("mklink");
-            let facts = Win32.facts(&link);
+            let facts = Win32DataDir.facts(&link);
             let _ = std::fs::remove_dir(&link);
             std::fs::remove_dir(&target).expect("remove the target");
             assert!(made.success(), "mklink /J failed");

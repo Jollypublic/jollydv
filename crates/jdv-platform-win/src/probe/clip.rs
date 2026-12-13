@@ -38,7 +38,7 @@ use windows::core::{BOOL, Error, PCWSTR, s, w};
 
 use super::session::{information, sid_string};
 use super::{Close, Code, Contended, Failure, On, Whose};
-use crate::clip_text::{from_clipboard, to_clipboard};
+use crate::clipboard_text::{from_clipboard, to_clipboard};
 use crate::launch::code_of;
 use crate::userfile::{self, TokenSource};
 
@@ -222,7 +222,7 @@ pub(super) fn read(on: On, mode: Close) -> Result<Option<String>, Failure> {
     })
 }
 
-/// The open clipboard's text, through `clip_text`'s rules.
+/// The open clipboard's text, through `clipboard_text`'s rules.
 fn text() -> Result<Option<String>, Failure> {
     // SAFETY: the clipboard is open on this thread; an error means the format is absent.
     if unsafe { IsClipboardFormatAvailable(TEXT) }.is_err() {

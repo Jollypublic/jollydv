@@ -1,10 +1,10 @@
 //! Windows service, session-0 to console launch, Winlogon, SendSAS
 //!
-//! Four seams for the Windows host (ADR-001 §1): `service`, `launch`, `desktop` and
-//! `sas`. Each holds a trait and a `Win32` type. `launch` is `cfg(windows)`; `sas` builds everywhere
-//! with its fake, and only its `Win32` is `cfg(windows)`, as does `desktop`; `service`, with its event queue and fake,
-//! builds on every target and only its `Win32` type is `cfg(windows)`. The `probe` module, the Windows probe's data
-//! types and its `Probe` trait, makes no OS call and builds on every target; its `Win32` implementation is
+//! Four seams for the Windows host (ADR-001 §1): `service`, `launch`, `desktop` and `sas`. Each holds a trait and a
+//! Win32 type named for it (`Win32Service`). `launch` is `cfg(windows)`; `sas` builds everywhere with its fake, and
+//! only its Win32 type is `cfg(windows)`, as does `desktop`; `service`, with its event queue and fake, builds on every
+//! target and only its Win32 type is `cfg(windows)`. The `probe` module, the Windows probe's data types and its `Probe`
+//! trait, makes no OS call and builds on every target; its Win32 implementation is
 //! `cfg(windows)`. `launch`, `desktop`, `sas` and `service` make their real calls; `cmdline`, the
 //! launch's command-line quoting, `console`, `supervisor`, `leave`, `launch_plan`, `follower`, `account`, `membership`,
 //! `budget` and `budget_table` build everywhere. `console_query`, the console session query and the shared clock,
@@ -14,26 +14,26 @@
 //! `display`, the snapshot that it decides on and the apply and restore of a decision, is
 //! `cfg(windows)`.
 //! `logon`, the account check, builds everywhere with its fake and `Password`; only its
-//! `Win32` is `cfg(windows)`. So does `datadir`, the data directory's check. `net`, the
+//! Win32 type is `cfg(windows)`. So does `datadir`, the data directory's check. `net`, the
 //! listener's `SO_EXCLUSIVEADDRUSE`, is `cfg(windows)`.
 //! `scm`, what jdvd's selftest asks of the service control manager, builds everywhere with its
 //! types; only its calls are `cfg(windows)`.
 //! `trusted`, the rule for what `jdvd` serves and its own pair, builds everywhere with its seam
-//! and fake; only its `Win32` is `cfg(windows)`.
+//! and fake; only its Win32 type is `cfg(windows)`.
 //! `eventlog`, the error line of a stop in the Application event log, builds everywhere with its
-//! seam, fake and cut; only its `Win32` is `cfg(windows)`.
+//! seam, fake and cut; only its Win32 type is `cfg(windows)`.
 //! `dll`, the DLL search restricted before the agent loads OpenH264, is `cfg(windows)`.
 //! `domain`, the host's account domain, which says whether a signed-in account is local, builds
-//! everywhere with its seam, fake and `is_local`; only its `Win32` is `cfg(windows)`.
+//! everywhere with its seam, fake and `is_local`; only its Win32 type is `cfg(windows)`.
 //! `policy`, the host's lockout policy and the account lookups by SID, builds everywhere
-//! with its seam, fake and decisions; only its `Win32` is `cfg(windows)`.
+//! with its seam, fake and decisions; only its Win32 type is `cfg(windows)`.
 //! `audio_probe`, the Windows probe's audio checks, builds everywhere with its seam and fake; only
-//! its `Win32` is `cfg(windows)`.
+//! its Win32 type is `cfg(windows)`.
 //! `session_state`, a session's user name and lock flag and the `DisableCAD` value, builds
-//! everywhere with its seam and fake; only its `Win32` is `cfg(windows)`. So does `lock`, the lock request's
+//! everywhere with its seam and fake; only its Win32 type is `cfg(windows)`. So does `lock`, the lock request's
 //! `LockWorkStation`.
 //! `sas_policy`, the `SoftwareSASGeneration` value and the service's crash marker, builds
-//! everywhere with its seam and fake; only its `Win32` is `cfg(windows)`. `sas_guard`, the guarded write of that
+//! everywhere with its seam and fake; only its Win32 type is `cfg(windows)`. `sas_guard`, the guarded write of that
 //! value and its recovery at service start, builds everywhere with no OS call.
 // unsafe is allowed in this crate; every unsafe block needs a // SAFETY: comment.
 

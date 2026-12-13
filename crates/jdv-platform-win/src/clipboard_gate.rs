@@ -10,7 +10,7 @@
 // If a check contradicts a reason given here, the decision is reopened before anything rests on it.
 // (ADR-004 Amendment 2)
 
-use crate::clip_text::offer;
+use crate::clipboard_text::offer;
 use crate::lock_plan::LockState;
 use crate::sas_plan::Kind;
 

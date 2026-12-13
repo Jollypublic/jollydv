@@ -1,6 +1,6 @@
 //! The account check's real calls.
 //!
-//! The `Logon` seam, its fake and [`Password`] build on every target; only `Win32` is `cfg(windows)`. A check is
+//! The `Logon` seam, its fake and [`Password`] build on every target; only `Win32Logon` is `cfg(windows)`. A check is
 //! one `LogonUserW` with the network logon type and the default provider, then the token's user SID and its
 //! groups, each with its attributes, for [`crate::membership`] to decide on. The token handle is closed and the
 //! password zeroed before a check returns, on every path. `CheckTokenMembership` is never called.
@@ -119,7 +119,7 @@ impl Logon for FakeLogon {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::{Win32Logon, Win32Logon as Win32};
 
 #[cfg(windows)]
 mod win32 {
@@ -144,9 +144,9 @@ mod win32 {
     /// [`LogonUserW`]: windows::Win32::Security::LogonUserW
     /// [`GetTokenInformation`]: windows::Win32::Security::GetTokenInformation
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32Logon;
 
-    impl Logon for Win32 {
+    impl Logon for Win32Logon {
         fn check(&self, account: &Account, password: &mut Password) -> Result<Checked, u32> {
             let password = Wiped(password);
             let user = wide(&account.user);
@@ -254,27 +254,18 @@ mod win32 {
 
     #[cfg(test)]
     mod tests {
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
-
         use super::*;
         use crate::account::parse;
+        use crate::eventlog::handles;
 
         /// A local name no host has.
         const NOBODY: &str = "jdv-no-such-user-020";
-
-        fn handles() -> u32 {
-            let mut count = 0;
-            // SAFETY: the pseudo-handle needs no closing; `count` is a live u32 the call writes.
-            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }
-                .expect("handle count");
-            count
-        }
 
         #[test]
         fn an_unknown_user_returns_1326_and_zeroes_the_password() {
             let account = parse(NOBODY, "jdv-test-host").expect("a bare name");
             let mut password = Password::new("not-a-password").expect("no NUL");
-            assert_eq!(Win32.check(&account, &mut password), Err(1326));
+            assert_eq!(Win32Logon.check(&account, &mut password), Err(1326));
             assert!(password.as_wide().iter().all(|&u| u == 0));
         }
 
@@ -283,7 +274,7 @@ mod win32 {
             let account = parse(NOBODY, "jdv-test-host").expect("a bare name");
             let check = || {
                 let mut password = Password::new("not-a-password").expect("no NUL");
-                assert!(Win32.check(&account, &mut password).is_err());
+                assert!(Win32Logon.check(&account, &mut password).is_err());
             };
             // The first check loads what the logon keeps loaded. Other tests run alongside, so a round is
             // retried: a handle leaked per check shows in every round.
