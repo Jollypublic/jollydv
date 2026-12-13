@@ -1,5 +1,5 @@
 use super::*;
-use crate::login::lock;
+use crate::sign_in::lock;
 use futures_util::{SinkExt, StreamExt};
 use jdv_proto::control::AudioCodec;
 use jdv_proto::control::ClockSync;

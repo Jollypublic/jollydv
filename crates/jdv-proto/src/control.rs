@@ -8,9 +8,6 @@ use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-// The old names, kept for their users.
-pub use self::{ClockSync as Clock, ErrorMessage as Error, LayoutMonitor as Monitor};
-
 /// Why a control body was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {

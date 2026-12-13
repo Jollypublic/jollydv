@@ -76,7 +76,7 @@ pub(crate) fn handle(
         // The same answer whether the name has failures, none, or no account; the line names no one.
         Request::Unlock { name } => {
             budget.clear(&name);
-            log::info!(target: crate::login::AUDIT, "unlock: one name's sign-in failures cleared");
+            log::info!(target: crate::sign_in::AUDIT, "unlock: one name's sign-in failures cleared");
             Response::Unlocked
         }
     }

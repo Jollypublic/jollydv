@@ -12,7 +12,7 @@ use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
 use x11rb::rust_connection::RustConnection;
 
-pub use crate::{CapturedFrame, DamageRect, Frame, Rect};
+pub use crate::{CapturedFrame, DamageRect};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 

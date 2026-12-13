@@ -12,10 +12,10 @@ use http::StatusCode as S;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderName, ORIGIN, RETRY_AFTER};
 use http::{HeaderMap, HeaderValue, Method, Request, Response};
 // The body parser lives in jdv-proto so that a fuzz target can reach it.
-use jdv_proto::login::parse_creds;
+use jdv_proto::sign_in_body::parse_creds;
 use zeroize::{Zeroize, Zeroizing};
 
-// `crate::login::account_of` is the platform's lookup.
+// `crate::sign_in::account_of` is the platform's lookup.
 #[cfg(unix)]
 use crate::failure_budget::FailureBudget;
 #[cfg(unix)]

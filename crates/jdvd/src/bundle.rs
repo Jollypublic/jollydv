@@ -17,7 +17,7 @@ use http::StatusCode as S;
 use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderValue, Method, Response};
 
-use crate::login::{Resp, error};
+use crate::sign_in::{Resp, error};
 
 /// Directories below `--web-dir` the walk goes into.
 const MAX_DEPTH: usize = 4;

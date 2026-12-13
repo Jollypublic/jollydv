@@ -26,11 +26,3 @@ pub mod session_worker_client;
 pub mod spawn;
 #[cfg(unix)]
 pub mod xorg;
-
-// The modules' old paths, kept for their users.
-#[cfg(unix)]
-pub use session_worker as worker;
-#[cfg(unix)]
-pub use session_worker_args as worker_args;
-#[cfg(unix)]
-pub use session_worker_client as worker_client;

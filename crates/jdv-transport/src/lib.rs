@@ -96,9 +96,6 @@ pub trait ServerConnection: Transport {
     }
 }
 
-/// The trait's earlier name.
-pub use ServerConnection as Session;
-
 /// One connection carrying framed messages (header + body), with priority and backpressure.
 pub trait Transport {
     /// Validates and queues a whole message (8-byte header + body) without blocking.

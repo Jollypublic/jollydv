@@ -5,7 +5,7 @@ use super::*;
 use jdv_platform_linux::pam::{AuthError, PamBackend};
 use tokio::time::Instant as T;
 
-/// jdv-proto's per-field limit (`jdv_proto::login`), which `request_rules` probes.
+/// jdv-proto's per-field limit (`jdv_proto::sign_in_body`), which `request_rules` probes.
 const MAX_FIELD: usize = 1024;
 
 /// Records the names that reach it; with `all`, accepts every name. The third field records

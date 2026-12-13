@@ -339,7 +339,7 @@ async fn a_ready_user_whose_session_is_gone_gets_a_new_one() {
 fn store() -> (Arc<Mutex<crate::tokens::Tokens>>, [u8; 32], Revoker) {
     let tokens = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
     let now = std::time::Instant::now();
-    let tok = crate::login::lock(&tokens)
+    let tok = crate::sign_in::lock(&tokens)
         .issue("alice", 1000, now)
         .unwrap();
     let rv = Revoker::new(tokens.clone(), &tok);
@@ -348,7 +348,7 @@ fn store() -> (Arc<Mutex<crate::tokens::Tokens>>, [u8; 32], Revoker) {
 
 fn live(tokens: &Mutex<crate::tokens::Tokens>, tok: &[u8; 32]) -> bool {
     let now = std::time::Instant::now();
-    crate::login::lock(tokens).remaining(tok, now).is_some()
+    crate::sign_in::lock(tokens).remaining(tok, now).is_some()
 }
 
 /// The holder's token is revoked by the time `close`
@@ -397,7 +397,7 @@ async fn a_failure_shutdown_all_and_a_close_after_the_detach_revoke_nothing() {
 async fn a_step_after_the_store_revokes_the_token_is_token_dead() {
     let (r, fake) = setup(None);
     let (tokens, tok, rv) = store();
-    crate::login::lock(&tokens).revoke(&tok);
+    crate::sign_in::lock(&tokens).revoke(&tok);
     let got = r.step("alice", 1000, ip(), &own(), 1, &rv).map(|o| o.err());
     assert_eq!(got, Some(Some(E::TokenDead)));
     tokio::task::yield_now().await;
@@ -438,7 +438,7 @@ async fn a_select_of_another_uid_is_forbidden_and_the_holder_kept() {
         capture::start();
         let tokens = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
         let now = std::time::Instant::now();
-        let tok = crate::login::lock(&tokens).issue("alice", 1001, now);
+        let tok = crate::sign_in::lock(&tokens).issue("alice", 1001, now);
         let rv = Revoker::new(tokens, &tok.unwrap());
         let got = r.select_as("alice", 1001, ip(), &q, rv).await.err();
         assert_eq!(got, Some(E::Forbidden), "{q:?}");
@@ -502,7 +502,7 @@ async fn a_select_outside_the_allowed_groups_is_forbidden() {
     fake.account_is("root", Ok(("root", 0)));
     fake.outside.lock().unwrap().insert("root".into(), None);
     let tokens = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
-    let tok = crate::login::lock(&tokens).issue("root", 0, std::time::Instant::now());
+    let tok = crate::sign_in::lock(&tokens).issue("root", 0, std::time::Instant::now());
     let rv = Revoker::new(tokens, &tok.unwrap());
     assert!(r.select_as("root", 0, ip(), &own(), rv).await.is_ok());
     assert_eq!(fake.calls.load(SeqCst), 2);
@@ -546,7 +546,7 @@ fn connection_path_never_names_the_websocket() {
 pub(crate) mod serving {
     use super::*;
     use crate::capability::Capability;
-    use crate::login::lock;
+    use crate::sign_in::lock;
     use crate::tokens::Tokens;
     use futures_util::{SinkExt, StreamExt};
     use jdv_proto::control::{ClockSync, ErrorMessage, Hello};

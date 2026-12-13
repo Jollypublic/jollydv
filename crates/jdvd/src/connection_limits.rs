@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
-use crate::login::lock;
+use crate::sign_in::lock;
 use crate::trusted_source::Trusted;
 
 /// The most connections held in all, with no trusted set.

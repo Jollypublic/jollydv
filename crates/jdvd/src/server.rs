@@ -41,10 +41,10 @@ use crate::conn_limits::{Admit, Limits, Timers, release_on};
 use crate::control_socket;
 use crate::headers::{self, Page};
 use crate::liveness::Origin;
-use crate::login::{MAX_BODY, Resp, Router, error, lock, now};
 use crate::platform::Pam;
 use crate::ratelimit::{Conn, Source};
 use crate::sessions::{self, Platform, Registry};
+use crate::sign_in::{MAX_BODY, Resp, Router, error, lock, now};
 use crate::trusted_source::Trusted;
 use crate::{handshake, tls, upgrade};
 #[cfg(feature = "webtransport")]
@@ -75,7 +75,7 @@ pub struct Config {
     pub source_url: String,
     /// The package's licences file, served at `/licenses`; no flag sets it.
     pub licenses_path: PathBuf,
-    /// The sign-in's passwd lookup, [`crate::login::account_of`]; tests give a fake.
+    /// The sign-in's passwd lookup, [`crate::sign_in::account_of`]; tests give a fake.
     #[cfg(unix)]
     pub account_of: fn(&str) -> io::Result<(String, u32)>,
     /// `--webtransport`: the QUIC listener on the TCP listener's address and port.
@@ -113,7 +113,7 @@ impl Default for Config {
                 "/usr/share/jdv/licenses.txt"
             }),
             #[cfg(unix)]
-            account_of: crate::login::account_of,
+            account_of: crate::sign_in::account_of,
             webtransport: false,
             trusted: Trusted::default(),
             #[cfg(unix)]
@@ -728,7 +728,7 @@ async fn serve_with<P: Platform>(
             #[cfg(unix)]
             account_of: cfg.account_of,
             #[cfg(unix)]
-            allowed: crate::login::allow_list(cfg.allow_groups),
+            allowed: crate::sign_in::allow_list(cfg.allow_groups),
             #[cfg(unix)]
             budget: crate::login_budget::Buckets::new()?,
         },
@@ -878,9 +878,9 @@ impl Shared<Unsupported> {
                 #[cfg(unix)]
                 allow_root: false,
                 #[cfg(unix)]
-                account_of: crate::login::account_of,
+                account_of: crate::sign_in::account_of,
                 #[cfg(unix)]
-                allowed: crate::login::allow_list(None),
+                allowed: crate::sign_in::allow_list(None),
                 #[cfg(unix)]
                 budget: crate::login_budget::Buckets::new().expect("the budget's key"),
             },

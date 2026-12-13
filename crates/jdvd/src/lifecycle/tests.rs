@@ -127,7 +127,7 @@ async fn attach_takes_any_client() {
     let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-    let tok = crate::login::lock(&tokens).issue("alice", 1000, std::time::Instant::now());
+    let tok = crate::sign_in::lock(&tokens).issue("alice", 1000, std::time::Instant::now());
     let tok = tok.unwrap();
     let count = Arc::new(TxCount::default());
     let (tx, _rx) = oneshot::channel();
@@ -204,13 +204,13 @@ async fn logout_revokes_the_token_and_the_session_keeps_running() {
     );
     let now = std::time::Instant::now();
     use crate::tokens::Open;
-    assert_eq!(crate::login::lock(&tokens).open(&tok, now), Open::Unknown);
+    assert_eq!(crate::sign_in::lock(&tokens).open(&tok, now), Open::Unknown);
     // A fresh token still attaches to the running session.
     let (fresh, (_h2, mut c2)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
     c2.send(select("owner")).await.unwrap();
     assert_eq!(started(&mut a).await.epoch, 2);
     assert!(matches!(
-        crate::login::lock(&tokens).open(&fresh, now),
+        crate::sign_in::lock(&tokens).open(&fresh, now),
         Open::Opened(..)
     ));
     assert_eq!((fake.calls.load(SeqCst), fake.kills.load(SeqCst)), (1, 0));
@@ -448,7 +448,7 @@ async fn an_agent_failure_inside_attach_then_the_users_select_creates_a_new_sess
 /// Whether `tok` still opens a connection.
 fn valid(tokens: &std::sync::Mutex<crate::tokens::Tokens>, tok: &[u8; 32]) -> bool {
     let now = std::time::Instant::now();
-    let open = crate::login::lock(tokens).open(tok, now);
+    let open = crate::sign_in::lock(tokens).open(tok, now);
     matches!(open, crate::tokens::Open::Opened(..))
 }
 
@@ -487,7 +487,7 @@ async fn an_attached_connection_whose_token_is_revoked_gets_bye_expired() {
     use crate::sessions::tests::serving::start_on;
     let (r, fake) = reg(Fake::default(), Config::default());
     let (tokens, tok, (h, mut c), mut a) = attached_on(&r, &fake).await;
-    crate::login::lock(&tokens).revoke(&tok);
+    crate::sign_in::lock(&tokens).revoke(&tok);
     assert_eq!(bye_soon(&mut c).await, "expired");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
@@ -517,7 +517,7 @@ async fn a_connection_waiting_for_the_channel_gets_bye_expired_on_the_revoke() {
     // Its select has superseded the test's hold: it waits for the lock now.
     assert_eq!((&mut held.superseded).await, Ok(Gone::Superseded));
     tokio::time::sleep(Duration::from_millis(10)).await;
-    crate::login::lock(&tokens).revoke(&tok);
+    crate::sign_in::lock(&tokens).revoke(&tok);
     assert_eq!(bye_soon(&mut c).await, "expired");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();

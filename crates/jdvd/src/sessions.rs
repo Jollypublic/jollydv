@@ -253,7 +253,7 @@ impl<P: Platform> Registry<P> {
     ) -> impl Future<Output = Outcome> + Send + use<P> {
         let own = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
         let now = std::time::Instant::now();
-        let tok = crate::login::lock(&own)
+        let tok = crate::sign_in::lock(&own)
             .issue(user, 1000, now)
             .expect("a token");
         self.select_as(user, 1000, peer, req, Revoker::new(own, &tok))
@@ -308,8 +308,8 @@ impl<P: Platform> Registry<P> {
                         Ok(Ok(true))
                     )
                 {
-                    let (from, name) = (peer.to_canonical(), crate::login::user_field(&user));
-                    log::warn!(target: crate::login::AUDIT,
+                    let (from, name) = (peer.to_canonical(), crate::sign_in::user_field(&user));
+                    log::warn!(target: crate::sign_in::AUDIT,
                         "select refused from={from} reason=group uid={uid} user={name}");
                     return Err(SelectError::Forbidden);
                 }
@@ -382,8 +382,9 @@ impl<P: Platform> Registry<P> {
         if let Some(e) = st.sessions.get(&id)
             && e.uid != uid
         {
-            let (from, name, theirs) = (peer.to_canonical(), crate::login::user_field(user), e.uid);
-            log::warn!(target: crate::login::AUDIT,
+            let (from, name, theirs) =
+                (peer.to_canonical(), crate::sign_in::user_field(user), e.uid);
+            log::warn!(target: crate::sign_in::AUDIT,
                 "select refused from={from} session={id} session_uid={theirs} uid={uid} user={name}");
             return Some(Err(SelectError::Forbidden));
         }

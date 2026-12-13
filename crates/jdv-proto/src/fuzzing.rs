@@ -233,7 +233,7 @@ pub fn local_bodies(data: &[u8]) {
 /// each, and serde_json reads the body as an object with exactly those two keys, holding the same
 /// strings. The converse isn't required: jdv's parser also refuses duplicate and other keys.
 pub fn sign_in_body(data: &[u8]) {
-    let Some((user, password)) = crate::login::parse_creds(data) else {
+    let Some((user, password)) = crate::sign_in_body::parse_creds(data) else {
         return;
     };
     let password = std::str::from_utf8(&password).expect("an accepted password must be UTF-8");

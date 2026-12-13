@@ -1,5 +1,5 @@
 //! One conformance suite for both transports: each body is
-//! written once, generic over `Session`, and runs against a WebSocket server on a duplex pipe and
+//! written once, generic over `ServerConnection`, and runs against a WebSocket server on a duplex pipe and
 //! a WebTransport server on a loopback endpoint. Every body asserts the same outcomes on both.
 //! It runs only with the `webtransport` feature.
 #![cfg(feature = "webtransport")]
@@ -17,7 +17,7 @@ use jdv_transport::slots::SendVideo;
 use jdv_transport::ws::WsTransport;
 use jdv_transport::wt::WtTransport;
 use jdv_transport::wt_config::server_config;
-use jdv_transport::{CloseReason, Session, TransportError};
+use jdv_transport::{CloseReason, ServerConnection, TransportError};
 use tokio::io::{DuplexStream, duplex};
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::WebSocketStream;
@@ -104,11 +104,11 @@ struct Rig<S> {
     peer: Peer,
 }
 
-trait Build: Session + Send + Sized {
+trait Build: ServerConnection + Send + Sized {
     async fn rig() -> Rig<Self>;
 }
 
-async fn start<S: Session + Send>(mut server: S, mut peer: Peer) -> Rig<S> {
+async fn start<S: ServerConnection + Send>(mut server: S, mut peer: Peer) -> Rig<S> {
     peer.write(auth()).await;
     let got = timeout(LONG, server.recv())
         .await

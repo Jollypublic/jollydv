@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 
 use crate::control_rate::ControlRate;
 use crate::liveness::{Client, Liveness, Origin};
-use crate::login::{EXPIRES_MS, lock};
+use crate::sign_in::{EXPIRES_MS, lock};
 use crate::tokens::{Hash, Open, Tokens, WinAccount};
 const DEADLINE: Duration = Duration::from_secs(5);
 

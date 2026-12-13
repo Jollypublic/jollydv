@@ -101,8 +101,8 @@ fn session_select() -> SessionSelect {
     }
 }
 
-fn error() -> Error {
-    Error {
+fn error() -> ErrorMessage {
+    ErrorMessage {
         code: ErrorCode::Forbidden,
         detail: Some("viewer\n".into()),
     }
@@ -114,8 +114,8 @@ fn bye() -> Bye {
     }
 }
 
-fn clock() -> Clock {
-    Clock {
+fn clock() -> ClockSync {
+    ClockSync {
         seq: 7,
         t1_us: 1_000_000,
         t2_us: Some(1_000_500),
@@ -180,10 +180,10 @@ media! {
 }
 
 /// `layout`'s monitor, checked on its own as well.
-fn monitor() -> Monitor {
+fn monitor() -> LayoutMonitor {
     let (id, w, h, scale, x, y) = (0, 1920, 1080, 1.5, -1920, 0);
     let codec = Codec::Vp9;
-    Monitor {
+    LayoutMonitor {
         id,
         w,
         h,
@@ -194,7 +194,7 @@ fn monitor() -> Monitor {
     }
 }
 
-impl Control for Monitor {}
+impl Control for LayoutMonitor {}
 
 /// Shared harness: the vector files decode to `v`, re-encode to the same bytes, match the sidecar.
 fn check<T: Control + Debug + PartialEq>(name: &str, v: &T) {
@@ -645,26 +645,26 @@ fn error_codes_and_optional_keys() {
         "unsupported",
         "internal",
     ] {
-        let e = Error::decode(&replaced(&error(), "code", text(c))).unwrap();
+        let e = ErrorMessage::decode(&replaced(&error(), "code", text(c))).unwrap();
         assert_eq!(serde_json::to_value(e.code).unwrap(), c);
     }
     for c in ["Forbidden", "other", ""] {
         let b = replaced(&error(), "code", text(c));
-        assert_eq!(Error::decode(&b), Err(DecodeError::Schema));
+        assert_eq!(ErrorMessage::decode(&b), Err(DecodeError::Schema));
     }
     let tagged = Value::Map(vec![(text("internal"), Value::Null)]);
     let b = replaced(&error(), "code", tagged);
-    assert_eq!(Error::decode(&b), Err(DecodeError::Schema));
+    assert_eq!(ErrorMessage::decode(&b), Err(DecodeError::Schema));
     let only_code = bytes_of(vec![(text("code"), text("internal"))]);
-    assert_eq!(Error::decode(&only_code).unwrap().detail, None);
+    assert_eq!(ErrorMessage::decode(&only_code).unwrap().detail, None);
     let only_t1 = bytes_of(vec![
         (text("seq"), Value::Integer(1.into())),
         (text("t1_us"), Value::Integer(2.into())),
     ]);
-    let c = Clock::decode(&only_t1).unwrap();
+    let c = ClockSync::decode(&only_t1).unwrap();
     assert_eq!((c.t2_us, c.t3_us), (None, None));
     assert_eq!(
-        Clock::decode(&bytes_of(vec![(text("seq"), Value::Integer(1.into()))])),
+        ClockSync::decode(&bytes_of(vec![(text("seq"), Value::Integer(1.into()))])),
         Err(DecodeError::Schema)
     );
     assert!(Bye::decode(&replaced(&bye(), "reason", text("anything"))).is_ok());
@@ -899,9 +899,9 @@ fn mutated_vector(name: &str, idx: usize, val: u8) {
         "hello" => mutant_is_stable::<Hello>(&b),
         "welcome" => mutant_is_stable::<Welcome>(&b),
         "session_select" => mutant_is_stable::<SessionSelect>(&b),
-        "error" => mutant_is_stable::<Error>(&b),
+        "error" => mutant_is_stable::<ErrorMessage>(&b),
         "bye" => mutant_is_stable::<Bye>(&b),
-        "clock" => mutant_is_stable::<Clock>(&b),
+        "clock" => mutant_is_stable::<ClockSync>(&b),
         "clip_data_paste" => mutant_is_stable::<ClipData>(&b),
         "layout" => mutant_is_stable::<Layout>(&b),
         "resize" => mutant_is_stable::<Resize>(&b),
@@ -973,7 +973,7 @@ proptest! {
 
     #[test]
     fn arbitrary_bytes_never_panic_error(b in proptest::collection::vec(any::<u8>(), 0..512)) {
-        let _ = Error::decode(&b);
+        let _ = ErrorMessage::decode(&b);
     }
 
     #[test]
@@ -983,6 +983,6 @@ proptest! {
 
     #[test]
     fn arbitrary_bytes_never_panic_clock(b in proptest::collection::vec(any::<u8>(), 0..512)) {
-        let _ = Clock::decode(&b);
+        let _ = ClockSync::decode(&b);
     }
 }

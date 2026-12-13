@@ -75,11 +75,6 @@ pub struct SessionWorkerClient {
     loginctl: PathBuf,
 }
 
-// The old names, kept for their users.
-pub use SessionWorkerClient as WorkerClient;
-pub use SessionWorkerSpec as WorkerSpec;
-pub use SessionWorkerStatus as WorkerStatus;
-
 fn argv(spec: &SessionWorkerSpec) -> Vec<OsString> {
     let (uid, rhost) = (spec.uid.to_string(), spec.rhost.to_string());
     let mut v: Vec<OsString> = [

@@ -2115,9 +2115,9 @@ async fn an_unread_101_is_closed_at_10s() {
             #[cfg(unix)]
             allow_root: false,
             #[cfg(unix)]
-            account_of: crate::login::account_of,
+            account_of: crate::sign_in::account_of,
             #[cfg(unix)]
-            allowed: crate::login::allow_list(None),
+            allowed: crate::sign_in::allow_list(None),
             #[cfg(unix)]
             budget: crate::login_budget::Buckets::new().expect("the budget's key"),
         },

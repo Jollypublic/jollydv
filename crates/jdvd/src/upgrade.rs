@@ -14,7 +14,7 @@ use jdv_transport::ws::WsTransport;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
-use crate::login::{Resp, error, one};
+use crate::sign_in::{Resp, error, one};
 
 const VERSION: HeaderName = HeaderName::from_static("sec-websocket-version");
 const KEY: HeaderName = HeaderName::from_static("sec-websocket-key");

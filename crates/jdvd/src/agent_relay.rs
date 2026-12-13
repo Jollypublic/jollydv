@@ -1656,7 +1656,7 @@ impl AgentChannel {
             let _ = self.send(m).await;
             if on && !self.audio_logged {
                 self.audio_logged = true;
-                let user = crate::login::user_field(&self.user);
+                let user = crate::sign_in::user_field(&self.user);
                 log::info!(target: "jdv::audio", "[{}] audio on user={user}", self.session);
             }
         }
