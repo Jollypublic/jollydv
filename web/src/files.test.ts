@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { HEADER_LEN, decodeHeader, typeInfo, validateHeader } from "./proto.ts";
 import * as c from "./cbor.ts";
 import * as f from "./files.ts";
+import { MAX_FILE_BYTES } from "./protocol_constants.ts";
 
 const dir = new URL("../../crates/jdv-proto/tests/vectors/", import.meta.url);
 const vec = (n: string) => {
@@ -427,10 +428,10 @@ test("an upload is paced on bufferedAmount: no chunk while it is 1 MiB or more",
 test("a refused name and an over-cap size are reported with their rule and never sent", () => {
   const r = urig();
   const big = (size: number) => ({ name: "big.bin", size, slice: () => { throw new Error("read"); } });
-  r.files.upload([fake("../x", bytes(3)), fake("CON.txt", bytes(3)), big(f.MAX_SIZE + 1), big(f.MAX_SIZE)]);
+  r.files.upload([fake("../x", bytes(3)), fake("CON.txt", bytes(3)), big(MAX_FILE_BYTES + 1), big(MAX_FILE_BYTES)]);
   assert.deepEqual(r.files.state().transfers.map((t) => [t.id, t.state, t.reason]),
     [[1, "failed", "bad_name"], [3, "failed", "bad_name"], [5, "failed", "too_large"], [7, "offered", undefined]]);
-  assert.deepEqual(r.sent, [{ type: f.TYPE_FILE_OFFER, body: { id: 7, name: "big.bin", size: f.MAX_SIZE } }]); // the cap itself is allowed
+  assert.deepEqual(r.sent, [{ type: f.TYPE_FILE_OFFER, body: { id: 7, name: "big.bin", size: MAX_FILE_BYTES } }]); // the cap itself is allowed
 });
 
 test("three files run in order, each after the previous one's receipt", async () => {

@@ -224,7 +224,7 @@ export function mountFiles(env: FilesEnv, page: Doc | Document, hookTarget: obje
     else return;
     if (!ui.panel.hidden) ui.render();
   });
-  // The page's stall backstop (STALL_MS), checked once a second: nothing called `tick`, so a download whose agent
+  // The page's stall backstop (STALL_BACKSTOP_MS), checked once a second: nothing called `tick`, so a download whose agent
   // ended without a word stayed `downloading`.
   (env.setInterval ?? setInterval)(() => {
     files.tick();

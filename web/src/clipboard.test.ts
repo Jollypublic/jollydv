@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { decode, encode } from "./cbor.ts";
 import { decodeHeader, HEADER_LEN, FLAG_CBOR, validateHeader } from "./proto.ts";
 import * as c from "./clipboard.ts";
+import { MAX_CLIPBOARD_BYTES } from "./protocol_constants.ts";
 import { attachKeyboard } from "./keyboard.ts";
 
 const parse = (m: Uint8Array) => {
@@ -59,7 +60,7 @@ test("without Ctrl+C the text is kept for the next copy event", () => {
 test("non-text offers, bad ids, bad offsets and oversize offers are ignored", () => {
   const { sent, cb } = setup();
   cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 2, mime: ["image/png"], size: 5 }));
-  cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 4, mime: [MIME], size: c.MAX_CLIP + 1 }));
+  cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 4, mime: [MIME], size: MAX_CLIPBOARD_BYTES + 1 }));
   assert.equal(sent.length, 0);
   cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 6, mime: [MIME], size: 4 }));
   cb.receive(msg(c.TYPE_CLIP_DATA, { id: 8, offset: 0, last: true, data: enc("abcd") })); // wrong id

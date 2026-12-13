@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { encodeMessage, FLAG_CBOR } from "./proto.ts";
 import { decode, encode } from "./cbor.ts";
-import { CHUNK, MAX_BUFFERED, STALL_MS, TYPE_FILE_OFFER, encodeAccept, encodeOffer } from "./files.ts";
+import { CHUNK, MAX_BUFFERED, STALL_BACKSTOP_MS, TYPE_FILE_OFFER, encodeAccept, encodeOffer } from "./files.ts";
 import type { Corner } from "./toolbar_geom.ts";
 import { createFilesUi, makeSave, mountFiles, outcomeText, type Doc, type El, type FilesApi } from "./files_ui.ts";
 
@@ -218,8 +218,8 @@ const mountEnv = (buffered?: () => number, toolbar?: { add(...els: El[]): void; 
   return { feed, sent, handlers, target, body, timers, advance };
 };
 
-// The module's stall check runs once a second, so a silent download fails `timeout` at STALL_MS.
-test("mountFiles: a download silent for STALL_MS fails timeout on the page's 1 s timer", () => {
+// The module's stall check runs once a second, so a silent download fails `timeout` at STALL_BACKSTOP_MS.
+test("mountFiles: a download silent for STALL_BACKSTOP_MS fails timeout on the page's 1 s timer", () => {
   const m = mountEnv();
   assert.deepEqual(m.timers.map(([, ms]) => ms), [1000]);
   m.feed(encodeOffer({ id: 2, name: "a.txt", size: 2 * CHUNK }));
@@ -227,7 +227,7 @@ test("mountFiles: a download silent for STALL_MS fails timeout on the page's 1 s
   m.body.find("button", "Download").click();
   const state = () => m.target.__jdvFiles.transfers[0]?.state;
   assert.equal(state(), "downloading");
-  m.advance(STALL_MS - 1);
+  m.advance(STALL_BACKSTOP_MS - 1);
   assert.equal(state(), "downloading");
   m.advance(1);
   assert.equal(state(), "failed");

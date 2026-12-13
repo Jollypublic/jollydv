@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as p from "./proto.ts";
 import { decode as decodeCbor } from "./cbor.ts";
+import { REGISTRY } from "./protocol_constants.ts";
 
 // Golden vectors, shared with the Rust tests.
 const vector = (name: string) =>
@@ -40,10 +41,20 @@ test("channel limits table", () => {
   for (const [ch, dir, want] of rows) assert.equal(p.maxBody(ch, dir), want, `${ch} ${dir}`);
 });
 
+test("the page's registry holds exactly the generated rows", () => {
+  assert.deepEqual(p.TYPES, REGISTRY.map((t) => ({ ...t })));
+  assert.equal(p.typeInfo(0x000a), undefined); // reserved, not live
+  assert.equal(p.typeInfo(0x0103), undefined); // reserved, not live
+  assert.deepEqual(p.typeInfo(0x000b), { id: 0x000b, name: "cursor", channel: 0, dir: "s2c", cbor: true });
+  // The rows carry the wire names, which the connection dispatches on.
+  assert.equal(p.typeInfo(0x0008)?.name, "clock");
+  assert.equal(p.typeInfo(0x0400)?.name, "clip_offer");
+});
+
 test("type registry is consistent", () => {
-  assert.equal(p.TYPES.length, 34); // 30 + file_cancel + audio, audio_request + console_state
-  assert.equal(new Set(p.TYPES.map((t) => t.id)).size, 34);
-  assert.equal(new Set(p.TYPES.map((t) => t.name)).size, 34);
+  assert.equal(p.TYPES.length, 33); // the Rust registry's rows
+  assert.equal(new Set(p.TYPES.map((t) => t.id)).size, 33);
+  assert.equal(new Set(p.TYPES.map((t) => t.name)).size, 33);
   assert.deepEqual(p.typeInfo(0x000c), { id: 0x000c, name: "console_state", channel: 0, dir: "s2c", cbor: true });
   for (const t of p.TYPES) assert.ok(t.channel <= 7 && t.channel !== 6, t.name);
   assert.deepEqual(p.typeInfo(0x0600), { id: 0x0600, name: "audio", channel: 7, dir: "s2c", cbor: false });

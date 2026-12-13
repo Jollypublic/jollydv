@@ -3,6 +3,7 @@
 import { FLAG_CBOR, HEADER_LEN, decodeHeader, encodeMessage } from "./proto.ts";
 import { decode, encode } from "./cbor.ts";
 import { Sha256 } from "./sha256.ts";
+import { ACK_EVERY_BYTES, MAX_FILE_BYTES, STALL_S } from "./protocol_constants.ts";
 
 export const CHANNEL_FILE = 5;
 export const TYPE_FILE_OFFER = 0x0500;
@@ -57,9 +58,8 @@ export interface Offer { id: number; name: string; size: number }
 /** A transfer as the test hook reports it. */
 export interface TransferState { id: number; bytes: number; state: string; reason?: string; name?: string; retry_s?: number; dir?: "up" | "down" }
 
-/** Chunk size, progress-ack step, window past the last ack (§4.4) and the part-Blob size (the chunk buffers' cap). */
+/** Chunk size, window past the last ack (§4.4) and the part-Blob size (the chunk buffers' cap). */
 export const CHUNK = 32768;
-export const ACK_STEP = 262144;
 export const WINDOW = 786432;
 export const PART = 8 * 1024 * 1024;
 const REASONS = new Set(["cancelled", "bad_name", "too_large", "exists", "no_space", "busy", "sequence", "bad_hash",
@@ -82,14 +82,13 @@ export interface FilesOptions {
 
 /** A local file to upload: a browser `File`, or a fake in the tests. */
 export interface FileLike { name: string; size: number; slice(start: number, end: number): { arrayBuffer(): Promise<ArrayBuffer> } }
-/** The size cap (protocol §4.1) and the `bufferedAmount` an upload waits under (protocol §1.1). */
-export const MAX_SIZE = 1073741824;
+/** The `bufferedAmount` an upload waits under (protocol §1.1). */
 export const MAX_BUFFERED = 1048576;
 
 interface Upload { file: FileLike; t: TransferState; hash: Sha256; acked: number; accepted: boolean; last: number; busy: boolean; waiting: boolean; digest: Uint8Array | null }
 
-/** A transfer with no message for this long fails as `timeout`, after jdvd's own 60 s stall (§4.4). */
-export const STALL_MS = 70000;
+/** A transfer with no message for this long fails as `timeout`, 10 s after jdvd's own stall of `STALL_S` (§4.4). */
+export const STALL_BACKSTOP_MS = (STALL_S + 10) * 1000;
 
 interface Download { offer: Offer; t: TransferState; hash: Sha256; acked: number; last: number; pending: Uint8Array<ArrayBuffer>[]; pendingBytes: number; parts: Blob[] }
 
@@ -224,7 +223,7 @@ export function createFiles(opts: FilesOptions = {}) {
     d.pendingBytes += len;
     d.t.bytes = endAt;
     if (d.pendingBytes >= PART) flush(d);
-    if (endAt - d.acked >= ACK_STEP) {
+    if (endAt - d.acked >= ACK_EVERY_BYTES) {
       d.acked = endAt;
       send(encodeAccept({ id: d.offer.id, offset: endAt }));
     }
@@ -309,7 +308,7 @@ export function createFiles(opts: FilesOptions = {}) {
         nextId += 2;
         transfers.push(t);
         const reason = !checkName(file.name) ? "bad_name"
-          : !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_SIZE ? "too_large" : null;
+          : !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_FILE_BYTES ? "too_large" : null;
         if (reason) { t.state = "failed"; t.reason = reason; continue; }
         upQueue.push({ file, t, hash: new Sha256(), acked: 0, accepted: false, last: 0, busy: false, waiting: false, digest: null });
       }
@@ -327,8 +326,8 @@ export function createFiles(opts: FilesOptions = {}) {
     },
     /** Fails the download or upload in flight if it has been silent for 70 s; call about once a second. */
     tick() {
-      if (up && now() - up.last >= STALL_MS) failUpload(up, "timeout");
-      if (active && now() - active.last >= STALL_MS) end(active, "timeout", true);
+      if (up && now() - up.last >= STALL_BACKSTOP_MS) failUpload(up, "timeout");
+      if (active && now() - active.last >= STALL_BACKSTOP_MS) end(active, "timeout", true);
     },
     /** The user cancels a download; the agent re-offers the file (§4.4). */
     cancel(id: number) {

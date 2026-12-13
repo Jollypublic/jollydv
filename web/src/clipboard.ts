@@ -7,14 +7,14 @@ import { decode, encode } from "./cbor.ts";
 import { comboBodies, keyMessage } from "./keyboard.ts";
 import { MAX_BUFFERED } from "./files.ts";
 import type { ConsoleState } from "./proto.ts";
+import { MAX_CLIPBOARD_BYTES } from "./protocol_constants.ts";
 
 export const CHANNEL_CLIPBOARD = 4;
 export const TYPE_CLIP_OFFER = 0x0400;
 export const TYPE_CLIP_REQUEST = 0x0401;
 export const TYPE_CLIP_DATA = 0x0402;
 export const MIME = "text/plain;charset=utf-8";
-/** Policy maximum per clipboard transfer (§4.1) and largest `clip_data` chunk (§4). */
-export const MAX_CLIP = 16 << 20;
+/** The largest `clip_data` chunk (§4). */
 export const CHUNK = 32768;
 /** How long after Ctrl+C the arriving text may still be written (transient user activation). */
 export const ACTIVATION_MS = 4000;
@@ -95,7 +95,7 @@ export function createClipboard(
     const { id, mime, size } = b;
     inbound = undefined; // a new offer replaces the previous one
     if (typeof id !== "number" || typeof size !== "number" || !Array.isArray(mime)) return;
-    if (!mime.includes(MIME) || size > MAX_CLIP) return;
+    if (!mime.includes(MIME) || size > MAX_CLIPBOARD_BYTES) return;
     inbound = { id, size, chunks: [], got: 0 };
     queue.unshift({ m: cbor(TYPE_CLIP_REQUEST, { id, mime: MIME }), chunk: false, paste: false }); // ahead of a paste
     pump();
@@ -165,7 +165,7 @@ export function createClipboard(
       const d = cs?.desktop;
       if (cs?.locked || d === "secure" || d === "screensaver" || d === "other") return void pacing.onPasteBlocked?.();
       const data = new TextEncoder().encode(t);
-      if (data.length > MAX_CLIP) return;
+      if (data.length > MAX_CLIPBOARD_BYTES) return;
       // Cmd+V: lift the remote Super at once, inside Ctrl down/up so Super is never tapped alone (it opens a menu).
       const [ctrlDown, ctrlUp] = comboBodies(["ControlLeft"]);
       if (releaseHeld(META_CODES, () => send(keyMessage(ctrlDown))) > 0) send(keyMessage(ctrlUp));
