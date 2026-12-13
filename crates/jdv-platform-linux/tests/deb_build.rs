@@ -163,6 +163,10 @@ fn contents_paths_modes_owners() {
         let found = entries.iter().find(|e| e[5] == path).map(|e| e[0]);
         assert_eq!(found, Some(mode), "{path} in\n{listing}");
     }
+    // The container tests' library and client stay out of the package.
+    for name in ["test-lib.sh", "test_client.py"] {
+        assert!(!listing.contains(name), "{name} in\n{listing}");
+    }
 }
 
 #[test]

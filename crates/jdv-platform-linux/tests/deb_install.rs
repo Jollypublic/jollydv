@@ -79,6 +79,8 @@ fn starts_a_systemd_container_with_the_flags() {
         "docker exec fakecid systemctl is-system-running",
         "docker cp ",
         "/test-install.sh fakecid:",
+        "/test-lib.sh fakecid:/tmp/jdv-install/test-lib.sh",
+        "/test_client.py fakecid:/tmp/jdv-install/test_client.py",
         "docker exec fakecid bash /tmp/jdv-install/test-install.sh /tmp/jdv-install/jdv.deb",
     ] {
         assert!(log.contains(want), "no {want:?} in:\n{log}");
@@ -221,7 +223,7 @@ fn the_session_check_attaches_as_the_login_user_and_closes_its_session() {
     let (stdout, log) = run(&[]);
     assert_eq!(stdout, "0:\n", "{log}");
     let order =
-        "usermod --expiredate  jdvcheck|curl |python3 - |usermod --lock|jdv session close s1";
+        "usermod --expiredate  jdvcheck|curl |/test_client.py |usermod --lock|jdv session close s1";
     let at = |call| {
         log.find(call)
             .unwrap_or_else(|| panic!("no {call:?} in:\n{log}"))
@@ -436,7 +438,7 @@ fn the_budget_check_spends_an_unknown_names_budget() {
 
 #[test]
 fn both_scripts_parse() {
-    for name in ["run-install-test.sh", "test-install.sh"] {
+    for name in ["run-install-test.sh", "test-install.sh", "test-lib.sh"] {
         let out = Command::new("bash")
             .arg("-n")
             .arg(deb_dir().join(name))

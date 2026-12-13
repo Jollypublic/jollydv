@@ -10,6 +10,8 @@
 # transitional-first, alone, all (the four in turn, stopping at the first failed purge, since the next would
 # start dirty), or from-release, which purges nothing. Sourced (by deb_upgrade.rs), it only defines its functions.
 set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$here/test-lib.sh"
 
 usage() {
     echo "usage: $0 OLD NEW TRANS DATA SCENARIO (SCENARIO: both, jollydv-first, transitional-first, alone, all," \
@@ -46,11 +48,6 @@ report() {
     why=''
 }
 
-fail() {
-    why=$*
-    return 1
-}
-
 finish() {
     rm -f "$log"
     exit "$failed"
@@ -73,24 +70,6 @@ preseed() {
     [ "$scenario" != from-release ] || p=jollydv
     echo "$p $p/openh264 boolean $1" | debconf-set-selections
 }
-
-main_pid() {
-    systemctl show -p MainPID --value "$unit"
-}
-
-# Waits up to 30 s for jdvd to answer the CLI and to listen on 8443.
-ready() {
-    for _ in $(seq 30); do
-        if jdv session list >/dev/null 2>&1 && ss -Htln 'sport = :8443' | grep -q .; then
-            return 0
-        fi
-        sleep 1
-    done
-    return 1
-}
-
-# The output of `jdv session list` with no session in it.
-EMPTY=$(printf 'ID\tUSER\tKIND\tATTACHED')
 
 tls_sum() { sha256sum "$tls/cert.pem" "$tls/key.pem"; }
 admin_sum() { sha256sum /etc/default/jdvd /etc/pam.d/jdv "$logo"; }
@@ -164,70 +143,6 @@ check_allow_group() {
     sign_in
 }
 
-# Copied whole from test-install.sh's `attach`, the same text.
-# A client for spec/protocol.md §3 steps 2 to 4, with the token in $log: `auth`, `hello` and `session_select` over
-# /ws, each `clock` echoed, until `layout` says the session is up. Otherwise it says on stderr why it gave up.
-attach() {
-    python3 - "$log" <<'PY'
-import base64, json, os, socket, ssl, struct, sys, time
-
-def cbor(v):  # what hello and session_select hold: uints under 65536, and ASCII strings, arrays and maps under 24
-    if isinstance(v, int):
-        return bytes([v] if v < 24 else [24, v] if v < 256 else [25, v >> 8, v & 255])
-    if isinstance(v, str):
-        return bytes([0x60 | len(v)]) + v.encode()
-    if isinstance(v, list):
-        return bytes([0x80 | len(v)]) + b"".join(map(cbor, v))
-    return bytes([0xA0 | len(v)]) + b"".join(cbor(k) + cbor(x) for k, x in v.items())
-
-def send(kind, body, flags=1):  # one message (protocol §1) of under 118 bytes, as a masked binary frame
-    msg = struct.pack("<BHBI", 0, kind, flags, len(body)) + body
-    mask = os.urandom(4)
-    s.sendall(bytes([0x82, 0x80 | len(msg)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(msg)))
-
-def recv():  # the next binary frame's message; jdvd's frames aren't masked
-    while True:
-        h = f.read(2)
-        if len(h) < 2 or h[0] & 15 == 8:
-            sys.exit("jdvd closed the connection")
-        n = h[1] if h[1] < 126 else int.from_bytes(f.read(2 if h[1] == 126 else 8), "big")
-        msg = f.read(n)
-        if h[0] & 15 == 2:
-            return msg
-
-token = json.load(open(sys.argv[1]))["token"]
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # jdvd's own certificate, as curl -k
-ctx.set_alpn_protocols(["http/1.1"])
-s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", 8443), timeout=15))
-s.sendall(b"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:8443\r\nOrigin: https://127.0.0.1:8443\r\nConnection: Upgrade\r\n"
-          b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
-          + base64.b64encode(os.urandom(16)) + b"\r\n\r\n")
-f = s.makefile("rb")
-status = f.readline().decode().strip()
-if " 101" not in status:
-    sys.exit("the /ws upgrade answered " + (status or "nothing"))
-while f.readline() not in (b"\r\n", b""):
-    pass
-hello = {"proto": 1, "codecs": ["vp9"], "max_res": [1280, 720], "transport": ["websocket"], "extensions": {}}
-replies = {2: (3, cbor(hello)), 4: (5, cbor({"role": "owner"}))}  # auth_ok: hello; welcome: session_select
-send(1, base64.urlsafe_b64decode(token + "="), 0)
-end = time.monotonic() + 60
-while time.monotonic() < end:
-    msg = recv()
-    kind = struct.unpack_from("<xH", msg)[0]
-    if kind == 8:  # clock: echoed, so jdvd keeps the connection while it makes the session
-        send(8, msg[8:])
-    elif kind in replies:
-        send(*replies[kind])
-    elif kind == 6:  # layout
-        sys.exit(0)
-    elif kind in (14, 15):
-        sys.exit("jdvd answered %s %r" % ("error" if kind == 14 else "bye", msg[8:]))
-sys.exit("no layout in 60 s")
-PY
-}
-
 # A session is a client's `session_select`, which /login alone doesn't send. As test-install.sh's
 # check_session makes one: logind first, the account with a home and unlocked until attach is done, then locked,
 # and the session shown by `jdv session list`. The session stays open.
@@ -254,16 +169,6 @@ live_session() {
     [ "$r" = 0 ] || fail "no session came up: ${out##*$'\n'}" || return
     got=$(jdv session list | awk -F '\t' -v u="$user" 'NR > 1 && $2 == u')
     [ -n "$got" ] || fail "no session"
-}
-
-close_sessions() {
-    local list id
-    ready || fail "jdvd isn't ready" || return
-    list=$(jdv session list) || fail "jdv session list failed" || return
-    for id in $(tail -n +2 <<<"$list" | cut -f 1); do
-        jdv session close "$id" >/dev/null || fail "jdv session close $id failed" || return
-    done
-    [ "$(jdv session list)" = "$EMPTY" ] || fail "jdv session list isn't empty"
 }
 
 # apt-get install with --force-confold; apt's output is kept for the notice check.
@@ -386,24 +291,9 @@ check_tls() {
 # The `listen` check, of the jdvd started since the upgrade began: the unit is active and serves loopback only, its
 # journal says how to accept remote connections, and the admin's JDVD_OPTS is as it was.
 check_loopback() {
-    local got
     systemctl is-active --quiet "$unit" || fail "$unit is $(systemctl is-active "$unit")" || return
     ready || fail "jdvd doesn't answer or doesn't listen on 8443 after 30 s" || return
-    # As test-install.sh's only_loopback: the local addresses on 8443 that aren't loopback, or `nothing`.
-    got=$(ss -Htln 'sport = :8443' | python3 -c '
-import ipaddress, sys
-
-def loopback(local):
-    host = local.rsplit(":", 1)[0].strip("[]").split("%")[0]
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:  # "*": every address
-        return False
-
-socks = sorted({line.split()[3] for line in sys.stdin if line.strip()})
-print(" ".join(s for s in socks if not loopback(s)) if socks else "nothing")
-') || fail "reading the sockets on 8443 failed" || return
-    [ -z "$got" ] || fail "8443 listens on $got, not on loopback only" || return
+    only_loopback || return
     journalctl -u "$unit" --since "$since" --no-pager -o cat |
         grep -qF -e '--listen ADDR:PORT accepts remote connections' ||
         fail "the journal doesn't say that --listen accepts remote connections" || return
