@@ -648,6 +648,9 @@ pub struct TileAck {
 }
 impl Control for TileAck {}
 
+/// The most bytes one clipboard transfer carries (16 MiB): an offer's `size` above it is refused.
+pub const MAX_CLIPBOARD_BYTES: u64 = 16 << 20;
+
 /// `clip-offer` (0x0400, both directions): ids are odd from the client, even from the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipOffer {
