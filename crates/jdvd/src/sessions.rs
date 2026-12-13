@@ -540,7 +540,7 @@ impl<P: Platform> Registry<P> {
     }
 
     /// The registered sessions for `jdv session list`, by id, at most 256 rows.
-    pub fn list(&self) -> Vec<jdv_proto::ctl::SessionInfo> {
+    pub fn list(&self) -> Vec<jdv_proto::control_socket::SessionInfo> {
         let st = self.lock();
         let kind = if self.platform.console() {
             "console"
@@ -550,7 +550,7 @@ impl<P: Platform> Registry<P> {
         let mut rows: Vec<_> = st
             .sessions
             .iter()
-            .map(|(id, e)| jdv_proto::ctl::SessionInfo {
+            .map(|(id, e)| jdv_proto::control_socket::SessionInfo {
                 id: id.clone(),
                 user: e.owner.clone(),
                 kind: kind.into(),

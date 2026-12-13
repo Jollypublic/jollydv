@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
-use jdv_proto::control::{Clock, Control, DecodeError};
+use jdv_proto::control::{ClockSync, Control, DecodeError};
 use jdv_proto::frame::{FLAG_CBOR, Header};
 use jdv_transport::queues::Make;
 use jdv_transport::ws::WsTransport;
-use jdv_transport::{Session, TransportError};
+use jdv_transport::{ServerConnection, TransportError};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at};
 
@@ -25,7 +25,7 @@ impl<S> SendStamped for WsTransport<S> {
 
 /// A client connection as jdvd's connection code takes it, whatever carries it. No
 /// `'static` bound: [`crate::tx_count::Counted`] borrows its client.
-pub(crate) trait Client: Session + SendStamped + Send {
+pub(crate) trait Client: ServerConnection + SendStamped + Send {
     /// The transport's name for audit lines: `websocket` or `webtransport`.
     fn transport(&self) -> &'static str;
 }
@@ -144,7 +144,7 @@ impl Liveness {
         let origin = self.origin;
         Box::new(move || {
             let t1_us = origin.now_us();
-            let body = Clock {
+            let body = ClockSync {
                 seq,
                 t1_us,
                 t2_us: None,
@@ -169,7 +169,7 @@ impl Liveness {
         if message_type != TYPE_CLOCK {
             return Answer::Ignored;
         }
-        match Clock::decode(body) {
+        match ClockSync::decode(body) {
             Ok(c) if c.seq < self.next_seq => {
                 self.deadline = Instant::now() + TIMEOUT;
                 if let (Some(t2), Some(t3)) = (c.t2_us, c.t3_us) {
@@ -212,24 +212,24 @@ mod tests {
     use super::*;
     use jdv_proto::frame::HEADER_LEN;
 
-    fn parse(frame: &[u8]) -> Clock {
+    fn parse(frame: &[u8]) -> ClockSync {
         let h = Header::decode(frame).unwrap();
         assert_eq!(
             (h.channel, h.message_type, h.flags),
             (0, TYPE_CLOCK, FLAG_CBOR)
         );
         assert_eq!(h.length as usize, frame.len() - HEADER_LEN);
-        Clock::decode(&frame[HEADER_LEN..]).unwrap()
+        ClockSync::decode(&frame[HEADER_LEN..]).unwrap()
     }
 
     /// The next `clock`, made as soon as it is due.
-    async fn made_at_once(l: &mut Liveness) -> Clock {
+    async fn made_at_once(l: &mut Liveness) -> ClockSync {
         let seq = l.next().await.unwrap();
         parse(&l.clock(seq)())
     }
 
     fn echo(seq: u64) -> Vec<u8> {
-        Clock {
+        ClockSync {
             seq,
             t1_us: 0,
             t2_us: Some(1),
@@ -334,7 +334,7 @@ mod tests {
         l.next().await.unwrap(); // seq 0, t1 0
         assert_eq!(l.estimate(), None);
         tokio::time::sleep(Duration::from_millis(40)).await; // t4: 40 ms
-        let c = Clock {
+        let c = ClockSync {
             seq: 0,
             t1_us: 0,
             t2_us: Some(1_010_000),
@@ -387,7 +387,7 @@ mod tests {
         let mut l = Liveness::new(based(Instant::now()));
         let first = made_at_once(&mut l).await;
         tokio::time::sleep(Duration::from_millis(40)).await;
-        let c = Clock {
+        let c = ClockSync {
             seq: 0,
             t1_us: first.t1_us,
             t2_us: Some(1_010_000),

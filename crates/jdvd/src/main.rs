@@ -59,8 +59,6 @@ use clipboard_relay as clipboard;
 use connection_limits as conn_limits;
 use control_rate_window as control_rate;
 #[cfg(unix)]
-use control_socket as control;
-#[cfg(unix)]
 use failure_budget::hashed_buckets as login_budget;
 use input_relay as input;
 #[cfg(unix)]
@@ -94,8 +92,6 @@ use windows::sign_in as win_login;
 use windows::supervise as win_supervise;
 #[cfg(windows)]
 use windows::tls as win_tls;
-#[cfg(feature = "webtransport")]
-use wt_connection as wt_conn;
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::PathBuf;

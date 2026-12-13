@@ -92,8 +92,9 @@ pub(crate) mod tests {
     use crate::{server::Unsupported, server::tests::TestPam, tokens::MAX_OPEN_PER_USER};
     use data_encoding::BASE64URL_NOPAD;
     use futures_util::SinkExt;
-    use jdv_proto::control::{Bye, Codec, Control, Error, ErrorCode, Hello, Welcome};
+    use jdv_proto::control::{Bye, Control, ErrorCode, ErrorMessage, Hello, Welcome};
     use jdv_proto::frame::{Dir, FLAG_CBOR, HEADER_LEN, Header};
+    use jdv_proto::media::Codec;
     use jdv_transport::{ws::WsTransport, wt_config::server_config};
     use std::net::{Ipv4Addr, SocketAddr};
     use std::{future::pending, time::Duration};
@@ -353,7 +354,10 @@ pub(crate) mod tests {
         let mut w = f.wt(&[9; 32]).await;
         let (ty, body) = recv(&mut w).await.expect("the error, before the end");
         assert_eq!(ty, TYPE_ERROR);
-        assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::AuthFailed);
+        assert_eq!(
+            ErrorMessage::decode(&body).unwrap().code,
+            ErrorCode::AuthFailed
+        );
         assert!(recv(&mut w).await.is_none(), "then the close");
         timeout(LONG, w.c.closed()).await.unwrap();
     }

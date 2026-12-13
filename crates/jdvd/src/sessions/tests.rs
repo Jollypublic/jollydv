@@ -3,8 +3,8 @@
 use super::SelectError as E;
 use super::*;
 use crate::agent_relay::tests::{msg as agent_msg, report};
-use jdv_proto::local::Ready;
-use jdv_proto::media::Codec as MCodec;
+use jdv_proto::local_channel::Ready;
+use jdv_proto::media::Codec;
 use jdv_transport::ws::WsTransport;
 use std::io::Write;
 #[cfg(unix)]
@@ -89,7 +89,7 @@ impl Platform for Arc<Fake> {
         }
         let (agent, mut peer) = UnixStream::pair()?;
         if mode != 3 {
-            let codecs = vec![[MCodec::Vp9, MCodec::H264][usize::from(self.h264_only)]];
+            let codecs = vec![[Codec::Vp9, Codec::H264][usize::from(self.h264_only)]];
             peer.write_all(&agent_msg(
                 0x7F07,
                 &Ready {
@@ -159,7 +159,7 @@ async fn the_create_gets_the_first_selects_address_and_a_later_one_changes_nothi
 
 /// The registry's row for the session `a` is attached to (`Attached` carries no id).
 #[cfg(unix)]
-pub(crate) fn row(r: &Reg, a: &Attached) -> jdv_proto::ctl::SessionInfo {
+pub(crate) fn row(r: &Reg, a: &Attached) -> jdv_proto::control_socket::SessionInfo {
     let st = r.lock();
     let mut ids = st.sessions.iter();
     let id = ids.find(|(_, e)| Arc::ptr_eq(&e.channel, &a.channel));
@@ -550,7 +550,7 @@ pub(crate) mod serving {
     use crate::login::lock;
     use crate::tokens::Tokens;
     use futures_util::{SinkExt, StreamExt};
-    use jdv_proto::control::{Clock, Codec, Error, Hello};
+    use jdv_proto::control::{ClockSync, ErrorMessage, Hello};
     use jdv_proto::frame::{Dir, FLAG_CBOR, HEADER_LEN, Header};
     use tokio::io::{DuplexStream, duplex};
     use tokio::task::JoinHandle;
@@ -576,7 +576,7 @@ pub(crate) mod serving {
 
     /// Answers a `clock` frame.
     async fn answer(c: &mut Client, b: &[u8]) {
-        let mut ck = Clock::decode(&b[HEADER_LEN..]).unwrap();
+        let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
         let _ = c.send(msg(TYPE_CLOCK, FLAG_CBOR, &ck.encode())).await;
     }
@@ -706,7 +706,7 @@ pub(crate) mod serving {
 
     /// A decodable `clock` echoing no probe sent: ignored, but a control message.
     fn stray_clock() -> Message {
-        let ck = Clock {
+        let ck = ClockSync {
             seq: 1 << 40,
             t1_us: 0,
             t2_us: Some(1),
@@ -727,7 +727,7 @@ pub(crate) mod serving {
             loop {
                 let (t, body) = next_answering(c).await.expect("an error before the close");
                 if t == TYPE_ERROR {
-                    return Error::decode(&body).unwrap().code;
+                    return ErrorMessage::decode(&body).unwrap().code;
                 }
             }
         };
@@ -844,7 +844,7 @@ pub(crate) mod serving {
                 panic!("connection ended during the create");
             };
             assert_eq!(ty(&b), TYPE_CLOCK);
-            let seq = Clock::decode(&b[HEADER_LEN..]).unwrap().seq;
+            let seq = ClockSync::decode(&b[HEADER_LEN..]).unwrap().seq;
             assert!(last.is_none_or(|l| seq == l + 1), "one clock per second");
             last = Some(seq);
             answer(&mut c, &b).await;
@@ -870,7 +870,10 @@ pub(crate) mod serving {
         c.send(select("viewer")).await.unwrap();
         let (t, body) = next_answering(&mut c).await.expect("error");
         assert_eq!(t, TYPE_ERROR);
-        assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(
+            ErrorMessage::decode(&body).unwrap().code,
+            ErrorCode::Unsupported
+        );
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         h.await.unwrap();
     }
@@ -1037,7 +1040,7 @@ pub(crate) mod serving {
         assert_eq!(t, TYPE_ERROR);
         assert!(next_answering(c).await.is_none(), "then the close");
         h.await.unwrap();
-        Error::decode(&body).unwrap().code
+        ErrorMessage::decode(&body).unwrap().code
     }
 
     /// A token of (alice, 1000) whose account is now
@@ -1264,7 +1267,10 @@ pub(crate) mod serving {
         refused(&counted, SelectError::Forbidden);
         let (t, body) = next_answering(&mut c).await.expect("error");
         assert_eq!(t, TYPE_ERROR);
-        assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Forbidden);
+        assert_eq!(
+            ErrorMessage::decode(&body).unwrap().code,
+            ErrorCode::Forbidden
+        );
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         let l = count.take("s", 1.0).unwrap();
         assert!(l.contains(" other=1/"), "{l}");

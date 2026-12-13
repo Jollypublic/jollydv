@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use jdv_proto::control::Codec;
+use jdv_proto::media::Codec;
 use sha2::{Digest, Sha256};
 
 /// SHA-256 of Cisco's `libopenh264-2.6.0-linux64.8.so`: the one Linux build jdvd accepts.

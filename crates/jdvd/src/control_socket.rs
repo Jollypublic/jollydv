@@ -1,6 +1,6 @@
 //! The local control socket: `jdv status`, `jdv session list`, `jdv session close <id>` and
 //! `jdv unlock <name>` from the CLI. Framing is the CLI's: a 4-byte big-endian length, then that
-//! many bytes of `jdv_proto::ctl` CBOR; one request and one response per connection.
+//! many bytes of `jdv_proto::control_socket` CBOR; one request and one response per connection.
 
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use jdv_proto::ctl::{Request, Response, SessionInfo};
+use jdv_proto::control_socket::{Request, Response, SessionInfo};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::Instant;
@@ -25,7 +25,7 @@ const DEFAULT_SOCKET: &str = "/run/jdv/control.sock";
 /// What the control socket asks of the session registry.
 pub trait Sessions: Send + Sync + 'static {
     fn count(&self) -> u64;
-    /// At most 256 rows, jdv_proto::ctl's limit.
+    /// At most 256 rows, jdv_proto::control_socket's limit.
     fn list(&self) -> Vec<SessionInfo>;
     /// False for an unknown id.
     fn close(&self, id: &str) -> bool;

@@ -37,7 +37,7 @@ use crate::bundle::{Bundle, LoadError, check_owner, read_same};
 use crate::capability::{Capability, pinned};
 use crate::conn_limits::{Admit, Limits, Timers, release_on};
 #[cfg(unix)]
-use crate::control;
+use crate::control_socket;
 use crate::headers::{self, Page};
 use crate::liveness::Origin;
 use crate::login::{MAX_BODY, Resp, Router, error, lock, now};
@@ -47,7 +47,7 @@ use crate::sessions::{self, Platform, Registry};
 use crate::trusted_source::Trusted;
 use crate::{handshake, tls, upgrade};
 #[cfg(feature = "webtransport")]
-use crate::{wt_conn, wt_server};
+use crate::{wt_connection, wt_server};
 
 /// What main.rs fills from the flags.
 pub struct Config {
@@ -488,7 +488,7 @@ type Slot = Arc<Mutex<Option<oneshot::Sender<()>>>>;
 
 /// Cisco's attribution, for a capability that includes H.264.
 fn h264_notice(cap: &Capability) -> Option<&'static str> {
-    cap.can_encode(jdv_proto::control::Codec::H264)
+    cap.can_encode(jdv_proto::media::Codec::H264)
         .then_some("H.264 is on: OpenH264 Video Codec provided by Cisco Systems, Inc.")
 }
 
@@ -568,7 +568,7 @@ pub async fn run<P: Platform>(cfg: Config, platform: P) -> io::Result<()> {
         }
     };
     let listeners = bind_all(&cfg.listen, cfg.listen_given, bind_tcp).await?;
-    let control = control::bind(&control::socket_path(), 0)?;
+    let control = control_socket::bind(&control_socket::socket_path(), 0)?;
     serve_with(
         listeners,
         Some(control),
@@ -751,14 +751,14 @@ async fn serve_with<P: Platform>(
     });
     if let Some(c) = control {
         #[cfg(unix)]
-        let served = control::Served {
+        let served = control_socket::Served {
             reg: sh.reg.clone(),
             started: sh.origin.at,
             cert_sha256: sh.cert_sha256.clone(),
             budget: sh.router.budget.clone(),
         };
         #[cfg(unix)]
-        tokio::spawn(control::serve(c, served, 0));
+        tokio::spawn(control_socket::serve(c, served, 0));
         #[cfg(windows)]
         match c {}
     }
@@ -770,7 +770,7 @@ async fn serve_with<P: Platform>(
     let wt_loop = (!wt.is_empty()).then(|| {
         let (held, sh) = (sh.clone(), sh.clone());
         tokio::spawn(async move {
-            let handler = |i, ip, tx| wt_conn::serve(held.clone(), i, ip, tx);
+            let handler = |i, ip, tx| wt_connection::serve(held.clone(), i, ip, tx);
             let never = std::future::pending;
             let serving = wt
                 .iter()

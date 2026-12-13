@@ -2,9 +2,9 @@ use super::*;
 use crate::login::lock;
 use futures_util::{SinkExt, StreamExt};
 use jdv_proto::control::AudioCodec;
-use jdv_proto::control::Clock;
+use jdv_proto::control::ClockSync;
 use jdv_proto::frame::{Dir, FLAG_CBOR, HEADER_LEN, Header};
-use jdv_transport::Session;
+use jdv_transport::ServerConnection;
 use jdv_transport::ws::WsTransport;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -132,7 +132,7 @@ impl jdv_transport::Transport for NoAudio {
     }
 }
 
-impl jdv_transport::Session for NoAudio {
+impl ServerConnection for NoAudio {
     fn send_video(&self, msg: Vec<u8>) -> Result<jdv_transport::slots::SendVideo, TransportError> {
         self.0.send_video(msg)
     }
@@ -255,7 +255,10 @@ async fn refused(cap: Capability, m: Message, code: ErrorCode) {
     let (h, mut c) = start(cap).await;
     c.send(m).await.unwrap();
     let (ty, body) = next_frame(&mut c).await.expect("an error before the close");
-    assert_eq!((ty, Error::decode(&body).unwrap().code), (TYPE_ERROR, code));
+    assert_eq!(
+        (ty, ErrorMessage::decode(&body).unwrap().code),
+        (TYPE_ERROR, code)
+    );
     let want = match code {
         ErrorCode::BadMessage => CloseReason::BadMessage,
         _ => CloseReason::Normal,
@@ -397,7 +400,7 @@ async fn closed_after(m: Message, n: usize) {
         c.send(m.clone()).await.unwrap();
     }
     let (ty, body) = next_frame(&mut c).await.expect("an error before the close");
-    let code = Error::decode(&body).unwrap().code;
+    let code = ErrorMessage::decode(&body).unwrap().code;
     assert_eq!((ty, code), (TYPE_ERROR, ErrorCode::BadMessage));
     assert!(next_frame(&mut c).await.is_none(), "then the close");
     assert!(h.await.unwrap().is_none());
@@ -416,7 +419,7 @@ async fn welcomed_after(m: Message, n: usize) {
 
 /// A decodable `clock` echoing no probe sent: ignored, but a control message.
 fn stray_clock() -> Message {
-    let ck = Clock {
+    let ck = ClockSync {
         seq: 1 << 40,
         t1_us: 0,
         t2_us: Some(1),
@@ -453,7 +456,7 @@ async fn answered_clocks_keep_the_connection_past_ten_seconds() {
         let Some(Ok(Message::Binary(b))) = c.next().await else {
             panic!("connection ended");
         };
-        let mut ck = Clock::decode(&b[HEADER_LEN..]).unwrap();
+        let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
         c.send(msg(TYPE_CLOCK, FLAG_CBOR, &ck.encode()))
             .await
@@ -524,7 +527,7 @@ async fn refuse_takes_any_client() {
     let counted = crate::tx_count::Counted::new(&mut ws, count.clone());
     refuse(&counted, ErrorCode::BadMessage, CloseReason::BadMessage);
     let (ty, body) = next_frame(&mut c).await.expect("an error before the close");
-    let code = Error::decode(&body).unwrap().code;
+    let code = ErrorMessage::decode(&body).unwrap().code;
     assert_eq!((ty, code), (TYPE_ERROR, ErrorCode::BadMessage));
     assert_eq!(close_code(&mut c).await, CloseReason::BadMessage.code());
     let l = count.take("s", 1.0).unwrap();

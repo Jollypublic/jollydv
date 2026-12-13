@@ -960,11 +960,11 @@ async fn op_hash(f: &Fx) -> wtransport::tls::Sha256Digest {
 #[cfg(feature = "webtransport")]
 #[cfg(unix)]
 async fn welcome_pinned(f: &Fx, tok: &[u8; 32], hash: wtransport::tls::Sha256Digest) {
-    use crate::wt_conn::tests::{AUTH, Wt, msg, welcomed};
+    use crate::wt_connection::tests::{AUTH, Wt, msg, welcomed};
     use wtransport::{ClientConfig, endpoint::ConnectOptions};
     let cfg = ClientConfig::builder().with_bind_address("127.0.0.1:0".parse().unwrap());
     let client = Endpoint::client(cfg.with_server_certificate_hashes([hash]).build()).unwrap();
-    let url = format!("https://{}{}", f.addr, wt_conn::PATH);
+    let url = format!("https://{}{}", f.addr, wt_connection::PATH);
     let o = ConnectOptions::builder(url).add_header("origin", format!("https://{}", f.addr));
     let wait = Duration::from_secs(10);
     let c = tokio::time::timeout(wait, client.connect(o.build())).await;

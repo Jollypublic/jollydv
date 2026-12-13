@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
-use jdv_proto::control::{AudioCodec, Bye, Codec, Control, Error, ErrorCode, Hello, Welcome};
+use jdv_proto::control::{AudioCodec, Bye, Control, ErrorCode, ErrorMessage, Hello, Welcome};
 use jdv_proto::frame::FrameError;
+use jdv_proto::media::Codec;
 use jdv_transport::TransportError;
 use jdv_transport::ws::CloseReason;
 use tokio::sync::oneshot;
@@ -35,7 +36,10 @@ pub struct Negotiated {
 
 /// Queues `error` `code` and closes; the close drains the error first.
 pub(crate) fn refuse<C: Client>(ws: &C, code: ErrorCode, reason: CloseReason) {
-    let _ = ws.send(frame(TYPE_ERROR, &Error { code, detail: None }.encode()));
+    let _ = ws.send(frame(
+        TYPE_ERROR,
+        &ErrorMessage { code, detail: None }.encode(),
+    ));
     ws.close(reason);
 }
 
