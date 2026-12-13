@@ -12,22 +12,17 @@
 //! (at most 256 rows, the profile's limit), `{"op": "session_close"}`, `{"op": "unlock"}` and
 //! `{"op": "error", "message": tstr}`.
 
-use crate::cbor::{self, CborError};
-use ciborium_ll::{Decoder, Header};
+use crate::closed_map::{Fields, V, encode, field, t};
 
 /// The longest name `unlock` carries, in bytes.
 pub const MAX_ACCOUNT_NAME_BYTES: usize = 256;
 // The old name, kept for its users.
 pub use self::MAX_ACCOUNT_NAME_BYTES as MAX_NAME;
 
-/// Why a control-socket message was refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CtlError {
-    /// The bytes break the strict CBOR profile.
-    Profile(CborError),
-    /// Valid CBOR, but not one of the messages above.
-    Shape,
-}
+/// Why a control-socket message was refused: each message is a closed map, so the closed map's refusals.
+pub use crate::closed_map::ClosedMapError as ControlSocketError;
+// The old name, kept for its users.
+pub use crate::closed_map::ClosedMapError as CtlError;
 
 /// A request from the CLI to jdvd.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,144 +68,6 @@ pub enum Response {
     },
 }
 
-/// One decoded CBOR item, shared with [`crate::local`]'s bodies.
-pub(crate) enum V {
-    U(u64),
-    /// A negative integer, `-1 - n`.
-    N(u64),
-    F(f64),
-    T(String),
-    B(bool),
-    A(Vec<V>),
-    M(Vec<(String, V)>),
-    /// Bytes, null, other simple values, a map with a non-text key: no `field!` accepts it.
-    Other,
-}
-
-pub(crate) fn t(s: &str) -> V {
-    V::T(s.to_owned())
-}
-
-fn write(v: &V, out: &mut Vec<u8>) {
-    match v {
-        V::U(n) => head(out, 0, *n),
-        V::N(n) => head(out, 1, *n),
-        V::F(f) => out.extend(std::iter::once(0xfb).chain(f.to_be_bytes())),
-        V::Other => out.push(0xf6),
-        V::T(s) => {
-            head(out, 3, s.len() as u64);
-            out.extend_from_slice(s.as_bytes());
-        }
-        V::B(b) => out.push(if *b { 0xf5 } else { 0xf4 }),
-        V::A(items) => {
-            head(out, 4, items.len() as u64);
-            items.iter().for_each(|i| write(i, out));
-        }
-        V::M(entries) => {
-            head(out, 5, entries.len() as u64);
-            for (k, v) in entries {
-                write(&t(k), out);
-                write(v, out);
-            }
-        }
-    }
-}
-
-/// A shortest-form CBOR head.
-fn head(out: &mut Vec<u8>, major: u8, n: u64) {
-    let (info, len) = match n {
-        0..=23 => (n as u8, 0),
-        24..=0xff => (24, 1),
-        0x100..=0xffff => (25, 2),
-        0x1_0000..=0xffff_ffff => (26, 4),
-        _ => (27, 8),
-    };
-    out.push(major << 5 | info);
-    out.extend_from_slice(&n.to_be_bytes()[8 - len..]);
-}
-
-/// Read one item. Only called on bytes that passed the profile, so lengths are bounded.
-fn read(b: &[u8], pos: &mut usize) -> Result<V, CtlError> {
-    let mut d = Decoder::from(b.get(*pos..).ok_or(CtlError::Shape)?);
-    let h = d.pull().map_err(|_| CtlError::Shape)?;
-    *pos += d.offset();
-    Ok(match h {
-        Header::Positive(n) => V::U(n),
-        Header::Negative(n) => V::N(n),
-        Header::Float(f) => V::F(f),
-        Header::Simple(20) => V::B(false),
-        Header::Simple(21) => V::B(true),
-        Header::Simple(_) => V::Other,
-        Header::Bytes(Some(n)) => {
-            *pos = pos.saturating_add(n); // past the end, the next `get` refuses it
-            V::Other
-        }
-        Header::Text(Some(n)) => {
-            let end = pos.checked_add(n).ok_or(CtlError::Shape)?;
-            let s = b.get(*pos..end).ok_or(CtlError::Shape)?;
-            *pos = end;
-            V::T(String::from_utf8(s.to_vec()).map_err(|_| CtlError::Shape)?)
-        }
-        Header::Array(Some(n)) => V::A((0..n).map(|_| read(b, pos)).collect::<Result<_, _>>()?),
-        Header::Map(Some(n)) => {
-            let (mut m, mut text) = (Vec::new(), true);
-            for _ in 0..n {
-                match (read(b, pos)?, read(b, pos)?) {
-                    (V::T(k), v) => m.push((k, v)),
-                    _ => text = false,
-                }
-            }
-            if text { V::M(m) } else { V::Other }
-        }
-        _ => return Err(CtlError::Shape),
-    })
-}
-
-/// A decoded map whose keys are taken one by one; [`Fields::done`] refuses any left over.
-pub(crate) struct Fields(Vec<(String, V)>);
-
-/// Take `key` from a [`Fields`] as the given [`V`] variant, or return [`CtlError::Shape`].
-macro_rules! field {
-    ($f:expr, $key:literal, $variant:ident) => {
-        match $f.take($key)? {
-            V::$variant(x) => x,
-            _ => return Err(CtlError::Shape),
-        }
-    };
-}
-pub(crate) use field;
-
-impl Fields {
-    pub(crate) fn parse(b: &[u8]) -> Result<Self, CtlError> {
-        cbor::validate(b).map_err(CtlError::Profile)?;
-        Self::of(read(b, &mut 0)?)
-    }
-    pub(crate) fn of(v: V) -> Result<Self, CtlError> {
-        match v {
-            V::M(m) => Ok(Fields(m)),
-            _ => Err(CtlError::Shape),
-        }
-    }
-    pub(crate) fn take(&mut self, key: &str) -> Result<V, CtlError> {
-        self.take_opt(key).ok_or(CtlError::Shape)
-    }
-    /// `key`'s value, when the map holds the key.
-    pub(crate) fn take_opt(&mut self, key: &str) -> Option<V> {
-        let i = self.0.iter().position(|(k, _)| k == key)?;
-        Some(self.0.swap_remove(i).1)
-    }
-    pub(crate) fn done<T>(self, value: T) -> Result<T, CtlError> {
-        self.0.is_empty().then_some(value).ok_or(CtlError::Shape)
-    }
-}
-
-pub(crate) fn encode(entries: Vec<(&str, V)>) -> Vec<u8> {
-    let mut out = Vec::new();
-    let m = entries.into_iter().map(|(k, v)| (k.to_owned(), v));
-    write(&V::M(m.collect()), &mut out);
-    out
-}
-
 impl Request {
     pub fn encode(&self) -> Vec<u8> {
         encode(match self {
@@ -221,7 +78,7 @@ impl Request {
         })
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Self, CtlError> {
+    pub fn decode(bytes: &[u8]) -> Result<Self, ControlSocketError> {
         let mut f = Fields::parse(bytes)?;
         let r = match field!(f, "op", T).as_str() {
             "status" => Request::Status,
@@ -233,9 +90,9 @@ impl Request {
                 name if (1..=MAX_ACCOUNT_NAME_BYTES).contains(&name.len()) => {
                     Request::Unlock { name }
                 }
-                _ => return Err(CtlError::Shape),
+                _ => return Err(ControlSocketError::Shape),
             },
-            _ => return Err(CtlError::Shape),
+            _ => return Err(ControlSocketError::Shape),
         };
         f.done(r)
     }
@@ -282,7 +139,7 @@ impl Response {
         })
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Self, CtlError> {
+    pub fn decode(bytes: &[u8]) -> Result<Self, ControlSocketError> {
         let mut f = Fields::parse(bytes)?;
         let r = match field!(f, "op", T).as_str() {
             "status" => Response::Status {
@@ -292,7 +149,7 @@ impl Response {
                 cert_sha256: match f.take_opt("cert_sha256") {
                     None => None,
                     Some(V::T(c)) if is_sha256(&c) => Some(c),
-                    Some(_) => return Err(CtlError::Shape),
+                    Some(_) => return Err(ControlSocketError::Shape),
                 },
             },
             "session_list" => {
@@ -313,7 +170,7 @@ impl Response {
             "error" => Response::Error {
                 message: field!(f, "message", T),
             },
-            _ => return Err(CtlError::Shape),
+            _ => return Err(ControlSocketError::Shape),
         };
         f.done(r)
     }
@@ -322,6 +179,7 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cbor::CborError;
     use proptest::prelude::*;
 
     fn hex(s: &str) -> Vec<u8> {
@@ -444,13 +302,17 @@ mod tests {
         let other = good.replacen('0', "g", 1);
         for bad in [&good[1..], &format!("{good}0"), &upper, &other, ""] {
             let sent = status_with(Some(bad)).encode();
-            assert_eq!(Response::decode(&sent), Err(CtlError::Shape), "{bad:?}");
+            assert_eq!(
+                Response::decode(&sent),
+                Err(ControlSocketError::Shape),
+                "{bad:?}"
+            );
         }
         // Not a text: an integer in its place.
         let mut sent = hex(RESPONSES[0]);
         sent[0] = 0xa5;
         sent.extend(hex("6b 63 65 72 74 5f 73 68 61 32 35 36 01"));
-        assert_eq!(Response::decode(&sent), Err(CtlError::Shape));
+        assert_eq!(Response::decode(&sent), Err(ControlSocketError::Shape));
     }
 
     #[test]
@@ -504,7 +366,7 @@ mod tests {
         }
         for name in [String::new(), "x".repeat(257), "é".repeat(128) + "a"] {
             let sent = unlock(name).encode();
-            assert_eq!(Request::decode(&sent), Err(CtlError::Shape));
+            assert_eq!(Request::decode(&sent), Err(ControlSocketError::Shape));
         }
         // No name; a name that isn't text; an extra key, in the request and in the answer.
         let req = |s| Request::decode(&hex(s)).err();
@@ -517,7 +379,7 @@ mod tests {
         let extra = "a3 62 6f 70 66 75 6e 6c 6f 63 6b 64 6e 61 6d 65 61 61 61 78 01";
         assert_eq!(req(extra), shape);
         let extra = hex("a2 62 6f 70 66 75 6e 6c 6f 63 6b 61 78 01");
-        assert_eq!(Response::decode(&extra), Err(CtlError::Shape));
+        assert_eq!(Response::decode(&extra), Err(ControlSocketError::Shape));
     }
 
     #[test]

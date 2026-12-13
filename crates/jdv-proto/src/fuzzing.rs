@@ -9,7 +9,7 @@ use crate::control::{
     AuthOk, Bye, ClipData, ClipOffer, ClipRequest, ClockSync, ConsoleState, Control, Cursor,
     ErrorMessage, Hello, KeyframeRequest, Layout, Resize, SessionSelect, Stats, TileAck, Welcome,
 };
-use crate::ctl::{Request, Response};
+use crate::control_socket::{Request, Response};
 use crate::file::CHUNK;
 use crate::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer};
 use crate::file_relay::{Action, FileRelay};

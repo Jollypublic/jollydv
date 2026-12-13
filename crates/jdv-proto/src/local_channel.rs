@@ -180,37 +180,38 @@ pub fn encode_message(id: u16, channel: u8, cbor: bool, body: &[u8]) -> Vec<u8> 
 }
 
 // Typed bodies (§3). CBOR ones pass the strict profile, then a missing or wrongly typed key (even
-// `null`) is `CtlError::Shape`. `start`, `ready` and `started` are open (`* tstr => any`): other
+// `null`) is `ClosedMapError::Shape`. `start`, `ready` and `started` are open (`* tstr => any`): other
 // text keys are ignored whatever their value, and dropped on re-encode.
 
+use crate::closed_map::{ClosedMapError, Fields, V, encode as encode_map, field, t};
 pub use crate::control::AudioCodec;
-pub use crate::ctl::CtlError;
-use crate::ctl::{Fields, V, encode as encode_map, field, t};
+// The old name of the error, kept for its users.
+pub use crate::closed_map::ClosedMapError as CtlError;
 use crate::media::Reader;
 pub use crate::media::{BodyError, Codec};
 
-fn codec(v: V) -> Result<Codec, CtlError> {
+fn codec(v: V) -> Result<Codec, ClosedMapError> {
     match v {
-        V::T(s) => Codec::try_from(s).map_err(|_| CtlError::Shape),
-        _ => Err(CtlError::Shape),
+        V::T(s) => Codec::try_from(s).map_err(|_| ClosedMapError::Shape),
+        _ => Err(ClosedMapError::Shape),
     }
 }
 
-fn audio_codec(v: V) -> Result<AudioCodec, CtlError> {
+fn audio_codec(v: V) -> Result<AudioCodec, ClosedMapError> {
     match v {
         V::T(s) if s == "opus" => Ok(AudioCodec::Opus),
-        _ => Err(CtlError::Shape),
+        _ => Err(ClosedMapError::Shape),
     }
 }
 
 /// An integer that fits `T`; a value outside it is refused.
-fn int<T: TryFrom<i128>>(v: V) -> Result<T, CtlError> {
+fn int<T: TryFrom<i128>>(v: V) -> Result<T, ClosedMapError> {
     let n = match v {
         V::U(n) => i128::from(n),
         V::N(n) => -1 - i128::from(n),
-        _ => return Err(CtlError::Shape),
+        _ => return Err(ClosedMapError::Shape),
     };
-    T::try_from(n).map_err(|_| CtlError::Shape)
+    T::try_from(n).map_err(|_| ClosedMapError::Shape)
 }
 
 fn int_v(n: i32) -> V {
@@ -280,20 +281,20 @@ pub struct Start {
 }
 
 /// An optional bool key: absent is `None`, any other type is refused.
-fn opt_bool(f: &mut Fields, key: &str) -> Result<Option<bool>, CtlError> {
+fn opt_bool(f: &mut Fields, key: &str) -> Result<Option<bool>, ClosedMapError> {
     match f.take(key) {
         Err(_) => Ok(None),
         Ok(V::B(b)) => Ok(Some(b)),
-        Ok(_) => Err(CtlError::Shape),
+        Ok(_) => Err(ClosedMapError::Shape),
     }
 }
 
 /// An optional uint key: absent is `None`, any other type is refused.
-fn opt_uint(f: &mut Fields, key: &str) -> Result<Option<u64>, CtlError> {
+fn opt_uint(f: &mut Fields, key: &str) -> Result<Option<u64>, ClosedMapError> {
     match f.take(key) {
         Err(_) => Ok(None),
         Ok(V::U(n)) => Ok(Some(n)),
-        Ok(_) => Err(CtlError::Shape),
+        Ok(_) => Err(ClosedMapError::Shape),
     }
 }
 
@@ -314,7 +315,7 @@ impl Start {
         encode_map(m)
     }
 
-    pub fn decode(body: &[u8]) -> Result<Start, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<Start, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         Ok(Start {
             epoch: field!(f, "epoch", U),
@@ -415,7 +416,7 @@ pub const INPUT_DESKTOP_NAME_MAX: usize = 56;
 /// `input_desktop` (agent → jdvd, Windows host only, §1.2), a closed map: the
 /// input desktop's name, 1 to [`INPUT_DESKTOP_NAME_MAX`] bytes. The agent cuts a longer name
 /// before it encodes; an empty or longer name, a non-text name or any other key is
-/// `CtlError::Shape`. The name is not a lock state.
+/// `ClosedMapError::Shape`. The name is not a lock state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputDesktop {
     pub name: String,
@@ -426,11 +427,11 @@ impl InputDesktop {
         encode_map(vec![("name", t(&self.name))])
     }
 
-    pub fn decode(body: &[u8]) -> Result<InputDesktop, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<InputDesktop, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let name = field!(f, "name", T);
         if !(1..=INPUT_DESKTOP_NAME_MAX).contains(&name.len()) {
-            return Err(CtlError::Shape);
+            return Err(ClosedMapError::Shape);
         }
         f.done(InputDesktop { name })
     }
@@ -438,7 +439,7 @@ impl InputDesktop {
 
 /// `lock_result` (agent → jdvd, Windows host only, §1.2), a closed map written
 /// as `initiated`, `waited_ms`, then `code` when not initiated. A `code` with `initiated` true,
-/// none with false, a number over `u32::MAX` or any other key is `CtlError::Shape`. `Initiated`
+/// none with false, a number over `u32::MAX` or any other key is `ClosedMapError::Shape`. `Initiated`
 /// confirms no lock: the session's lock flag does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockResult {
@@ -461,7 +462,7 @@ impl LockResult {
         })
     }
 
-    pub fn decode(body: &[u8]) -> Result<LockResult, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<LockResult, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let initiated = field!(f, "initiated", B);
         let waited_ms = int(f.take("waited_ms")?)?;
@@ -509,7 +510,7 @@ impl CaptureReason {
 
 /// `capture_state` (agent → jdvd, Windows host only, §1.2), a closed map: `ok`, or `waiting`
 /// with a reason. A reason with `ok`, `waiting` without one, an unknown state, reason or key is
-/// `CtlError::Shape`.
+/// `ClosedMapError::Shape`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureState {
     Ok,
@@ -526,16 +527,16 @@ impl CaptureState {
         }
     }
 
-    pub fn decode(body: &[u8]) -> Result<CaptureState, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<CaptureState, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let s = match field!(f, "state", T).as_str() {
             "ok" => CaptureState::Ok,
             "waiting" => {
                 let r = field!(f, "reason", T);
                 let i = REASON_NAMES.iter().position(|n| *n == r);
-                CaptureState::Waiting(CaptureReason::ALL[i.ok_or(CtlError::Shape)?])
+                CaptureState::Waiting(CaptureReason::ALL[i.ok_or(ClosedMapError::Shape)?])
             }
-            _ => return Err(CtlError::Shape),
+            _ => return Err(ClosedMapError::Shape),
         };
         f.done(s)
     }
@@ -561,7 +562,7 @@ impl Ready {
         encode_map(m)
     }
 
-    pub fn decode(body: &[u8]) -> Result<Ready, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<Ready, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let proto = field!(f, "proto", U);
         let codecs = field!(f, "codecs", A).into_iter().map(codec);
@@ -569,7 +570,7 @@ impl Ready {
         let audio = match f.take("audio") {
             Err(_) => Vec::new(),
             Ok(V::A(a)) => a.into_iter().map(audio_codec).collect::<Result<_, _>>()?,
-            Ok(_) => return Err(CtlError::Shape),
+            Ok(_) => return Err(ClosedMapError::Shape),
         };
         Ok(Ready {
             proto,
@@ -590,7 +591,7 @@ impl Started {
         encode_map(vec![("epoch", V::U(self.epoch))])
     }
 
-    pub fn decode(body: &[u8]) -> Result<Started, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<Started, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let epoch = field!(f, "epoch", U);
         Ok(Started { epoch })
@@ -632,7 +633,7 @@ impl LayoutReport {
         encode_map(vec![("monitors", V::A(rows.collect()))])
     }
 
-    pub fn decode(body: &[u8]) -> Result<LayoutReport, CtlError> {
+    pub fn decode(body: &[u8]) -> Result<LayoutReport, ClosedMapError> {
         let mut f = Fields::parse(body)?;
         let rows = field!(f, "monitors", A).into_iter().map(|row| {
             let mut r = Fields::of(row)?;
