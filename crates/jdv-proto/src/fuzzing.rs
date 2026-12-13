@@ -2,7 +2,7 @@
 //! stable, by the tests below. A property never panics except through an `assert!` of an invariant.
 
 use crate::audio::AudioRequest;
-use crate::audio_relay::{AudioRelay, Outcome, StateOutcome};
+use crate::audio_relay::{AudioRelay, AudioVerdict, StateVerdict};
 use crate::cbor;
 use crate::control::Bstr;
 use crate::control::{
@@ -652,7 +652,7 @@ pub fn file_relay(data: &[u8]) {
 /// second holds more than 100 forwards. A second is counted as the relay counts it: it starts at
 /// the first forward a second or more after the last one started (so a sliding second may hold
 /// two seconds' 100).
-fn audio_ops(data: &[u8]) -> Vec<Outcome> {
+fn audio_ops(data: &[u8]) -> Vec<AudioVerdict> {
     use crate::audio::{AUDIO_HEADER, Audio, CODEC_OPUS, FLAG_FIRST};
     use crate::local_channel::AudioState;
     let Some((&first, mut data)) = data.split_first() else {
@@ -685,7 +685,7 @@ fn audio_ops(data: &[u8]) -> Vec<Outcome> {
                 wish = if enabled && epoch { k == 3 } else { wish };
             }
             5 => {
-                let fatal = matches!(r.agent_state(body, now), StateOutcome::Fatal(_));
+                let fatal = matches!(r.agent_state(body, now), StateVerdict::Fatal(_));
                 assert_eq!(fatal, AudioState::decode(body).is_err(), "{body:?}");
             }
             k => {
@@ -713,11 +713,11 @@ fn audio_ops(data: &[u8]) -> Vec<Outcome> {
                     }
                 };
                 match (&out, fatal) {
-                    (Outcome::Fatal(why), Some(want)) => assert_eq!(*why, want),
-                    (Outcome::Fatal(_), None) | (_, Some(_)) => panic!("{fatal:?}: {out:?}"),
+                    (AudioVerdict::Fatal(why), Some(want)) => assert_eq!(*why, want),
+                    (AudioVerdict::Fatal(_), None) | (_, Some(_)) => panic!("{fatal:?}: {out:?}"),
                     _ => {}
                 }
-                if let Outcome::Forward(f) = &out {
+                if let AudioVerdict::Forward(f) = &out {
                     assert!(enabled && can && epoch && wish, "forwarded while off");
                     let a = Audio::decode(f).expect("a forwarded body must decode");
                     assert_eq!(f[AUDIO_HEADER - 1] & !FLAG_FIRST, 0, "reserved flag bits");

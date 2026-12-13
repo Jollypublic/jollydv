@@ -115,7 +115,7 @@ fn bad_name_too_large_and_busy_are_cancelled_without_a_partial() {
     let h = Home::new("refuse");
     let mut i = h.inbox();
     i.on_jdvd(&offer(1, "../x", 5));
-    i.on_jdvd(&offer(3, "big.bin", MAX_FILE + 1));
+    i.on_jdvd(&offer(3, "big.bin", MAX_FILE_BYTES + 1));
     let want = [(1, file::BAD_NAME.into()), (3, file::TOO_LARGE.into())];
     assert_eq!(cancelled(&drain(&mut i)), want);
     assert_eq!(h.partials(), 0);
@@ -269,7 +269,7 @@ fn ended(i: &mut UploadReceiver<Fake>, reason: &str) {
 
 #[test]
 fn chunks_are_written_at_once_hashed_and_acknowledged_every_256_kib() {
-    let size = 3 * ACK_EVERY + 100;
+    let size = 3 * ACK_EVERY_BYTES + 100;
     let mut i = upload(size);
     let data: Vec<u8> = (0..size).map(|n| (n % 251) as u8).collect();
     let mut got = Vec::new();
@@ -280,7 +280,10 @@ fn chunks_are_written_at_once_hashed_and_acknowledged_every_256_kib() {
         assert_eq!(fake(&i).wrote.get(), at, "written at once, never buffered");
         got.extend(acks(&drain(&mut i)));
     }
-    assert_eq!(got, [ACK_EVERY, 2 * ACK_EVERY, 3 * ACK_EVERY]);
+    assert_eq!(
+        got,
+        [ACK_EVERY_BYTES, 2 * ACK_EVERY_BYTES, 3 * ACK_EVERY_BYTES]
+    );
     let u = i.current.as_ref().unwrap();
     assert_eq!(u.written, size, "the short last chunk is taken");
     assert_eq!(u.hash.clone().finalize(), Sha256::digest(&data));

@@ -306,7 +306,7 @@ fn list_skips_links_fifos_dirs_bad_names_and_over_cap() {
     std::fs::create_dir(d.join("sub")).unwrap();
     mkfile(&h, ".hidden", b"x");
     let big = std::fs::File::create(d.join("big")).unwrap();
-    big.set_len(MAX_FILE + 1).unwrap();
+    big.set_len(MAX_FILE_BYTES + 1).unwrap();
     let l = s.list().unwrap();
     assert_eq!(names(&l), vec!["ok.txt"]);
     assert_eq!(l[0].size, 3);

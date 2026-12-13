@@ -43,7 +43,7 @@ fn offer(size: u64) -> FileOffer {
 /// An over-cap offer must decode so jdvd can cancel it `too_large`.
 #[test]
 fn over_cap_offer_decodes() {
-    let o = offer(MAX_FILE + 1);
+    let o = offer(MAX_FILE_BYTES + 1);
     assert_eq!(FileOffer::decode(&o.encode()), Ok(o));
 }
 
@@ -113,9 +113,9 @@ fn name_length_is_checked() {
     let mut o = offer(5);
     o.name = String::new();
     assert_eq!(FileOffer::decode(&o.encode()), Err(DecodeError::Schema));
-    o.name = "a".repeat(MAX_NAME + 1);
+    o.name = "a".repeat(MAX_FILE_NAME_BYTES + 1);
     assert_eq!(FileOffer::decode(&o.encode()), Err(DecodeError::Schema));
-    o.name = "a".repeat(MAX_NAME);
+    o.name = "a".repeat(MAX_FILE_NAME_BYTES);
     assert!(FileOffer::decode(&o.encode()).is_ok());
 }
 
@@ -365,9 +365,9 @@ fn done_lengths_are_checked() {
     d.sha256 = Bstr(vec![7; 32]);
     d.name = Some(String::new());
     assert_eq!(FileDone::decode(&d.encode()), Err(DecodeError::Schema));
-    d.name = Some("a".repeat(MAX_NAME + 1));
+    d.name = Some("a".repeat(MAX_FILE_NAME_BYTES + 1));
     assert_eq!(FileDone::decode(&d.encode()), Err(DecodeError::Schema));
-    d.name = Some("a".repeat(MAX_NAME));
+    d.name = Some("a".repeat(MAX_FILE_NAME_BYTES));
     assert!(FileDone::decode(&d.encode()).is_ok());
     d.name = None;
     assert_eq!(FileDone::decode(&d.encode()), Ok(d.clone()));

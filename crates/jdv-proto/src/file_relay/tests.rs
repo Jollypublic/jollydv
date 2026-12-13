@@ -263,10 +263,10 @@ fn small_and_large_advancing_acks_reported_apart() {
     let t0 = Instant::now();
     let mut t = accepted(64 * C, t0);
     send_full(&mut t, WINDOW / C, t0);
-    let every = ACK_EVERY / C;
-    // Less than ACK_EVERY and short of the bytes sent: counted by the rate cap.
+    let every = ACK_EVERY_BYTES / C;
+    // Less than ACK_EVERY_BYTES and short of the bytes sent: counted by the rate cap.
     assert_eq!(ack(&mut t, C, t0), FORWARD);
-    // Exactly ACK_EVERY more.
+    // Exactly ACK_EVERY_BYTES more.
     assert_eq!(
         ack(&mut t, C + every * C, t0),
         Verdict::Forward { full_ack: true }
@@ -313,7 +313,7 @@ fn cancel_from_the_sender_ends_it() {
     assert_eq!(t.from_sender(Msg::Chunk(&next), t0), Verdict::Ignore);
     assert_eq!(ack(&mut t, C, t0), Verdict::Ignore);
     // An ended transfer never stalls.
-    assert!(!t.stalled(at(t0, STALL_SECS * 2)));
+    assert!(!t.stalled(at(t0, STALL_S * 2)));
 }
 
 #[test]
@@ -337,7 +337,7 @@ fn unknown_reason_reads_as_cancelled() {
 fn stalls_after_sixty_seconds_without_a_message() {
     let t0 = Instant::now();
     let mut t = accepted(4 * C, t0);
-    assert_eq!(STALL_SECS, 60);
+    assert_eq!(STALL_S, 60);
     assert!(!t.stalled(at(t0, 59)));
     assert!(t.stalled(at(t0, 60)));
     // Any message for the transfer restarts the count; one for another id doesn't.
@@ -386,7 +386,7 @@ fn upload_to_done() {
     let r = done(ID, 7, Some("report (1).txt"));
     assert_eq!(t.from_receiver(Msg::Done(&r), at(t0, 1)), Verdict::Done);
     assert_eq!(t.ended(), Some(DONE));
-    assert!(!t.stalled(at(t0, STALL_SECS * 2)));
+    assert!(!t.stalled(at(t0, STALL_S * 2)));
     // Nothing more for it: a second receipt, or a late cancel.
     assert_eq!(t.from_receiver(Msg::Done(&r), t0), Verdict::Ignore);
     let c = cancel(IO);
@@ -770,8 +770,8 @@ fn relay_refused_name_is_bad_name_and_never_forwarded() {
 #[test]
 fn relay_offer_over_max_file_is_too_large() {
     let mut r = relay();
-    refused(&mut r, &offer(ID, "a.txt", MAX_FILE + 1), TOO_LARGE);
-    let at_cap = offer(ID, "a.txt", MAX_FILE);
+    refused(&mut r, &offer(ID, "a.txt", MAX_FILE_BYTES + 1), TOO_LARGE);
+    let at_cap = offer(ID, "a.txt", MAX_FILE_BYTES);
     let out = cl(&mut r, FILE_OFFER, &at_cap, Instant::now());
     assert_eq!(out, [Action::ToAgent(FILE_OFFER, at_cap.encode())]);
 }
@@ -921,10 +921,10 @@ fn relay_bad_agent_offers_are_dropped_with_one_summary_a_minute() {
     let early = offer(DL, "notes.md", 1).encode();
     let out = r.from_agent(FILE_OFFER, &early, t0, false);
     assert_eq!(out, [Action::Ignored, line(1)]);
-    // A refused name, over MAX_FILE, a live id again: dropped, counted, no line within the minute.
+    // A refused name, over MAX_FILE_BYTES, a live id again: dropped, counted, no line within the minute.
     for o in [
         offer(DL, "../x", 1),
-        offer(DL, "a.txt", MAX_FILE + 1),
+        offer(DL, "a.txt", MAX_FILE_BYTES + 1),
         offer(2, "b.txt", 1),
     ] {
         assert_eq!(ag(&mut r, FILE_OFFER, &o, at(t0, 30)), IGN);
@@ -1324,17 +1324,17 @@ fn relay_agent_cap_drops_other_messages_over_200_a_second() {
 fn relay_agent_cap_skips_full_acks() {
     let t0 = Instant::now();
     // 300 full acks of an upload in one second all reach the client.
-    let mut r = uploading(300 * ACK_EVERY, t0);
+    let mut r = uploading(300 * ACK_EVERY_BYTES, t0);
     for k in 1..=300 {
-        for i in 0..ACK_EVERY / C {
+        for i in 0..ACK_EVERY_BYTES / C {
             cl(
                 &mut r,
                 FILE_CHUNK,
-                &chunk((k - 1) * ACK_EVERY + i * C, CHUNK),
+                &chunk((k - 1) * ACK_EVERY_BYTES + i * C, CHUNK),
                 t0,
             );
         }
-        let a = accept(Some(k * ACK_EVERY));
+        let a = accept(Some(k * ACK_EVERY_BYTES));
         let out = ag(&mut r, FILE_ACCEPT, &a, t0);
         assert_eq!(out, [Action::ToClient(FILE_ACCEPT, a.encode())]);
     }
@@ -1432,7 +1432,7 @@ fn relay_mixed_refusals_count_together() {
     cl(&mut r, FILE_OFFER, &offer(ID, "a.txt", 1), t0);
     let mixed = [
         (offer(5, "../x", 1), BAD_NAME),
-        (offer(5, "a.txt", MAX_FILE + 1), TOO_LARGE),
+        (offer(5, "a.txt", MAX_FILE_BYTES + 1), TOO_LARGE),
         (offer(5, "b.txt", 1), BUSY),
     ];
     for k in 0..12 {
@@ -1710,7 +1710,7 @@ fn relay_quota_moved_to_the_next_relay_keeps_its_count() {
 #[test]
 fn relay_offer_past_the_held_bytes_is_quota() {
     let t0 = Instant::now();
-    let mut r = quota_relay(16, MAX_FILE, t0);
+    let mut r = quota_relay(16, MAX_FILE_BYTES, t0);
     refused_at(&mut r, &offer(ID, "a.txt", 1), QUOTA, t0, true);
     assert_eq!((r.quota.held(), r.quota.bytes()), (16, QUOTA_BYTES));
     let empty = offer(ID, "a.txt", 0);
@@ -1725,7 +1725,7 @@ fn relay_accept_over_the_quota_is_cancelled_both_ways_and_withdrawn() {
     // Full by count, and full by bytes.
     for mut r in [
         quota_relay(QUOTA_TRANSFERS, 0, t0),
-        quota_relay(16, MAX_FILE, t0),
+        quota_relay(16, MAX_FILE_BYTES, t0),
     ] {
         let held = r.quota.held();
         offered(&mut r, DL, t0);
@@ -1890,7 +1890,7 @@ mod bounds {
         let id = || 0u64..8;
         let off = || (0u64..5).prop_map(|k| k * C);
         let name = prop::sample::select(vec!["a.txt", "b.md", "../x", "con.txt"]);
-        let size = prop::sample::select(vec![0, 1, C + 1, 4 * C, MAX_FILE + 1]);
+        let size = prop::sample::select(vec![0, 1, C + 1, 4 * C, MAX_FILE_BYTES + 1]);
         let len = prop::sample::select(vec![1usize, 7, CHUNK]);
         let why = prop::sample::select(vec![CANCELLED, BUSY, GONE, "other"]);
         prop_oneof![

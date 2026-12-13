@@ -16,13 +16,9 @@ use crate::closed_map::{Fields, V, encode, field, t};
 
 /// The longest name `unlock` carries, in bytes.
 pub const MAX_ACCOUNT_NAME_BYTES: usize = 256;
-// The old name, kept for its users.
-pub use self::MAX_ACCOUNT_NAME_BYTES as MAX_NAME;
 
 /// Why a control-socket message was refused: each message is a closed map, so the closed map's refusals.
 pub use crate::closed_map::ClosedMapError as ControlSocketError;
-// The old name, kept for its users.
-pub use crate::closed_map::ClosedMapError as CtlError;
 
 /// A request from the CLI to jdvd.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,7 +315,7 @@ mod tests {
     fn refuses_bad_shapes() {
         let req = |s| Request::decode(&hex(s)).err();
         let resp = |b: &[u8]| Response::decode(b).err();
-        let shape = Some(CtlError::Shape);
+        let shape = Some(ControlSocketError::Shape);
         // Not a map; unknown op; missing op; op not text; extra key; missing id; id not text;
         // a non-text key.
         assert_eq!(req("01"), shape);
@@ -370,7 +366,7 @@ mod tests {
         }
         // No name; a name that isn't text; an extra key, in the request and in the answer.
         let req = |s| Request::decode(&hex(s)).err();
-        let shape = Some(CtlError::Shape);
+        let shape = Some(ControlSocketError::Shape);
         assert_eq!(req("a1 62 6f 70 66 75 6e 6c 6f 63 6b"), shape);
         assert_eq!(
             req("a2 62 6f 70 66 75 6e 6c 6f 63 6b 64 6e 61 6d 65 01"),
@@ -389,8 +385,14 @@ mod tests {
             ("a2 62 6f 70 61 78 62 6f 70 61 78", CborError::DuplicateKey),
             ("a1 62 6f 70 66 73 74 61 74 75 73 00", CborError::Trailing),
         ] {
-            assert_eq!(Request::decode(&hex(v)), Err(CtlError::Profile(e)));
-            assert_eq!(Response::decode(&hex(v)), Err(CtlError::Profile(e)));
+            assert_eq!(
+                Request::decode(&hex(v)),
+                Err(ControlSocketError::Profile(e))
+            );
+            assert_eq!(
+                Response::decode(&hex(v)),
+                Err(ControlSocketError::Profile(e))
+            );
         }
     }
 

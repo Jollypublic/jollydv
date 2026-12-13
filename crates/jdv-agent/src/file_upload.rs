@@ -7,8 +7,8 @@ use std::io;
 
 use jdv_proto::control::{Bstr, Control};
 use jdv_proto::file::{
-    self, ACK_EVERY, CHUNK, FileAccept, FileCancel, FileChunk, FileDone, FileOffer, MAX_FILE,
-    WINDOW,
+    self, ACK_EVERY_BYTES, CHUNK, FileAccept, FileCancel, FileChunk, FileDone, FileOffer,
+    MAX_FILE_BYTES, WINDOW,
 };
 use jdv_proto::file_name;
 use sha2::{Digest, Sha256};
@@ -139,7 +139,7 @@ impl<S: FileStore> UploadReceiver<S> {
     fn offer(&mut self, o: FileOffer) {
         let reason = if file_name::check(&o.name).is_err() {
             file::BAD_NAME
-        } else if o.size > MAX_FILE {
+        } else if o.size > MAX_FILE_BYTES {
             file::TOO_LARGE
         } else if self.current.is_some() {
             file::BUSY
@@ -197,7 +197,7 @@ impl<S: FileStore> UploadReceiver<S> {
         };
         let data = &c.data.0;
         let len = data.len() as u64;
-        let end = u.written + len; // written ≤ size ≤ MAX_FILE and len ≤ CHUNK: no overflow
+        let end = u.written + len; // written ≤ size ≤ MAX_FILE_BYTES and len ≤ CHUNK: no overflow
         let in_order = c.id == u.id && c.offset == u.written;
         let sized = len == CHUNK as u64 || (len >= 1 && end == u.size);
         if !(in_order && sized && end <= u.size && end <= u.acked + WINDOW) {
@@ -210,7 +210,7 @@ impl<S: FileStore> UploadReceiver<S> {
         }
         u.hash.update(data);
         u.written = end;
-        if end - u.acked >= ACK_EVERY {
+        if end - u.acked >= ACK_EVERY_BYTES {
             u.acked = end;
             let a = FileAccept {
                 id: u.id,
