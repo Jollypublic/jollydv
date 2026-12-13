@@ -2,7 +2,7 @@
 //!
 //! The `Policy` seam, its [`FakePolicy`] and the decisions on what the calls give build on every target, with no OS
 //! call; only `Win32Policy` is `cfg(windows)`.
-//! [`Policy::lockout`] is what `budget_table`'s `set_policy` is fed; [`Policy::account`] and [`Policy::members`] are
+//! [`Policy::lockout`] is what the sign-in's failure budget is fed; [`Policy::account`] and [`Policy::members`] are
 //! the lookups every attach's [`recheck`](crate::membership::recheck) judges. A group is named only by its SID.
 //! Every failure is returned as its code, and the callers treat any one as `lockout_policy::Policy::Unreadable` or refuse
 //! alike: no failure of these calls is singled out.

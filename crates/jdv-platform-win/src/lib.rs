@@ -7,7 +7,7 @@
 //! trait, makes no OS call and builds on every target; its Win32 implementation is
 //! `cfg(windows)`. `launch`, `desktop`, `sas` and `service` make their real calls; `command_line`, the
 //! launch's command-line quoting, `console_tracker`, `supervisor`, `leave`, `launch_plan`, `follower`, `account_name`,
-//! `membership`, `lockout_policy` and `budget_table` build everywhere. `console_query`, the console session query and the shared clock,
+//! `membership` and `lockout_policy` build everywhere. `console_query`, the console session query and the shared clock,
 //! builds everywhere with its fakes; only its `Win32Console` and `Win32Clock` are `cfg(windows)`.
 //! `sas_plan`, the attention-sequence plan, builds everywhere with no OS call.
 //! `display_plan`, the display decision, builds everywhere with no OS call too.
@@ -39,7 +39,6 @@
 
 pub mod account_name;
 pub mod audio_probe;
-pub mod budget_table;
 pub mod clipboard;
 pub mod clipboard_gate;
 pub mod clipboard_text;

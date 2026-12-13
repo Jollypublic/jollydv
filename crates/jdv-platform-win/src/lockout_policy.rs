@@ -2,7 +2,7 @@
 //!
 //! No OS call and no clock: every time is the caller's `now`. [`Counter`] turns the host's lockout policy, read
 //! with `NetUserModalsGet` (level 3) by the caller, into the budget for one account; [`Count`] is one key's
-//! failures and reservations, which `budget_table` holds. A key's count clears only after a whole window with no
+//! failures and reservations. A key's count clears only after a whole window with no
 //! failure for it, and a success changes nothing.
 
 use std::time::{Duration, Instant};
