@@ -1,5 +1,5 @@
 //! The probe's checks in order, from the identity to `sas`, each judged and printed as a `PROBE` line, then the
-//! summary. They run over a [`Probe`]: `probe::Win32` on Windows, in the tests a fake or
+//! summary. They run over a [`Probe`]: `probe::Win32Probe` on Windows, in the tests a fake or
 //! [`Unsupported`]. Under `--audio`, the audio lines run instead, over an [`AudioProbe`] ([`audio`]).
 
 use crate::Args;
@@ -906,12 +906,12 @@ fn yes(flag: bool) -> &'static str {
 /// The probe without its Win32 calls: every check fails as unsupported, naming the first call it would make.
 #[cfg_attr(
     all(windows, not(test)),
-    expect(dead_code, reason = "main runs probe::Win32")
+    expect(dead_code, reason = "main runs probe::Win32Probe")
 )]
 pub struct Unsupported;
 
 #[rustfmt::skip]
-#[cfg_attr(all(windows, not(test)), expect(dead_code, reason = "main runs probe::Win32"))]
+#[cfg_attr(all(windows, not(test)), expect(dead_code, reason = "main runs probe::Win32Probe"))]
 fn unsupported<T>(call: &'static str) -> Result<T, Failure> { Err(Failure { call, code: Code::Unsupported }) }
 
 #[rustfmt::skip] // a table: one check, one call

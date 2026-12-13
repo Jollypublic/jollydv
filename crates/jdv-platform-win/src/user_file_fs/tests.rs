@@ -24,16 +24,16 @@ fn temp(name: &str) -> Temp {
 }
 
 /// Runs `f` as the runner's own user, with `jdv-files` under `dir`.
-fn with<T>(dir: &Path, f: impl FnOnce(&mut Win32<OwnProcess>) -> T) -> T {
+fn with<T>(dir: &Path, f: impl FnOnce(&mut Win32UserFs<OwnProcess>) -> T) -> T {
     let _lock = TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
     let base = Some(dir.to_path_buf());
-    f(&mut Win32 {
+    f(&mut Win32UserFs {
         source: OwnProcess,
         base,
     })
 }
 
-fn opened(s: &mut Win32<OwnProcess>) -> (FsGuard, Handle, Handle) {
+fn opened(s: &mut Win32UserFs<OwnProcess>) -> (FsGuard, Handle, Handle) {
     let token = s.token().expect("a token");
     let g = s.impersonate(&token).expect("impersonation");
     let folder = s.open_folder(&g).expect("the folder");

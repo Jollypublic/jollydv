@@ -393,7 +393,7 @@ type H = &'static str;
 /// method's name (a write with its length, a rename with its target), and panics on a file call whose guard is not
 /// its own live one.
 #[derive(Debug, Default)]
-pub struct Fake {
+pub struct FakeUserFs {
     /// A call whose record starts with one of these names fails with its code.
     pub fails: Vec<(&'static str, u32)>,
     /// The handles that are reparse points.
@@ -412,7 +412,9 @@ pub struct Fake {
     live: Rc<Cell<bool>>,
 }
 
-impl Fake {
+pub use FakeUserFs as Fake;
+
+impl FakeUserFs {
     /// Whether a guard is alive now.
     pub fn impersonating(&self) -> bool {
         self.live.get()
@@ -427,7 +429,7 @@ impl Fake {
     }
 }
 
-impl UserFs for Fake {
+impl UserFs for FakeUserFs {
     type Token = ();
     type Guard = FakeGuard;
     type Handle = H;

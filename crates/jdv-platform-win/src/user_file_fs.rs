@@ -1,15 +1,14 @@
 //! File calls under the guard.
 //!
-//! [`Win32`] is [`UserFs`] with [`crate::userfile`]'s guard. The folders are opened without following a reparse point
-//! or sharing deletion, so neither can be renamed or deleted; an empty one can still become a mount point in place,
-//! so nothing after `jdv-files` is reached by path (issue #1559). `.partial` and the partial are opened by
-//! `NtCreateFile` relative to their held parent, the rename (`NtSetInformationFile`) names the held folder as its
-//! root, and the free bytes
-//! are the held folder's volume's. The partial is new and unshared, and renamed and removed
-//! on its own handle (issue #1524), so the file stored is the one written. 183 and 80 mean the name is taken.
-//! The folder is listed on its held handle too (`NtQueryDirectoryFile`), and a download's file is opened relative
-//! to it, the reparse point itself if it is one, shared for reading and deletion but not for writing. A listed
-//! name's size and kind are read on an open that asks for no data and shares everything.
+//! [`Win32UserFs`] is [`UserFs`] with [`crate::userfile`]'s guard. The folders are opened without following a reparse
+//! point or sharing deletion, so neither can be renamed or deleted; an empty one can still become a mount point in
+//! place, so nothing after `jdv-files` is reached by path (issue #1559). `.partial` and the partial are opened by
+//! `NtCreateFile` relative to their held parent, the rename (`NtSetInformationFile`) names the held folder as its root,
+//! and the free bytes are the held folder's volume's. The partial is new and unshared, and renamed and removed on its
+//! own handle (issue #1524), so the file stored is the one written. 183 and 80 mean the name is taken. The folder is
+//! listed on its held handle too (`NtQueryDirectoryFile`), and a download's file is opened relative to it, the reparse
+//! point itself if it is one, shared for reading and deletion but not for writing. A listed name's size and kind are
+//! read on an open that asks for no data and shares everything.
 #![cfg(windows)]
 
 use std::ffi::c_void;
@@ -51,10 +50,12 @@ use crate::userfile::{Guard, Token, TokenSource, code, impersonate, profile_code
 use crate::userfile_plan::{Entry, RenameError, Renamed, Stat, UserFs, entries};
 
 /// The files of the user `source` gives: `jdv-files` under `base`, which is the token's profile when `None`.
-pub struct Win32<S> {
+pub struct Win32UserFs<S> {
     pub source: S,
     pub base: Option<PathBuf>,
 }
+
+pub use Win32UserFs as Win32;
 
 /// The impersonation guard, with the directory `jdv-files` goes in, resolved with the same token.
 pub struct FsGuard {
@@ -223,7 +224,7 @@ fn space(h: &Handle) -> Result<(u64, u64), u32> {
     ))
 }
 
-impl<S: TokenSource<Token = Token>> UserFs for Win32<S> {
+impl<S: TokenSource<Token = Token>> UserFs for Win32UserFs<S> {
     type Token = Token;
     type Guard = FsGuard;
     type Handle = Handle;
@@ -407,7 +408,7 @@ impl<S: TokenSource<Token = Token>> UserFs for Win32<S> {
 /// Makes the empty directory `dir` a mount point (a junction) to `target`, an absolute path with no `\\?\` prefix,
 /// as any user can: `FSCTL_SET_REPARSE_POINT` on a handle that does not follow a reparse point at `dir`, and no
 /// shell, so no part of either path is read as a command. The selftest plants one this way while
-/// impersonating the console's user. `dir` is opened shared, so this works on a folder [`Win32`] holds too
+/// impersonating the console's user. `dir` is opened shared, so this works on a folder [`Win32UserFs`] holds too
 /// (issue #1559).
 pub fn mount_point(dir: &Path, target: &Path) -> Fallible {
     let substitute: Vec<u16> = r"\??\"

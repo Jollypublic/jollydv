@@ -3,7 +3,7 @@
 //!
 //! The arguments, the line grammar (`report`), the checks (`run`) and the relaunch (`relaunch`).
 //! Off Windows a valid command prints a `platform` FAIL and the summary and exits 2; on
-//! Windows it runs the checks or the relaunch with `probe::Win32` and the Win32 spawner.
+//! Windows it runs the checks or the relaunch with `probe::Win32Probe` and the Win32 spawner.
 #![forbid(unsafe_code)]
 
 mod keys;
@@ -374,10 +374,10 @@ fn probe_main(args: &[String], out: &mut dyn Write) -> io::Result<u8> {
 /// lines to its write pipe instead, and handles it can't take are a usage error.
 #[cfg(windows)]
 fn windows(args: &Args, out: &mut dyn Write) -> io::Result<u8> {
-    let mut probe = jdv_platform_win::probe::Win32::new();
+    let mut probe = jdv_platform_win::probe::Win32Probe::new();
     let sound = &mut jdv_platform_win::audio_probe::Win32AudioProbe;
     let Args::Child { read, write, .. } = *args else {
-        let spawner = &mut relaunch::win32::Win32;
+        let spawner = &mut relaunch::win32::Win32Spawner;
         let summary = relaunch::parent(&mut probe, sound, spawner, args, &nonce(), out);
         return Ok(summary.exit_code());
     };

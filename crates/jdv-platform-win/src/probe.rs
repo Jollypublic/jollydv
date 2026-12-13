@@ -41,7 +41,7 @@ pub use damage::Window;
 #[cfg(windows)]
 pub use input_test::{KeyReader, KeyWindow, cursor};
 #[cfg(windows)]
-pub use session::Win32;
+pub use session::{Win32Probe, Win32Probe as Win32};
 
 /// A failed call: the function's name and what it returned.
 ///
