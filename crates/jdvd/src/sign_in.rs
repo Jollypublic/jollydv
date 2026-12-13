@@ -23,7 +23,7 @@ use crate::failure_budget::hashed_buckets::{HashedBuckets, Refusal};
 use crate::platform::Pam;
 #[cfg(unix)]
 pub use crate::platform::account_of;
-use crate::ratelimit::{Limiter, Login, Outcome, Ticket};
+use crate::sign_in_rate_limit::{Login, Outcome, SignInRateLimit, Ticket};
 use crate::tokens::Tokens;
 use crate::trusted_source::Trusted;
 
@@ -95,7 +95,7 @@ pub(crate) fn one(h: &HeaderMap, name: HeaderName) -> Option<&str> {
 }
 
 /// A limiter ticket, finished with its outcome on drop: abandoned unless one was set.
-pub(crate) struct Held(Arc<Mutex<Limiter>>, Option<Ticket>, Outcome);
+pub(crate) struct Held(Arc<Mutex<SignInRateLimit>>, Option<Ticket>, Outcome);
 
 impl Held {
     /// Finishes the ticket as a success or a failure.
@@ -138,7 +138,7 @@ pub fn allow_list(groups: Option<Vec<String>>) -> Allowed {
 /// The limiter is shared with the connection limits of the listener.
 pub struct Router {
     pub pam: Pam,
-    pub limiter: Arc<Mutex<Limiter>>,
+    pub limiter: Arc<Mutex<SignInRateLimit>>,
     pub tokens: Arc<Mutex<Tokens>>,
     /// `--trusted-source`: the addresses exempt from the per-source limits.
     pub trusted: Trusted,
@@ -337,8 +337,14 @@ impl Router {
     }
 }
 
-/// A refused sign-in's audit line, when one is due ([`Limiter::refusal_line`]), after the count of those held back.
-pub(crate) fn log_refused(limiter: &Mutex<Limiter>, peer: IpAddr, retry_after_s: u64, user: &str) {
+/// A refused sign-in's audit line, when one is due ([`SignInRateLimit::refusal_line`]), after the count of those held
+/// back.
+pub(crate) fn log_refused(
+    limiter: &Mutex<SignInRateLimit>,
+    peer: IpAddr,
+    retry_after_s: u64,
+    user: &str,
+) {
     let Some(held) = lock(limiter).refusal_line(now()) else {
         return;
     };

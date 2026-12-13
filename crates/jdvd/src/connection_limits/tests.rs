@@ -2,11 +2,11 @@ use super::*;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 // Synthetic sources from small numbers, never a real address.
-fn src(n: u32) -> Source {
-    Source::from(IpAddr::V4(Ipv4Addr::from(n)))
+fn src(n: u32) -> SourceNet {
+    SourceNet::from(IpAddr::V4(Ipv4Addr::from(n)))
 }
-fn v6(a: u16, b: u16, c: u16, d: u16) -> Source {
-    Source::from(IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 1)))
+fn v6(a: u16, b: u16, c: u16, d: u16) -> SourceNet {
+    SourceNet::from(IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 1)))
 }
 fn at(t0: Instant, s: u64) -> Instant {
     t0 + Duration::from_secs(s)
@@ -18,8 +18,8 @@ fn id(a: Admit) -> u64 {
     }
 }
 /// Eight sources holding eight each, oldest first as (source, id).
-fn full() -> (Limits, Vec<(u32, u64)>) {
-    let mut l = Limits::default();
+fn full() -> (ConnectionLimits, Vec<(u32, u64)>) {
+    let mut l = ConnectionLimits::default();
     let mut ids = vec![];
     for s in 1..=8 {
         for _ in 0..8 {
@@ -31,7 +31,7 @@ fn full() -> (Limits, Vec<(u32, u64)>) {
 
 #[test]
 fn per_source_cap_is_eight() {
-    let mut l = Limits::default();
+    let mut l = ConnectionLimits::default();
     for _ in 0..8 {
         id(l.admit(src(1), false));
     }
@@ -45,8 +45,8 @@ fn ipv6_counts_per_48_and_mapped_ipv4_as_ipv4() {
     assert_eq!(v6(1, 2, 3, 4), v6(1, 2, 3, 0xffff));
     assert_ne!(v6(1, 2, 3, 4), v6(1, 2, 4, 4));
     let mapped = Ipv4Addr::from(7u32).to_ipv6_mapped();
-    assert_eq!(Source::from(IpAddr::V6(mapped)), src(7));
-    let mut l = Limits::default();
+    assert_eq!(SourceNet::from(IpAddr::V6(mapped)), src(7));
+    let mut l = ConnectionLimits::default();
     for d in 0..8 {
         id(l.admit(v6(1, 2, 3, d), false));
     }
@@ -77,7 +77,7 @@ fn total_cap_is_64_and_evicts_the_largest_holders_oldest() {
     );
     assert_eq!(l.count(), 64);
     // One largest holder: source 5 holds two, everyone else one; it loses its oldest (id 4).
-    let mut l = Limits::default();
+    let mut l = ConnectionLimits::default();
     for s in 1..=32 {
         id(l.admit(src(s), false));
     }
@@ -106,7 +106,7 @@ fn total_cap_is_64_and_evicts_the_largest_holders_oldest() {
 
 #[test]
 fn a_full_cap_refuses_a_source_as_large_as_the_largest() {
-    let mut l = Limits::default();
+    let mut l = ConnectionLimits::default();
     for s in 1..=32 {
         id(l.admit(src(s), false));
         id(l.admit(src(s), false));
@@ -119,9 +119,9 @@ fn a_full_cap_refuses_a_source_as_large_as_the_largest() {
 }
 
 /// A table built with a trusted set that isn't empty.
-fn wide() -> Limits {
+fn wide() -> ConnectionLimits {
     let range = format!("{}/24", Ipv4Addr::new(192, 0, 2, 0));
-    Limits::new(&Trusted::parse([range]).unwrap())
+    ConnectionLimits::new(&Trusted::parse([range]).unwrap())
 }
 fn evicted(a: Admit) -> Option<u64> {
     match a {
@@ -129,7 +129,7 @@ fn evicted(a: Admit) -> Option<u64> {
         Admit::Refused => panic!("refused"),
     }
 }
-fn holds(l: &Limits, ids: &[u64]) -> bool {
+fn holds(l: &ConnectionLimits, ids: &[u64]) -> bool {
     ids.iter().all(|i| l.conns.iter().any(|c| c.0 == *i))
 }
 
@@ -149,7 +149,7 @@ fn a_trusted_source_holds_64_and_another_8() {
 
 #[test]
 fn the_table_holds_256_with_a_trusted_set_and_64_without() {
-    let mut l = Limits::new(&Trusted::default());
+    let mut l = ConnectionLimits::new(&Trusted::default());
     for s in 1..=64 {
         assert_eq!(evicted(l.admit(src(s), false)), None);
     }
@@ -290,7 +290,7 @@ fn a_source_is_near_its_cap_from_half_of_it() {
 
 #[tokio::test(start_paused = true)]
 async fn slot_is_released_on_the_authenticated_signal() {
-    let limits = Arc::new(Mutex::new(Limits::default()));
+    let limits = Arc::new(Mutex::new(ConnectionLimits::default()));
     let mut held = vec![];
     for _ in 0..2 {
         let c = id(lock(&limits).admit(src(1), false));
