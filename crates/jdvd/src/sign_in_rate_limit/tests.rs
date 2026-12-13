@@ -462,7 +462,7 @@ fn quic_map_is_bounded() {
     }
     // Every tier fills, none holds more than its cap, and the other maps hold nothing.
     let map = rl.conns.get(QUIC);
-    assert_eq!(map.held, TIER_CAPS);
+    assert_eq!(map.windows.held(), TIER_CAPS);
     assert_eq!(map.len(), 2560);
     assert_eq!(rl.conns.len(), 2560);
     rl.maybe_prune(at(60));
@@ -498,7 +498,10 @@ fn sixty_four_slash_64s_of_a_slash_48_get_own_keys_and_the_65th_counts_under_the
 fn sixteen_slash_48s_of_64_each_fill_the_slash_64_tier() {
     let (at, mut rl) = (clock(), Limiter::default());
     fill_v6_64s(&mut rl, at(0));
-    assert_eq!(rl.conns.get(TLS).held[Key::V6([0; 8]).tier()], 1024);
+    assert_eq!(
+        rl.conns.get(TLS).windows.held()[Key::V6([0; 8]).tier()],
+        1024
+    );
     assert_eq!(net_counts(&mut rl, TLS), (0, 16));
     for _ in 0..120 {
         rl.check_conn(TLS, v6_in(1, 0), false, at(0)).unwrap();

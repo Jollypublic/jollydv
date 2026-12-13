@@ -39,6 +39,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+use crate::bounded_map::{BoundedMap, Capped};
+
 const WINDOW: Duration = Duration::from_secs(60);
 const DELAY: Duration = Duration::from_secs(2);
 const USER_FAILURES: usize = 5;
@@ -170,6 +172,14 @@ enum Key {
 /// The most keys each tier holds, in the order of [`Key::tier`].
 const TIER_CAPS: [usize; 4] = [1024, 256, 1024, 256];
 
+impl Capped for Key {
+    const CAPS: &'static [usize] = &TIER_CAPS;
+
+    fn class(&self) -> usize {
+        self.tier()
+    }
+}
+
 impl Key {
     fn tier(self) -> usize {
         match self {
@@ -206,9 +216,7 @@ const NET_KEYS: usize = 64;
 /// One per-source map, its tiers capped by [`TIER_CAPS`] and each network by [`NET_KEYS`].
 #[derive(Default)]
 struct SourceMap {
-    windows: HashMap<Key, Window>,
-    /// Keys held per tier.
-    held: [usize; 4],
+    windows: BoundedMap<Key, Window>,
     /// Own keys held per /24 or /48 key, for networks holding any.
     nets: HashMap<Key, usize>,
 }
@@ -219,33 +227,28 @@ impl SourceMap {
     /// every tier it could use is full, and it isn't counted.
     fn window(&mut self, source: Source) -> Option<&mut Window> {
         let [own, net] = keys(source);
-        let room = |k: Key| self.held[k.tier()] < TIER_CAPS[k.tier()];
-        let key = if self.windows.contains_key(&own) {
+        let windows = &self.windows;
+        let key = if windows.contains_key(&own) {
             own
-        } else if self.windows.contains_key(&net) {
+        } else if windows.contains_key(&net) {
             net
-        } else if room(own) && self.nets.get(&net).is_none_or(|&n| n < NET_KEYS) {
+        } else if windows.has_room(&own) && self.nets.get(&net).is_none_or(|&n| n < NET_KEYS) {
             own
-        } else if room(net) {
+        } else if windows.has_room(&net) {
             net
         } else {
             return None;
         };
-        if !self.windows.contains_key(&key) {
-            self.held[key.tier()] += 1;
-            if key == own {
-                *self.nets.entry(net).or_default() += 1;
-            }
+        if key == own && !windows.contains_key(&key) {
+            *self.nets.entry(net).or_default() += 1;
         }
-        Some(self.windows.entry(key).or_default())
+        self.windows.get_or_insert(key)
     }
 
     fn prune(&mut self, now: Instant) {
         self.windows.retain(|_, w| !w.stale(now));
-        self.held = [0; 4];
         self.nets.clear();
         for &k in self.windows.keys() {
-            self.held[k.tier()] += 1;
             if let Some(net) = k.net() {
                 *self.nets.entry(net).or_default() += 1;
             }
@@ -258,14 +261,27 @@ impl SourceMap {
     }
 }
 
-/// The most names the per-user map holds; past that a name counts under one of 256 buckets.
+/// The most names the per-user map holds; past that a name counts under one of [`USER_BUCKETS`] buckets.
 const USER_NAMES: usize = 1024;
+/// The per-user map's buckets: a name's is one byte of its keyed hash.
+const USER_BUCKETS: usize = 256;
 
 /// A per-user map's key: a name, or a bucket of names.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum UserKey {
     Name(String),
     Bucket(u8),
+}
+
+impl Capped for UserKey {
+    const CAPS: &'static [usize] = &[USER_NAMES, USER_BUCKETS];
+
+    fn class(&self) -> usize {
+        match self {
+            UserKey::Name(_) => 0,
+            UserKey::Bucket(_) => 1,
+        }
+    }
 }
 
 /// One per-user key's failures: those in the last minute, and the count since its last success.
@@ -283,12 +299,10 @@ impl UserFailures {
     }
 }
 
-/// The per-user map: at most [`USER_NAMES`] names and 256 buckets.
+/// The per-user map: at most [`USER_NAMES`] names and [`USER_BUCKETS`] buckets.
 #[derive(Default)]
 struct UserMap {
-    windows: HashMap<UserKey, UserFailures>,
-    /// Names held.
-    names: usize,
+    windows: BoundedMap<UserKey, UserFailures>,
     /// Keyed per [`Limiter`], so a peer can't pick the bucket a target's name falls in.
     hasher: RandomState,
 }
@@ -301,19 +315,17 @@ impl UserMap {
         let bucket = UserKey::Bucket(self.hasher.hash_one(name) as u8);
         if self.windows.contains_key(&own) {
             own
-        } else if self.windows.contains_key(&bucket) || self.names >= USER_NAMES {
+        } else if self.windows.contains_key(&bucket) || !self.windows.has_room(&own) {
             bucket
         } else {
             own
         }
     }
 
-    /// Makes `key`'s window if it has none.
+    /// Makes `key`'s window if it has none: [`UserMap::key`] gives only a key that is held or has room.
     fn hold(&mut self, key: &UserKey) {
-        if !self.windows.contains_key(key) {
-            self.names += usize::from(matches!(key, UserKey::Name(_)));
-            self.windows.insert(key.clone(), UserFailures::default());
-        }
+        let held = self.windows.get_or_insert(key.clone());
+        debug_assert!(held.is_some(), "a key with no place");
     }
 
     /// Drops keys with nothing inside the window, but not those a live attempt holds or whose
@@ -322,11 +334,6 @@ impl UserMap {
         self.windows.retain(|k, u| {
             !u.window.stale(now) || u.remembered(now) || live.values().any(|l| l.user == *k)
         });
-        self.names = self
-            .windows
-            .keys()
-            .filter(|k| matches!(k, UserKey::Name(_)))
-            .count();
     }
 
     #[cfg(test)]
@@ -336,7 +343,7 @@ impl UserMap {
 
     #[cfg(test)]
     fn is_empty(&self) -> bool {
-        self.windows.is_empty()
+        self.windows.len() == 0
     }
 }
 
