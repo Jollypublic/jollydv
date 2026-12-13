@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
 use std::time::Duration;
 
-use jdv_capture::Frame;
+use jdv_capture::CapturedFrame;
 use jdv_codec::h264::{check_picture, library_path};
 #[cfg(any(windows, test))]
 use jdv_platform_win::display_plan::Mode;
@@ -203,7 +203,7 @@ fn make_h264<E: ?Sized>(
 struct Even<S>(S, Rc<Cell<(usize, usize)>>);
 
 impl<S: Source> Source for Even<S> {
-    fn capture(&mut self) -> Result<Frame, String> {
+    fn capture(&mut self) -> Result<CapturedFrame, String> {
         let f = crate::crop_even(self.0.capture()?);
         self.1.set((f.width.into(), f.height.into()));
         Ok(f)
@@ -306,7 +306,8 @@ fn start((read, write, lib, mode, selftest): Args) -> Result<(), String> {
         }
         // Started before the loop reads a message, from this thread while it is on `Default`.
         use jdv_platform_win::{desktop, lock};
-        match crate::win_lock::spawn(lock::Win32, desktop::Win32, crate::win_lock::Real) {
+        let clock = crate::win_lock::Win32LockClock;
+        match crate::win_lock::spawn(lock::Win32Locker, desktop::Win32Desktop, clock) {
             Ok(link) => agent.set_lock(link),
             Err(e) => eprintln!("jdv-agent: lock disabled: {e}"),
         }
@@ -328,12 +329,12 @@ fn echo(mut read: impl Read, mut write: impl Write) -> stdio::Result<()> {
 /// (pipes, not every handle: #1727). jdvd judges the values; a failed read is an error.
 #[cfg(windows)]
 fn selftest_line(name: &str, inherited: usize) -> Result<String, String> {
-    use jdv_platform_win::probe::{Probe, Win32};
+    use jdv_platform_win::probe::{Probe, Win32Probe};
     use jdv_platform_win::selftest::{Line, Verdict};
     if name != "handles" {
         return Err(format!("unknown selftest {name:?}"));
     }
-    let id = Win32::new().identity().map_err(|e| e.to_string())?;
+    let id = Win32Probe::new().identity().map_err(|e| e.to_string())?;
     let session = id.session.map_err(|e| e.to_string())?;
     let user = id.token.map_err(|e| e.to_string())?.sid;
     let detail = format!("session={session} user={user} inherited={inherited}");

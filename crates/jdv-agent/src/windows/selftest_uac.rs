@@ -142,18 +142,18 @@ fn uac<D: Desktop, G: Dup>(
 #[cfg(windows)]
 pub(super) fn run(marker: Option<&std::path::Path>) -> Line {
     use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
-    use jdv_platform_win::session_state::{SessionState, Win32};
+    use jdv_platform_win::session_state::{SessionState, Win32SessionState};
     let session = Win32Console.session_of(std::process::id());
     let session = session.map_err(|e| format!("the agent's session: {e}"));
     let query = |s| {
-        Win32
+        Win32SessionState
             .query(s)
             .map_err(|code| format!("the session's state: {code}"))
     };
     let signed_in = session.and_then(query).map(|console| console.signed_in);
     let present = marker.map(|path| move || path.exists());
     let present = present.as_ref().map(|f| f as &dyn Fn() -> bool);
-    let mut c = Check::new(jdv_platform_win::desktop::Win32, None);
+    let mut c = Check::new(jdv_platform_win::desktop::Win32Desktop, None);
     let inj = &mut crate::win_input::win32();
     uac(&mut c, signed_in, inj, present, &std::thread::sleep)
 }
@@ -165,7 +165,7 @@ mod tests {
     use std::io;
     use std::rc::Rc;
 
-    use jdv_capture::dxgi::damage::{Info, RectI32};
+    use jdv_capture::dxgi::damage::{Info, Win32Rect};
     use jdv_capture::dxgi::{Failure, frame::Raw};
     use jdv_platform_win::desktop::Rights;
     use jdv_proto::input::WheelMode;
@@ -235,7 +235,7 @@ mod tests {
     /// A 4 x 2 white frame with an update.
     #[rustfmt::skip]
     fn white() -> Result<Option<Raw>, Failure> {
-        let (info, dirty) = (Info { last_present_time: 1 }, vec![RectI32 { left: 0, top: 0, right: 1, bottom: 1 }]);
+        let (info, dirty) = (Info { last_present_time: 1 }, vec![Win32Rect { left: 0, top: 0, right: 1, bottom: 1 }]);
         Ok(Some(Raw { info, moves: vec![], dirty, width: 4, height: 2, bgra: vec![255; 32], pointer: Default::default() }))
     }
 

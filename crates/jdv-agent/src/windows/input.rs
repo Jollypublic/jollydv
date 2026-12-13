@@ -58,11 +58,12 @@ pub struct WinInput<D, S> {
 
 /// The injector over Win32's desktop and `SendInput`.
 #[cfg(windows)]
-pub fn win32() -> WinInput<jdv_platform_win::desktop::Win32, jdv_input::sendinput::sender::Win32> {
+pub fn win32()
+-> WinInput<jdv_platform_win::desktop::Win32Desktop, jdv_input::sendinput::sender::Win32Sender> {
     use jdv_input::sendinput::sender;
     WinInput::new(
-        jdv_platform_win::desktop::Win32,
-        sender::Win32,
+        jdv_platform_win::desktop::Win32Desktop,
+        sender::Win32Sender,
         sender::screen,
         crate::io::monotonic_us,
     )

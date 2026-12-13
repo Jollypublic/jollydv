@@ -1,17 +1,18 @@
-use jdv_platform_win::userfile_plan::{Entry, Fake, FakeGuard, Renamed, Stat};
+use jdv_platform_win::user_file_plan::{Entry, FakeGuard, FakeUserFs, Renamed, Stat};
 use jdv_proto::control::Control;
 use jdv_proto::file::{self, FileCancel, FileOffer};
-use jdv_proto::local::{self, Dir};
+use jdv_proto::local_channel::LocalDirection;
+use jdv_proto::testing::local_type;
 
 use super::*;
 use crate::files::{FILE_ACCEPT, FILE_CANCEL, FILE_OFFER, Inbox};
 use crate::io::Message;
 
-type H = <Fake as UserFs>::Handle;
+type H = <FakeUserFs as UserFs>::Handle;
 
 /// The platform's fake, with handles that panic when closed after the revert, and
 /// by how much each file has grown since its directory record was written (#1803).
-struct Pinned(Fake, Rc<Cell<bool>>, u64);
+struct Pinned(FakeUserFs, Rc<Cell<bool>>, u64);
 struct Guard(FakeGuard, Rc<Cell<bool>>);
 struct Handle(H, Rc<Cell<bool>>);
 
@@ -100,8 +101,8 @@ const GIB: u64 = 1 << 30;
 
 /// A store whose folder holds `a.txt` of 3 bytes on a roomy volume, after `set`, and the
 /// switch that moves the console away from this agent's session, as a sign-out does.
-fn with(set: impl FnOnce(&mut Fake)) -> (WinStore<Pinned>, Rc<Cell<bool>>) {
-    let (mut fake, here) = (Fake::default(), Rc::new(Cell::new(true)));
+fn with(set: impl FnOnce(&mut FakeUserFs)) -> (WinStore<Pinned>, Rc<Cell<bool>>) {
+    let (mut fake, here) = (FakeUserFs::default(), Rc::new(Cell::new(true)));
     fake.free = u64::MAX / 2;
     let (name, size, attributes) = ("a.txt".into(), 3, 0x20);
     let entry = Entry {
@@ -139,8 +140,7 @@ fn offered(s: &WinStore<Pinned>) -> Inbox<WinStore<Pinned>> {
 }
 
 fn deliver(inbox: &mut Inbox<WinStore<Pinned>>, id: u16, body: Vec<u8>) {
-    let types = local::table(Dir::JdvdToAgent);
-    let ty = types.iter().find(|t| t.id == id).expect("the type");
+    let ty = local_type(LocalDirection::JdvdToAgent, id);
     inbox.on_jdvd(&Message { ty, body });
 }
 

@@ -23,7 +23,7 @@ use crate::storage::{CommitError, Listed, ReadError};
 /// The Windows agent's storage: the files of the user on the console.
 #[cfg(windows)]
 pub type Storage =
-    WinStore<jdv_platform_win::userfile_fs::Win32<jdv_platform_win::userfile::Console>>;
+    WinStore<jdv_platform_win::user_file_fs::Win32UserFs<jdv_platform_win::user_file::Console>>;
 
 #[cfg(windows)]
 impl Storage {
@@ -38,8 +38,8 @@ impl Storage {
         use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
         let own = Win32Console.session_of(std::process::id()).ok();
         let here = move || own.is_some() && Win32Console.current() == own;
-        let source = jdv_platform_win::userfile::Console;
-        let fs = jdv_platform_win::userfile_fs::Win32 { source, base };
+        let source = jdv_platform_win::user_file::Console;
+        let fs = jdv_platform_win::user_file_fs::Win32UserFs { source, base };
         Self::new(fs, Box::new(here))
     }
 }

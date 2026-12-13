@@ -199,21 +199,21 @@ impl UserArea for OnBox {
 
     fn signed_in(&mut self) -> Result<bool, String> {
         use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
-        use jdv_platform_win::session_state::{SessionState, Win32};
+        use jdv_platform_win::session_state::{SessionState, Win32SessionState};
         let session = Win32Console.session_of(std::process::id());
         let session = session.map_err(|e| format!("the agent's session: {e}"))?;
-        Ok(Win32.query(session).map_err(|code| format!("the session's state: {code}"))?.signed_in)
+        Ok(Win32SessionState.query(session).map_err(|code| format!("the session's state: {code}"))?.signed_in)
     }
 
     fn store(&mut self, base: Option<PathBuf>) -> Self::S { crate::win_store::Storage::console_in(base) }
 
     /// The token, the profile and ProgramData are found as SYSTEM, which makes no file call.
     fn as_user(&mut self) -> Result<(Self::As, PathBuf, PathBuf), String> {
-        use jdv_platform_win::datadir::{DataDir, Win32};
+        use jdv_platform_win::data_dir::{DataDir, Win32DataDir};
         use jdv_platform_win::userfile::{Console, TokenSource, impersonate, profile};
         let token = Console.token().map_err(|code| format!("WTSQueryUserToken {code}"))?;
         let home = profile(&token).map_err(|e| format!("the profile: {e:?}"))?;
-        let shared = Win32.program_data().map_err(|code| format!("ProgramData {code}"))?;
+        let shared = Win32DataDir.program_data().map_err(|code| format!("ProgramData {code}"))?;
         let guard = impersonate(&token).map_err(|code| format!("ImpersonateLoggedOnUser {code}"))?;
         Ok(((guard, token), home, shared))
     }
@@ -386,18 +386,18 @@ mod tests {
     /// path the user makes a junction to another before the given `as_user` call, as they can with
     /// a folder of theirs; then whether a user is signed in, and how its store behaves.
     #[rustfmt::skip]
-    struct Fake {
+    struct FakeUserArea {
         tree: Rc<RefCell<Tree>>, impersonates: bool, race: Option<(usize, PathBuf, PathBuf)>, calls: usize,
         signed_in: bool, how: How,
     }
 
     #[rustfmt::skip]
-    fn fake() -> Fake {
-        Fake { tree: tree(), impersonates: true, race: None, calls: 0, signed_in: true, how: How::default() }
+    fn fake() -> FakeUserArea {
+        FakeUserArea { tree: tree(), impersonates: true, race: None, calls: 0, signed_in: true, how: How::default() }
     }
 
     #[rustfmt::skip]
-    impl UserArea for Fake {
+    impl UserArea for FakeUserArea {
         type As = User;
         type S = Up;
         fn signed_in(&mut self) -> Result<bool, String> { Ok(self.signed_in) }
@@ -448,7 +448,7 @@ mod tests {
     }
 
     /// `files`' steps on `f`: what each gave, and the box's folders afterwards.
-    fn steps(f: Fake) -> (Vec<Result<(), String>>, Rc<RefCell<Tree>>) {
+    fn steps(f: FakeUserArea) -> (Vec<Result<(), String>>, Rc<RefCell<Tree>>) {
         let (tree, mut p) = (f.tree.clone(), Profile::new(f));
         let (planted, junction) = (p.planted().map(drop), p.junction().map(drop));
         let outside = p.outside().map(drop).map_err(|e| e.to_string());
@@ -476,7 +476,7 @@ mod tests {
         let (scratch, system) = (Path::new(HOME).join(named()), under(&tree(), SYSTEM));
         let race = |call, at: &str, impersonates| {
             let race = Some((call, scratch.join(at), PathBuf::from(SYSTEM)));
-            steps(Fake { race, impersonates, ..fake() })
+            steps(FakeUserArea { race, impersonates, ..fake() })
         };
         // Planted before the run (the pid is easy to watch for), it is neither
         // used nor removed.
@@ -498,7 +498,7 @@ mod tests {
     }
 
     /// `files` on `f`: its line, and whether the box's folders are as they were.
-    fn files(f: Fake) -> (String, bool) {
+    fn files(f: FakeUserArea) -> (String, bool) {
         let tree = f.tree.clone();
         let got = files_line(&mut Profile::new(f)).to_string();
         (got, tree.borrow().0 == self::tree().borrow().0)
@@ -507,7 +507,7 @@ mod tests {
     #[test]
     #[rustfmt::skip]
     fn an_overwritten_file_fails_the_files_line() {
-        let store = |how| files(Fake { how, ..fake() });
+        let store = |how| files(FakeUserArea { how, ..fake() });
         let pass = r#"SELFTEST files PASS stored="Report (1).txt" outside=0 junction=refused"#;
         assert_eq!(files(fake()), (pass.into(), true));
         let fail = r#"SELFTEST files FAIL REPORT.TXT overwritten: stored="Report.txt""#;
@@ -525,8 +525,8 @@ mod tests {
     fn unavailable_with_nobody_signed_in_passes() {
         let nobody = How { nobody: true, ..How::default() };
         let pass = "SELFTEST files PASS nobody signed in: unavailable";
-        assert_eq!(files(Fake { signed_in: false, how: nobody, ..fake() }), (pass.into(), true));
+        assert_eq!(files(FakeUserArea { signed_in: false, how: nobody, ..fake() }), (pass.into(), true));
         let fail = r#"SELFTEST files FAIL nobody signed in, but "a.txt" was stored"#;
-        assert_eq!(files(Fake { signed_in: false, ..fake() }).0, fail);
+        assert_eq!(files(FakeUserArea { signed_in: false, ..fake() }).0, fail);
     }
 }

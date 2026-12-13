@@ -11,9 +11,9 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use jdv_platform_win::clip_gate::{At, Gate, Update};
-use jdv_platform_win::clip_text::{from_clipboard, to_clipboard};
 use jdv_platform_win::clipboard::{ClipError, Clipboard};
+use jdv_platform_win::clipboard_gate::{At, Gate, Update};
+use jdv_platform_win::clipboard_text::{from_clipboard, to_clipboard};
 use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::desktops::kind_of;
 use jdv_platform_win::lock_plan::LockState;
@@ -234,12 +234,13 @@ pub type Press = Box<dyn FnMut() -> bool>;
 /// with the kind `desktops` reports as well; and its press gate.
 #[cfg(windows)]
 pub fn spawn(desktops: Desktops) -> Result<(Link, Press), String> {
+    use jdv_platform_win::clipboard::Win32Clipboard;
     use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
-    use jdv_platform_win::{clipboard, desktop, session_state};
+    use jdv_platform_win::{desktop::Win32Desktop, session_state::Win32SessionState};
     let session = Win32Console.session_of(std::process::id());
     let session = session.map_err(|e| format!("the agent's session: {e}"))?;
-    let board = clipboard::Win32::start().map_err(|e| format!("the clipboard thread: {e:?}"))?;
-    let ask = Ask::new(desktops, desktop::Win32, session_state::Win32, session);
+    let board = Win32Clipboard::start().map_err(|e| format!("the clipboard thread: {e:?}"))?;
+    let ask = Ask::new(desktops, Win32Desktop, Win32SessionState, session);
     let press = Arc::clone(&ask);
     let press: Press = Box::new(move || press.before_press());
     Ok((spawn_with(WinClip::new(board, ask)), press))

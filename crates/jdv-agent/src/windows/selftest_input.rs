@@ -369,7 +369,7 @@ impl Bench for Win {
 pub(super) fn run() -> Vec<Line> {
     use jdv_platform_win::desktop::Desktop;
     use jdv_platform_win::probe::{KeyReader, KeyWindow};
-    let attached = jdv_platform_win::desktop::Win32.attach();
+    let attached = jdv_platform_win::desktop::Win32Desktop.attach();
     let attached = attached.map_err(|e| format!("the input desktop: {e}"));
     let window = attached.and_then(|_| KeyWindow::start().map_err(|e| format!("the window: {e}")));
     match window {

@@ -303,7 +303,7 @@ impl jdv_input::sendinput::Sender for Window {
 #[test]
 fn input_repeat_measures_the_real_injectors_timer() {
     let state = Rc::new(RefCell::new(State::default()));
-    let desktop = jdv_platform_win::desktop::Fake::new(r"WinSta0\Default", "Default");
+    let desktop = jdv_platform_win::desktop::FakeDesktop::new(r"WinSta0\Default", "Default");
     let screen = || jdv_input::sendinput::pointer::VirtualScreen {
         left: 0,
         top: 0,

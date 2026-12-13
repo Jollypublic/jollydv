@@ -28,7 +28,7 @@ use jdv_capture::dxgi::damage::{MAX_RECTS, damage, pending};
 use jdv_capture::dxgi::recovery::{Action, State, on};
 use jdv_capture::dxgi::schedule::{FIRST_COUNT, FIRST_WAIT, LAST_WAIT, SECOND_COUNT, SECOND_WAIT};
 use jdv_capture::dxgi::{Failure, frame::Raw, schedule::Schedule};
-use jdv_capture::{Frame, Rect};
+use jdv_capture::{CapturedFrame, DamageRect};
 use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::desktops::{FOLLOWED, Reporter, kind_of};
 #[cfg(windows)]
@@ -103,7 +103,7 @@ fn is_black(raw: &Raw) -> bool {
 }
 
 /// A frame with damage, or the wait before the next step: zero to step again at once.
-pub type Step = Result<Frame, Duration>;
+pub type Step = Result<CapturedFrame, Duration>;
 
 /// The follower, the duplication and the recovery.
 pub struct Capture<D, G> {
@@ -221,7 +221,7 @@ impl<D: Desktop, G: Dup> Capture<D, G> {
         if damage.is_empty() {
             return Ok(Err(Duration::ZERO)); // no update, or no image yet
         }
-        Ok(Ok(Frame {
+        Ok(Ok(CapturedFrame {
             width,
             height,
             bgra: raw.bgra,
@@ -515,10 +515,10 @@ impl InputDesktops for Desktops {
 #[derive(Default)]
 struct Shared {
     /// The newest image since the last pause, and the output's size for when there is none.
-    image: Option<Arc<Frame>>,
+    image: Option<Arc<CapturedFrame>>,
     size: (u16, u16),
     /// The damage since the loop last captured, or `full`: the whole image.
-    damage: Vec<Rect>,
+    damage: Vec<DamageRect>,
     full: bool,
     /// The next capture may wait for an image: the first, and the first after a `resume`.
     patient: bool,
@@ -540,7 +540,7 @@ struct Shared {
 impl Shared {
     /// A new image and its damage. The first image since a pause, one of another size, and
     /// more than `MAX_RECTS` rectangles are each the whole image, which drops the damage held.
-    fn put(&mut self, mut f: Frame) {
+    fn put(&mut self, mut f: CapturedFrame) {
         let size = (f.width, f.height);
         let same = self.image.as_ref().map(|i| (i.width, i.height)) == Some(size);
         self.damage.append(&mut f.damage);
@@ -661,18 +661,18 @@ impl crate::control::Source for WinSource {
     /// and not at all while the capturer waits or is paused; then it is the output's size in
     /// black. The image is copied outside the lock.
     #[rustfmt::skip]
-    fn capture(&mut self) -> Result<Frame, String> {
+    fn capture(&mut self) -> Result<CapturedFrame, String> {
         let patience = if std::mem::take(&mut lock(&self.0).patient) { self.1 } else { Duration::ZERO };
         let mut s = self.wait(patience, |s| s.image.is_none() && !s.paused && !s.waiting)?;
         let (whole, damage) = (std::mem::take(&mut s.full), std::mem::take(&mut s.damage));
         let (image, (width, height)) = (s.image.clone(), s.size);
         drop(s);
-        let all = vec![Rect { x: 0, y: 0, w: width, h: height }];
+        let all = vec![DamageRect { x: 0, y: 0, w: width, h: height }];
         let Some(image) = image else {
             let bgra = [0, 0, 0, 255].repeat(usize::from(width) * usize::from(height));
-            return Ok(Frame { width, height, bgra, damage: all });
+            return Ok(CapturedFrame { width, height, bgra, damage: all });
         };
-        Ok(Frame { damage: if whole { all } else { damage }, ..Frame::clone(&image) })
+        Ok(CapturedFrame { damage: if whole { all } else { damage }, ..CapturedFrame::clone(&image) })
     }
     /// The image goes with the pause, and its damage with the next image, which is a full one.
     fn pause(&mut self) -> Result<(), String> {
@@ -780,7 +780,7 @@ pub fn spawn_win32(
     let (feed, cursor) = channel();
     let make = move || {
         let console = Console(None, None, Instant::now());
-        let capture = Capture::new(jdv_platform_win::desktop::Win32, None).feeding(feed);
+        let capture = Capture::new(jdv_platform_win::desktop::Win32Desktop, None).feeding(feed);
         let capture = capture.reporting(desktops);
         capture.showing(mode, Box::new(console))
     };

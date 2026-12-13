@@ -4,19 +4,21 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, atomic::AtomicUsize, atomic::Ordering::SeqCst};
 use std::time::Instant;
 
-use jdv_capture::Frame;
+use jdv_capture::CapturedFrame;
 use jdv_proto::control::{Control, Resize};
 use jdv_proto::frame::{HEADER_LEN, Header};
 use jdv_proto::input::WheelMode;
-use jdv_proto::local;
+use jdv_proto::local_channel::{self, LocalDirection::JdvdToAgent, message_type as local};
+use jdv_proto::message_type;
+use jdv_proto::testing::local_message;
 
 use crate::input::{Injector, Res};
 
 /// A 64×32 screen that never changes; recreating it is an error, which ends `serve`.
 pub(crate) struct Still;
 impl Source for Still {
-    fn capture(&mut self) -> Result<Frame, String> {
-        Ok(Frame {
+    fn capture(&mut self) -> Result<CapturedFrame, String> {
+        Ok(CapturedFrame {
             width: 64,
             height: 32,
             bgra: vec![0; 64 * 32 * 4],
@@ -79,13 +81,13 @@ fn eof_on_the_read_end_releases_keys_and_exits() {
     assert_eq!((ran, released), (Ok(()), 1));
     // `ready` came first, and `served` read to end-of-file: the agent closed its write end.
     let first = Header::decode(&got[..HEADER_LEN]).unwrap();
-    assert_eq!(first.message_type, 0x7F07);
+    assert_eq!(first.message_type, local::READY);
 }
 
 /// `pause`, which detach sends, releases what the injector holds, as end-of-file does.
 #[test]
 fn pause_releases_held_keys() {
-    let (ran, released, _) = served(&local::encode_message(0x7F02, 0, false, &[]));
+    let (ran, released, _) = served(&local_message(JdvdToAgent, local::PAUSE, &[]));
     assert_eq!((ran, released), (Ok(()), 2));
 }
 
@@ -199,7 +201,7 @@ fn a_resize_is_answered_unsupported() {
     // having sent what it sends without the request: no second `layout_report`.
     let (monitor, w, h) = (0, 800, 600);
     let resize = Resize { monitor, w, h }.encode();
-    let (ran, _, got) = served(&local::encode_message(0x0007, 0, true, &resize));
+    let (ran, _, got) = served(&local_message(JdvdToAgent, message_type::RESIZE, &resize));
     assert_eq!(ran, Ok(()));
     assert_eq!(got, served(&[]).2);
 }
@@ -231,7 +233,7 @@ fn a_full_writer_queue_applies_the_existing_backpressure() {
         theirs.read_exact(&mut m).unwrap();
         assert_eq!(
             Header::decode(&m[..HEADER_LEN]).unwrap().message_type,
-            0x0100
+            message_type::VIDEO_FRAME
         );
         assert!(m[HEADER_LEN..].iter().all(|&b| b == i as u8), "frame {i}");
     }
@@ -286,7 +288,7 @@ impl Write for Stuck {
 const BOUND: Duration = Duration::from_millis(200);
 
 fn shutdown() -> Vec<u8> {
-    local::encode_message(0x7F03, 0, false, &[])
+    local_message(JdvdToAgent, local::SHUTDOWN, &[])
 }
 
 #[test]
@@ -304,7 +306,7 @@ fn queued_messages_are_written_before_serve_returns() {
     let all = served(&shutdown()).2;
     assert_eq!(
         Header::decode(&all[..HEADER_LEN]).unwrap().message_type,
-        0x7F07
+        local::READY
     );
     assert!(all.len() > HEADER_LEN);
     assert_eq!(got, all);
@@ -412,7 +414,7 @@ fn without_the_library_ready_lists_no_codec() {
     back.read_to_end(&mut got).unwrap();
     let header = Header::decode(&got[..HEADER_LEN]).unwrap();
     let body = &got[HEADER_LEN..HEADER_LEN + header.length as usize];
-    assert_eq!(local::Ready::decode(body).unwrap().codecs, []);
+    assert_eq!(local_channel::Ready::decode(body).unwrap().codecs, []);
 }
 
 #[test]

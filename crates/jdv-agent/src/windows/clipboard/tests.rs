@@ -2,8 +2,8 @@ use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use jdv_platform_win::clip_text::OPENS;
 use jdv_platform_win::clipboard::FakeClipboard;
+use jdv_platform_win::clipboard_text::OPENS;
 use jdv_platform_win::desktop::Rights;
 use jdv_platform_win::lock_plan::Console;
 use jdv_platform_win::probe::Code;
