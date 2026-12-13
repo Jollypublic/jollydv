@@ -4,7 +4,7 @@
 //! own `--selftest capture`, `codec`, `clipboard`, `files` and `input`, relayed, then `console-state` and
 //! `sas-policy`, then `session-signout`, then the lines for `service`, `service-badflag`, `console`, `launch` and
 //! `channel`, then `signin` and `signin-rights`, and exits with its report's code. The checks ask the host
-//! through [`Host`], which the tests script, so they build and are tested on every target; only [`Win32`] is
+//! through [`Host`], which the tests script, so they build and are tested on every target; only [`Win32Host`] is
 //! `cfg(windows)`. Each check runs on a thread of its own and is cut at its bound.
 //!
 //! `jdvd.exe selftest secure` is a second run with its own 600 s: `console-state` with the input desktop's name,
@@ -41,8 +41,11 @@ use jdv_platform_win::scm::{
 };
 use jdv_platform_win::selftest::{Line, Report, Verdict};
 use jdv_proto::control::SasOutcome;
-use jdv_proto::frame::{HEADER_LEN, Header};
-use jdv_proto::local::{self, Codec, Dir, InputDesktop, LockResult, Ready, Start, Started};
+use jdv_proto::header::{HEADER_LEN, Header};
+use jdv_proto::local_channel::{
+    self, Codec, InputDesktop, LocalDirection, LockResult, Ready, Start, Started,
+};
+use jdv_proto::{channel, message_type};
 
 use zeroize::Zeroizing;
 
@@ -791,8 +794,8 @@ fn console_read(host: &dyn Host) -> Result<(String, Console), String> {
     Ok((format!("session {id}, {user}, the flag {flag}"), state))
 }
 
-/// The `secure` run's `console-state`, in any state. The first half, then the
-/// input desktop's name as a real agent reports it, which PASSes only when the name is in `desktops::FOLLOWED`.
+/// The `secure` run's `console-state`, in any state. The first half, then the input desktop's name as a real agent
+/// reports it, which PASSes only when the name is in `followed_desktops::FOLLOWED`.
 fn console_named(host: &dyn Host, unit: Duration, kills: &Kills) -> Checked {
     let (read, _) = console_read(host)?;
     let mut agent = Served::start(host, kills)?;
@@ -801,7 +804,7 @@ fn console_named(host: &dyn Host, unit: Duration, kills: &Kills) -> Checked {
         .map_err(|e| format!("{read}; {e}"));
     agent.end(unit);
     let name = name?;
-    match jdv_platform_win::desktops::FOLLOWED.contains(&name.as_str()) {
+    match jdv_platform_win::followed_desktops::FOLLOWED.contains(&name.as_str()) {
         true => Ok(format!("{read}; the input desktop {name}")),
         false => Err(format!("{read}; the input desktop {name:?}, not followed")),
     }
@@ -853,7 +856,12 @@ impl Served {
         if !h264 {
             return Err("the agent offers no H.264 (--openh264-path?)".into());
         }
-        let start = local::encode_message(0x7F01, 0, true, &START.encode());
+        let start = local_channel::encode_message(
+            local_channel::message_type::START,
+            channel::CONTROL,
+            true,
+            &START.encode(),
+        );
         write.write_all(&start).map_err(why("the start"))?;
         let (tx, events) = mpsc::channel();
         std::thread::spawn(move || {
@@ -901,13 +909,23 @@ impl Served {
 
     /// One `lock`, which the agent honours in any state.
     fn lock(&mut self) -> Result<(), String> {
-        let msg = local::encode_message(0x7F0C, 0, false, &[]);
+        let msg = local_channel::encode_message(
+            local_channel::message_type::LOCK,
+            channel::CONTROL,
+            false,
+            &[],
+        );
         self.write.write_all(&msg).map_err(why("the lock"))
     }
 
     /// The `key` message a client's relay sends for `code`.
     fn key(&mut self, code: &str, pressed: bool) -> Result<(), String> {
-        let msg = local::encode_message(crate::input::KEY, 3, false, &key(code, pressed));
+        let msg = local_channel::encode_message(
+            message_type::KEY,
+            channel::INPUT,
+            false,
+            &key(code, pressed),
+        );
         self.write.write_all(&msg).map_err(why("a key"))
     }
 
@@ -1246,7 +1264,8 @@ fn message(read: &mut dyn Read) -> Result<(&'static str, Vec<u8>), String> {
     read.read_exact(&mut head)
         .map_err(why("the agent's read"))?;
     let h = Header::decode(&head).map_err(|e| format!("a header: {e:?}"))?;
-    let t = local::validate_header(Dir::AgentToJdvd, &h).map_err(|e| format!("{h:?}: {e:?}"))?;
+    let t = local_channel::validate_header(LocalDirection::AgentToJdvd, &h)
+        .map_err(|e| format!("{h:?}: {e:?}"))?;
     let mut body = vec![0; h.length as usize];
     read.read_exact(&mut body)
         .map_err(why("the agent's read"))?;
@@ -1338,7 +1357,7 @@ fn orphan(host: &dyn Host, unit: Duration, _: &Kills) -> Checked {
 /// The real host: the service control manager, the console query, the service's launch of the agent at this path,
 /// and `/login`'s sign-in with the staged account, which [`main`] zeroes before it exits.
 #[cfg(windows)]
-pub struct Win32 {
+pub struct Win32Host {
     agent: std::path::PathBuf,
     openh264: std::path::PathBuf,
     staged: Mutex<Option<Staged>>,
@@ -1346,7 +1365,7 @@ pub struct Win32 {
 }
 
 #[cfg(windows)]
-impl Host for Win32 {
+impl Host for Win32Host {
     fn service(&self, name: &str) -> io::Result<Entry> {
         jdv_platform_win::scm::query(name)
     }
@@ -1388,7 +1407,7 @@ impl Host for Win32 {
         self.signout
     }
     fn signed_in(&self) -> io::Result<bool> {
-        use jdv_platform_win::userfile::{Console, NO_TOKEN, TokenSource};
+        use jdv_platform_win::user_file::{Console, NO_TOKEN, TokenSource};
         match Console.token() {
             Ok(_) => Ok(true),
             Err(NO_TOKEN) => Ok(false),
@@ -1405,26 +1424,28 @@ impl Host for Win32 {
         file.write_all(record.as_bytes())
     }
     fn session_state(&self, id: u32) -> Result<Console, u32> {
-        use jdv_platform_win::session_state::{SessionState, Win32};
-        Win32.query(id)
+        use jdv_platform_win::session_state::{SessionState, Win32SessionState};
+        Win32SessionState.query(id)
     }
     fn seams(&self) -> Arc<Seams> {
         crate::win_sas::win32(Some(jdv_platform_win_setup::names::SERVICE_NAME))
     }
     fn cad(&self) -> Option<u32> {
-        use jdv_platform_win::session_state::{SessionState, Win32};
-        Win32.cad()
+        use jdv_platform_win::session_state::{SessionState, Win32SessionState};
+        Win32SessionState.cad()
     }
     fn recover(&self) {
         let service = jdv_platform_win_setup::names::SERVICE_NAME;
-        let found =
-            jdv_platform_win::sas_guard::recover(&jdv_platform_win::sas_policy::Win32, service);
+        let found = jdv_platform_win::sas_guard::recover(
+            &jdv_platform_win::sas_policy::Win32SasPolicy,
+            service,
+        );
         eprintln!("jdvd: selftest: the policy marker before the exit: {found:?}");
     }
     fn sas(&self) -> (Availability, Policy) {
-        use jdv_platform_win::sas::{Sas, Win32 as Library};
-        use jdv_platform_win::sas_policy::{SasPolicy, Win32 as Value};
-        (Library.availability(), Value.read())
+        use jdv_platform_win::sas::{Sas, Win32Sas};
+        use jdv_platform_win::sas_policy::{SasPolicy, Win32SasPolicy};
+        (Win32Sas.availability(), Win32SasPolicy.read())
     }
     fn kept(&self) -> io::Result<Option<String>> {
         let mut kept = String::new();
@@ -1459,7 +1480,7 @@ pub fn main(
     chosen: Option<Vec<&'static str>>,
 ) -> ! {
     if kill_self {
-        let host = Win32 {
+        let host = Win32Host {
             agent: agent_path,
             openh264,
             staged: Mutex::new(None),
@@ -1492,7 +1513,7 @@ pub fn main(
         println!("{line}");
         let _ = io::stdout().flush();
     };
-    let host = Arc::new(Win32 {
+    let host = Arc::new(Win32Host {
         agent: agent_path,
         openh264,
         staged: Mutex::new(staged),

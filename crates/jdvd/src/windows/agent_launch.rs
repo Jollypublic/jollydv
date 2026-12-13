@@ -282,7 +282,7 @@ fn launch(openh264: String, selftest: Option<&'static str>, display_mode: Option
             None => plan,
         };
         let ends = [read.as_handle(), write.as_handle(), stderr.as_handle()];
-        let process = launch::Win32.agent(&plan, ends)?;
+        let process = launch::Win32Launch.agent(&plan, ends)?;
         log::info!("the agent runs in console session {session}");
         let process = std::sync::Arc::new(process);
         let kill: Kill = {

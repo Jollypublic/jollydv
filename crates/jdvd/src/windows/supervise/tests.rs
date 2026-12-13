@@ -1,23 +1,22 @@
 use super::*;
 use crate::agent_relay::tests::{frame, read_msg, ready, report};
-use crate::lifecycle::tests::{PAUSE, SHUTDOWN};
 use crate::sessions::tests::serving::{self, Client, next_answering, select, start_as};
 use crate::sessions::tests::{ip, own};
 use crate::sessions::{Attached, End, Gone};
 use crate::tiles::tests::{tile, tmsg};
 use futures_util::SinkExt;
-use jdv_platform_win::console::RETRY;
+use jdv_platform_win::console_tracker::RETRY_US;
 use jdv_platform_win::leave::GRACE;
 use jdv_platform_win::membership::Recheck;
 use jdv_platform_win::supervisor::{FAIL_AFTER, FIRST_DELAY};
-use jdv_proto::control::{Bye, Codec, Control, Error, ErrorCode};
-use jdv_proto::frame::FLAG_CBOR;
-use jdv_proto::local::Start;
+use jdv_proto::control::{Bye, Codec, Control, ErrorCode, ErrorMessage};
+use jdv_proto::header::FLAG_CBOR;
+use jdv_proto::local_channel::Start;
+use jdv_proto::local_channel::message_type::{CLIENT_ALIVE, PAUSE, SHUTDOWN, START};
+use jdv_proto::message_type;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::oneshot;
-
-const START: u16 = 0x7F01;
 
 #[cfg(unix)]
 type Far = tokio::net::UnixStream;
@@ -185,7 +184,7 @@ fn supervised() -> (
 async fn msg(a: &mut (impl AsyncRead + Unpin)) -> (u16, Vec<u8>) {
     loop {
         let m = read_msg(a).await;
-        if m.0 != crate::agent_relay::CLIENT_ALIVE {
+        if m.0 != CLIENT_ALIVE {
             return m;
         }
     }
@@ -328,7 +327,7 @@ async fn an_exit_with_no_console_waits_and_is_not_a_failure() {
     host.no_console.store(false, SeqCst);
     let back = Instant::now();
     launched(&host).await;
-    assert!(back.elapsed() <= Duration::from_micros(RETRY));
+    assert!(back.elapsed() <= Duration::from_micros(RETRY_US));
     assert_eq!(count(&host.launches), 2);
 }
 
@@ -398,8 +397,8 @@ async fn thirty_seconds_of_failed_restarts_send_the_failure_reply() {
     let exited = Instant::now();
     drop(a);
     let error = loop {
-        if let (crate::auth::TYPE_ERROR, body) = next_answering(&mut c).await.unwrap() {
-            break Error::decode(&body).unwrap().code;
+        if let (message_type::ERROR, body) = next_answering(&mut c).await.unwrap() {
+            break ErrorMessage::decode(&body).unwrap().code;
         }
     };
     assert_eq!(error, ErrorCode::Internal);
@@ -421,7 +420,7 @@ async fn bye_logout_while_no_agent_runs_signs_out() {
     let bye = Bye {
         reason: "logout".into(),
     };
-    c.send(serving::msg(0x000F, FLAG_CBOR, &bye.encode()))
+    c.send(serving::msg(message_type::BYE, FLAG_CBOR, &bye.encode()))
         .await
         .unwrap();
     assert!(

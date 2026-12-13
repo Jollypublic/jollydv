@@ -1,11 +1,12 @@
 use super::*;
 use State::*;
-use jdv_platform_win::{console_query::FakeClock, eventlog, service::Fake};
+use jdv_clock::FakeClock;
+use jdv_platform_win::{eventlog::FakeEventLog, service::FakeService};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// An event log that keeps what the service had reported when each write came.
 struct Seen {
-    fake: Arc<Fake>,
+    fake: Arc<FakeService>,
     fail: Option<u32>,
     calls: std::sync::Mutex<Vec<(u32, String, Vec<State>)>>,
 }
@@ -18,7 +19,7 @@ impl EventLog for Seen {
     }
 }
 
-fn seen(fake: &Arc<Fake>, fail: Option<u32>) -> Arc<Seen> {
+fn seen(fake: &Arc<FakeService>, fail: Option<u32>) -> Arc<Seen> {
     let calls = Default::default();
     Arc::new(Seen {
         fake: fake.clone(),
@@ -30,7 +31,7 @@ fn seen(fake: &Arc<Fake>, fail: Option<u32>) -> Arc<Seen> {
 /// The line and the code are written before stopped is reported.
 #[test]
 fn an_error_s_line_is_written_with_its_code_before_stopped() {
-    let fake = Arc::new(Fake::new([STOP]));
+    let fake = Arc::new(FakeService::new([STOP]));
     let log = seen(&fake, None);
     let (_, served) = run_logged(&fake, GRACE, log.clone(), |_, _| async {
         Err(io::Error::other(TlsRefused("pair".into())))
@@ -43,8 +44,8 @@ fn an_error_s_line_is_written_with_its_code_before_stopped() {
 
 #[test]
 fn a_clean_stop_writes_nothing() {
-    let fake = Arc::new(Fake::new([STOP]));
-    let log = Arc::new(eventlog::Fake::default());
+    let fake = Arc::new(FakeService::new([STOP]));
+    let log = Arc::new(FakeEventLog::default());
     let (_, served) = run_logged(&fake, GRACE, log.clone(), serve_until_stop);
     served.expect("the stop ended serving");
     assert!(log.calls().is_empty());
@@ -52,7 +53,7 @@ fn a_clean_stop_writes_nothing() {
 
 #[test]
 fn a_failed_write_still_reports_the_code() {
-    let fake = Arc::new(Fake::new([STOP]));
+    let fake = Arc::new(FakeService::new([STOP]));
     let log = seen(&fake, Some(5));
     let (_, served) = run_logged(&fake, GRACE, log.clone(), refused);
     assert!(served.is_err());
@@ -85,7 +86,7 @@ where
     F: FnOnce(Stop, Bound) -> Fut + Send + 'static,
     Fut: Future<Output = io::Result<()>>,
 {
-    run_logged(service, grace, Arc::new(eventlog::Fake::default()), serve)
+    run_logged(service, grace, Arc::new(FakeEventLog::default()), serve)
 }
 
 fn run_logged<S, F, Fut>(
@@ -131,7 +132,7 @@ fn change(reason: u32) -> Popped {
 
 #[test]
 fn a_stop_event_starts_the_shutdown() {
-    let fake = Arc::new(Fake::new([STOP]));
+    let fake = Arc::new(FakeService::new([STOP]));
     let (_, served) = run(&fake, GRACE, serve_until_stop);
     served.expect("the stop ended serving");
     assert_eq!(fake.names(), [NAME]);
@@ -140,7 +141,7 @@ fn a_stop_event_starts_the_shutdown() {
 
 #[test]
 fn a_session_change_only_wakes_the_tracker() {
-    let fake = Arc::new(Fake::new([change(5), Popped::Wake, STOP]));
+    let fake = Arc::new(FakeService::new([change(5), Popped::Wake, STOP]));
     let (console, served) = run(&fake, GRACE, serve_until_stop);
     served.expect("only the stop ended serving");
     // The clock never moves, so only a wake makes a query due again: the first query, then one per wake.
@@ -181,7 +182,7 @@ fn the_reason_code_is_never_read() {
 
 #[test]
 fn running_is_reported_only_after_the_bind() {
-    let fake = Arc::new(Fake::new([STOP]));
+    let fake = Arc::new(FakeService::new([STOP]));
     let seen = fake.clone();
     let (_, served) = run(&fake, GRACE, move |stop, bound| {
         assert_eq!(seen.reported(), [StartPending]);
@@ -190,7 +191,7 @@ fn running_is_reported_only_after_the_bind() {
     served.expect("the stop ended serving");
     assert_eq!(fake.reported(), ALL);
     // A bind that fails reports no running, and serving's error comes back.
-    let fake = Arc::new(Fake::new([STOP]));
+    let fake = Arc::new(FakeService::new([STOP]));
     let (_, served) = run(&fake, GRACE, refused);
     assert_eq!(served.unwrap_err().kind(), io::ErrorKind::AddrInUse);
     assert_eq!(fake.reported(), [StartPending, StoppedOnError(5)]);
@@ -198,7 +199,7 @@ fn running_is_reported_only_after_the_bind() {
 
 #[test]
 fn a_stop_that_hangs_is_cut_at_the_grace() {
-    let fake = Arc::new(Fake::new([STOP]));
+    let fake = Arc::new(FakeService::new([STOP]));
     let (_, served) = run(&fake, Duration::from_millis(50), |_, bound| async {
         bound();
         pending().await
@@ -213,7 +214,7 @@ fn a_stop_that_hangs_is_cut_at_the_grace() {
 /// A refused bundle stops the start with 3, and running is never reported.
 #[test]
 fn a_refused_bundle_stops_with_3_and_never_runs() {
-    let fake = Arc::new(Fake::new([STOP]));
+    let fake = Arc::new(FakeService::new([STOP]));
     let (_, served) = run(&fake, GRACE, |_, _| async {
         let e = LoadError {
             path: "web".into(),
@@ -228,7 +229,7 @@ fn a_refused_bundle_stops_with_3_and_never_runs() {
 /// An error after running stops with its code, not a plain stopped.
 #[test]
 fn an_error_after_running_stops_with_its_code() {
-    let fake = Arc::new(Fake::new([STOP]));
+    let fake = Arc::new(FakeService::new([STOP]));
     let (_, served) = run(&fake, GRACE, |stop, bound| async {
         bound();
         stop.await;
@@ -252,7 +253,7 @@ fn the_five_codes_differ_and_none_is_0() {
 
 /// A dispatcher as `StartServiceCtrlDispatcherW` is: the service main on a thread of its own, and `run`
 /// returning once stopped is reported, while the main's thread is still in that report.
-struct Dispatcher(Fake);
+struct Dispatcher(FakeService);
 
 impl Service for Dispatcher {
     fn run(&self, name: &str, main: Box<dyn FnOnce() + Send>) -> io::Result<()> {
@@ -285,11 +286,11 @@ impl Service for Dispatcher {
 /// service main's thread is done: a clean stop is `Ok`, and serving's error, such as a no-restart one, is kept.
 #[test]
 fn the_outcome_survives_a_dispatcher_that_returns_at_stopped() {
-    let dispatcher = Arc::new(Dispatcher(Fake::new([STOP])));
+    let dispatcher = Arc::new(Dispatcher(FakeService::new([STOP])));
     let (_, served) = run(&dispatcher, GRACE, serve_until_stop);
     served.expect("a clean stop is no error");
     assert_eq!(dispatcher.0.reported(), ALL);
-    let dispatcher = Arc::new(Dispatcher(Fake::new([])));
+    let dispatcher = Arc::new(Dispatcher(FakeService::new([])));
     let (_, served) = run(&dispatcher, GRACE, refused);
     assert_eq!(served.unwrap_err().kind(), io::ErrorKind::AddrInUse);
     assert_eq!(dispatcher.0.reported(), [StartPending, StoppedOnError(5)]);
@@ -303,7 +304,7 @@ fn the_outcome_survives_a_dispatcher_that_returns_at_stopped() {
 fn under_the_scm_a_port_held_for_ever_fails_the_start() {
     use crate::win_platform::{Retry, bind_retrying};
     use std::sync::Mutex;
-    let fake = Arc::new(Fake::new([]));
+    let fake = Arc::new(FakeService::new([]));
     let (reporter, waits) = (fake.clone(), Arc::new(Mutex::new(Vec::new())));
     let slept = waits.clone();
     let (_, served) = run(&fake, GRACE, move |_, bound| async move {

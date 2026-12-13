@@ -10,9 +10,10 @@ use std::sync::Arc;
 use jdv_platform_win::console_query::{ConsoleQuery, Win32Console};
 use jdv_platform_win::lock_plan::Console;
 use jdv_platform_win::membership::Recheck;
+use jdv_platform_win::sas::{Sas, Win32Sas};
 use jdv_platform_win::sas_plan::{Plan, decide};
-use jdv_platform_win::{sas, sas_policy, session_state};
-use jdv_platform_win::{sas::Sas, sas_policy::SasPolicy, session_state::SessionState};
+use jdv_platform_win::sas_policy::{SasPolicy, Win32SasPolicy};
+use jdv_platform_win::session_state::{SessionState, Win32SessionState};
 
 use crate::sessions::{Created, Platform};
 use crate::tokens::WinAccount;
@@ -29,9 +30,11 @@ fn unsupported() -> io::Error {
 
 /// The sign-in check: a Windows account's, through `LogonUserW`.
 #[derive(Clone)]
-pub struct Pam(Arc<Signin>);
+pub struct SignInBackend(Arc<Signin>);
 
-impl Pam {
+pub use SignInBackend as Pam;
+
+impl SignInBackend {
     pub fn system() -> Self {
         Self(Signin::system())
     }
@@ -80,15 +83,15 @@ struct Win32Reads(bool);
 
 impl Reads for Win32Reads {
     fn console(&self) -> Option<Console> {
-        session_state::Win32.query(Win32Console.current()?).ok()
+        Win32SessionState.query(Win32Console.current()?).ok()
     }
 
     fn cad(&self) -> Option<u32> {
-        session_state::Win32.cad()
+        Win32SessionState.cad()
     }
 
     fn sas(&self) -> Plan {
-        decide(sas::Win32.availability(), self.0, sas_policy::Win32.read())
+        decide(Win32Sas.availability(), self.0, Win32SasPolicy.read())
     }
 }
 

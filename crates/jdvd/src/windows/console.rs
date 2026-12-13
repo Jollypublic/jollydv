@@ -13,24 +13,23 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
-use jdv_platform_win::console::POLL;
-use jdv_platform_win::desktops::kind_of;
+use jdv_platform_win::console_tracker::POLL_US;
+use jdv_platform_win::followed_desktops::kind_of;
 use jdv_platform_win::lock_plan::LockState;
 use jdv_platform_win::sas_plan::Kind;
 use jdv_proto::control::{ConsoleCapture, ConsoleState, Control, DesktopKind, SasOutcome};
-use jdv_proto::local::CaptureState;
+use jdv_proto::local_channel::CaptureState;
 use tokio::task::JoinHandle;
 
 use crate::win_lock::Reads;
 
-/// `console_state`'s type (protocol §2).
-pub(crate) const CONSOLE_STATE: u16 = 0x000C;
+pub(crate) use jdv_proto::message_type::CONSOLE_STATE;
 const LOG: &str = "jdv::console";
 /// `input_desktop`'s rate: at most this many a second.
 const RATE: u32 = 30;
 const WINDOW: Duration = Duration::from_secs(1);
 /// The console tracker's poll, at which the flag is read again.
-const WAKE: Duration = Duration::from_micros(POLL);
+const WAKE: Duration = Duration::from_micros(POLL_US);
 /// How often a read in flight is looked at; it takes milliseconds.
 const READ_POLL: Duration = Duration::from_millis(20);
 
@@ -206,7 +205,7 @@ pub(crate) mod tests {
 
     use jdv_platform_win::lock_plan::Console;
     use jdv_platform_win::sas_plan::Plan;
-    use jdv_proto::local::CaptureReason;
+    use jdv_proto::local_channel::CaptureReason;
 
     use super::*;
 
