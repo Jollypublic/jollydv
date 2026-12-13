@@ -1,16 +1,15 @@
 //! The clipboard relay's checks (spec/protocol.md §4.1, §4.3; spec/local-channel.md §2, §3). No
-//! I/O: the attach relay passes each message with `now` and whether the
-//! agent's epoch is open, sends a [`Out::Forward`] body on, runs the rate windows on its
-//! `next_deadline` and `on_deadline`, and calls `overflow` and `reset` (at each attach and detach).
+//! I/O: the attach relay passes each message with `now` and whether the agent's epoch is open,
+//! sends a [`ClipboardVerdict::Forward`] body on, runs the rate windows on its `next_deadline`
+//! and `on_deadline`, and calls `overflow` and `reset` (at each attach and detach).
 
 use std::time::Duration;
 
 use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control, ErrorCode};
+use jdv_proto::line_throttle::LineThrottle;
+use jdv_proto::message_type;
+use jdv_proto::rate_window::RateWindow;
 use tokio::time::Instant;
-
-pub const OFFER: u16 = 0x0400;
-pub const REQUEST: u16 = 0x0401;
-pub const DATA: u16 = 0x0402;
 
 /// The one MIME type v0.1 relays, and the form it is re-encoded to (protocol §4.3).
 const MIME: &str = "text/plain;charset=utf-8";
@@ -27,7 +26,7 @@ pub enum Who {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Out {
+pub enum ClipboardVerdict {
     /// Send this re-encoded body on.
     Forward(Vec<u8>),
     /// Stale, unrequested or not text: nothing is sent and nothing ends (local-channel §2).
@@ -40,6 +39,9 @@ pub enum Out {
     Error(ErrorCode),
 }
 
+// The old name, kept for agent_relay.rs.
+pub use ClipboardVerdict as Out;
+
 /// A sender's live offer.
 #[derive(Debug, Default)]
 struct Live {
@@ -51,25 +53,32 @@ struct Live {
     done: bool,
 }
 
-/// One sender's live offer and its rate window (start, messages in it).
-#[derive(Debug, Default)]
+/// One sender's live offer and its rate window.
+#[derive(Debug)]
 struct Side {
     live: Option<Live>,
-    window: Option<(Instant, u32)>,
+    window: RateWindow<std::time::Instant>,
+}
+
+impl Default for Side {
+    fn default() -> Self {
+        Side {
+            live: None,
+            window: RateWindow::with_length(MAX_PER_SECOND, WINDOW),
+        }
+    }
 }
 
 impl Side {
     /// Counts one message; true when it is over the cap.
     fn over_cap(&mut self, now: Instant) -> bool {
-        self.expire(now);
-        let (_, n) = self.window.get_or_insert((now, 0));
-        *n += 1;
-        *n > MAX_PER_SECOND
+        self.window.is_over_cap(now.into_std())
     }
 
+    /// Closes the rate window if it has ended at `now`.
     fn expire(&mut self, now: Instant) {
-        if self.window.is_some_and(|(t, _)| now >= t + WINDOW) {
-            self.window = None;
+        if self.window.has_ended(now.into_std()) {
+            self.window = RateWindow::with_length(MAX_PER_SECOND, WINDOW);
         }
     }
 }
@@ -82,9 +91,9 @@ enum Msg {
 
 fn parse(ty: u16, body: &[u8]) -> Option<Msg> {
     match ty {
-        OFFER => ClipOffer::decode(body).ok().map(Msg::Offer),
-        REQUEST => ClipRequest::decode(body).ok().map(Msg::Request),
-        DATA => ClipData::decode(body).ok().map(Msg::Data),
+        message_type::CLIPBOARD_OFFER => ClipOffer::decode(body).ok().map(Msg::Offer),
+        message_type::CLIPBOARD_REQUEST => ClipRequest::decode(body).ok().map(Msg::Request),
+        message_type::CLIPBOARD_DATA => ClipData::decode(body).ok().map(Msg::Data),
         _ => None,
     }
 }
@@ -98,27 +107,30 @@ fn text(m: &str) -> bool {
         .any(|t| m.eq_ignore_ascii_case(t))
 }
 
-/// When `overflow` last printed its line, and how many it has not printed since.
-#[derive(Debug, Default)]
-struct Log {
-    last: Option<Instant>,
-    suppressed: u32,
-}
-
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Clipboard {
     client: Side,
     agent: Side,
-    log: Log,
+    /// `overflow`'s line, at most one a second, and how many it has not printed since.
+    log: LineThrottle<std::time::Instant>,
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Clipboard {
+            client: Side::default(),
+            agent: Side::default(),
+            log: LineThrottle::new(WINDOW),
+        }
+    }
 }
 
 impl Clipboard {
     /// Forgets both offers and both rate windows: a new client starts with nothing in flight.
     /// The log's rate limit stays.
     pub fn reset(&mut self) {
-        let log = std::mem::take(&mut self.log);
         *self = Clipboard {
-            log,
+            log: self.log,
             ..Clipboard::default()
         };
     }
@@ -134,13 +146,7 @@ impl Clipboard {
     /// `overflow`'s work: its line, at most one a second; the next says how many were not.
     fn dropped(&mut self, now: Instant) -> Option<String> {
         self.agent.live.take()?;
-        let log = &mut self.log;
-        if log.last.is_some_and(|t| now < t + WINDOW) {
-            log.suppressed += 1;
-            return None;
-        }
-        log.last = Some(now);
-        let more = match std::mem::take(&mut log.suppressed) {
+        let more = match self.log.first_then_count(now.into_std())? {
             0 => String::new(),
             n => format!("; {n} more since the last line"),
         };
@@ -159,7 +165,7 @@ impl Clipboard {
 
     /// When the earliest rate window ends, if one is open (for the relay's `next_deadline`).
     pub fn next_deadline(&self) -> Option<Instant> {
-        let ends = [&self.client, &self.agent].map(|s| s.window.map(|(t, _)| t + WINDOW));
+        let ends = [&self.client, &self.agent].map(|s| s.window.ends_at().map(Instant::from_std));
         ends.into_iter().flatten().min()
     }
 
@@ -179,25 +185,32 @@ impl Clipboard {
     /// One clipboard message of type `ty` from `who`. `open` is whether the agent's epoch is
     /// open: the agent's messages outside it belonged to a client that has gone (local-channel
     /// §3), so after the fatal checks they are dropped without touching any state.
-    pub fn handle(&mut self, who: Who, now: Instant, open: bool, ty: u16, body: &[u8]) -> Out {
+    pub fn handle(
+        &mut self,
+        who: Who,
+        now: Instant,
+        open: bool,
+        ty: u16,
+        body: &[u8],
+    ) -> ClipboardVerdict {
         let Some(m) = parse(ty, body) else {
-            return Out::Body;
+            return ClipboardVerdict::Body;
         };
         // Parity first: an agent's odd offer is fatal whatever its rate or epoch.
         if let Msg::Offer(o) = &m
             && (o.id % 2 == 1) != (who == Who::Client)
         {
-            return Out::Bad;
+            return ClipboardVerdict::Bad;
         }
         if who == Who::Agent && !open {
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         }
         if self.side(who).over_cap(now) {
             if who == Who::Client {
-                return Out::Bad; // protocol §1.1: `bad_message` and a close
+                return ClipboardVerdict::Bad; // protocol §1.1: `bad_message` and a close
             }
             self.overflow(now); // local-channel §2: dropped as in Overflow, clipboard
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         }
         match m {
             Msg::Offer(o) => self.offer(who, o),
@@ -207,14 +220,14 @@ impl Clipboard {
     }
 
     /// A new offer replaces the sender's previous one, even one that is refused or not text.
-    fn offer(&mut self, who: Who, o: ClipOffer) -> Out {
+    fn offer(&mut self, who: Who, o: ClipOffer) -> ClipboardVerdict {
         let side = self.side(who);
         side.live = None;
         if !o.mime.iter().any(|m| text(m)) {
-            return Out::Drop; // other types are ignored (protocol §4.3)
+            return ClipboardVerdict::Drop; // other types are ignored (protocol §4.3)
         }
         if o.size > MAX_TRANSFER {
-            return Out::Error(ErrorCode::TooLarge);
+            return ClipboardVerdict::Error(ErrorCode::TooLarge);
         }
         side.live = Some(Live {
             id: o.id,
@@ -222,32 +235,32 @@ impl Clipboard {
             ..Live::default()
         });
         let mime = vec![MIME.into()];
-        Out::Forward(ClipOffer { mime, ..o }.encode())
+        ClipboardVerdict::Forward(ClipOffer { mime, ..o }.encode())
     }
 
     /// A request names the other side's live offer, once, while it is still sending.
-    fn request(&mut self, who: Who, r: ClipRequest) -> Out {
+    fn request(&mut self, who: Who, r: ClipRequest) -> ClipboardVerdict {
         let other = match who {
             Who::Client => &mut self.agent,
             Who::Agent => &mut self.client,
         };
         let Some(l) = other.live.as_mut().filter(|l| l.id == r.id) else {
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         };
         if l.done || l.requested || !text(&r.mime) {
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         }
         l.requested = true;
         let mime = MIME.into();
-        Out::Forward(ClipRequest { mime, ..r }.encode())
+        ClipboardVerdict::Forward(ClipRequest { mime, ..r }.encode())
     }
 
     /// Data names the sender's own live offer, from offset 0 and in sequence, within its `size`;
     /// `last` ends it at exactly `size`. A fault drops the transfer.
-    fn data(&mut self, who: Who, d: ClipData) -> Out {
+    fn data(&mut self, who: Who, d: ClipData) -> ClipboardVerdict {
         let side = self.side(who);
         let Some(l) = side.live.as_mut().filter(|l| l.id == d.id && !l.done) else {
-            return Out::Drop;
+            return ClipboardVerdict::Drop;
         };
         let end = d.offset.saturating_add(d.data.0.len() as u64);
         let fault = if d.offset != l.next {
@@ -261,12 +274,12 @@ impl Clipboard {
         };
         if let Some(code) = fault {
             side.live = None;
-            return Out::Error(code);
+            return ClipboardVerdict::Error(code);
         }
         (l.next, l.done) = (end, d.last);
         // `paste` survives only on a client's last chunk (ADR-004 Amendment 1).
         let paste = d.paste.filter(|_| who == Who::Client && d.last);
-        Out::Forward(ClipData { paste, ..d }.encode())
+        ClipboardVerdict::Forward(ClipData { paste, ..d }.encode())
     }
 }
 

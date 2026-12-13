@@ -8,14 +8,15 @@
 use std::collections::VecDeque;
 
 use jdv_proto::control::{Control, KeyframeRequest as ClientRequest};
+use jdv_proto::geometry::Region;
 use jdv_proto::local::{self, Monitor};
-use jdv_proto::media::{Codec, KeyframeRequest, Region, VideoFrame};
-use jdv_transport::Session;
+use jdv_proto::media::{Codec, KeyframeRequest, VideoFrame};
+use jdv_proto::{channel, local_channel, message_type};
+use jdv_transport::ServerConnection;
 use jdv_transport::slots::SendVideo;
 
 use crate::agent_relay::ChannelError;
 
-const VIDEO_FRAME: u16 = 0x0100;
 /// §3's `region_count` limit.
 const MAX_REGIONS: usize = 256;
 
@@ -42,11 +43,6 @@ pub struct Video {
 /// A client's `frame_ack` is relayed only for one of the last this many frames sent.
 const ACK_WINDOW: usize = 256;
 
-fn inside(r: &Region, m: &Monitor) -> bool {
-    let u = u32::from;
-    u(r.x) + u(r.w) <= m.w && u(r.y) + u(r.h) <= m.h
-}
-
 impl Video {
     /// A `start` with `codec`: every monitor waits for a keyframe and every request ends.
     pub fn start(&mut self, codec: Codec) {
@@ -62,7 +58,7 @@ impl Video {
     /// whether an epoch is open. An accepted frame is offered to `client` if its monitor is as in
     /// `written`, the client's layout; otherwise it is dropped until the barrier writes the latest.
     /// Returns what `send_video` did with it, for `stats`, or `None` if it wasn't offered.
-    pub fn on_frame<C: Session>(
+    pub fn on_frame<C: ServerConnection>(
         &mut self,
         body: &[u8],
         open: bool,
@@ -88,7 +84,7 @@ impl Video {
         if f.regions.len() > MAX_REGIONS {
             return Err(ChannelError::Video("region_count"));
         }
-        if !f.regions.iter().all(|r| inside(r, m)) {
+        if !f.regions.iter().all(|r| Region::fits_within(r, m.w, m.h)) {
             return Err(ChannelError::Video("region"));
         }
         if Some(f.codec) != self.codec {
@@ -112,7 +108,12 @@ impl Video {
             return Ok(None); // until its first keyframe of the epoch: dropped silently (§2)
         }
         let sent = client
-            .send_video(local::encode_message(VIDEO_FRAME, 1, false, body))
+            .send_video(local::encode_message(
+                message_type::VIDEO_FRAME,
+                channel::VIDEO,
+                false,
+                body,
+            ))
             .ok();
         if matches!(sent, Some(SendVideo::Sent | SendVideo::Replaced)) {
             if self.sent.len() == ACK_WINDOW {
@@ -171,7 +172,12 @@ impl Video {
         let ids = std::mem::take(&mut self.deferred);
         let request = |id: u16| {
             let body = KeyframeRequest { monitor_id: id }.encode();
-            local::encode_message(local::KEYFRAME_REQUEST, 0, false, &body)
+            local::encode_message(
+                local_channel::message_type::LOCAL_KEYFRAME_REQUEST,
+                0,
+                false,
+                &body,
+            )
         };
         ids.into_iter().map(request).collect()
     }
@@ -189,7 +195,7 @@ impl Video {
         self.outstanding.push(id);
         let body = KeyframeRequest { monitor_id: id }.encode();
         Some(local::encode_message(
-            local::KEYFRAME_REQUEST,
+            local_channel::message_type::LOCAL_KEYFRAME_REQUEST,
             0,
             false,
             &body,

@@ -8,16 +8,14 @@
 use std::collections::VecDeque;
 
 use jdv_proto::control::{Control, TileAck};
+use jdv_proto::geometry::Region;
 use jdv_proto::local::{self, Monitor};
 use jdv_proto::tiles::Tile;
-use jdv_transport::{Session, TransportError};
+use jdv_proto::{channel, local_channel, message_type};
+use jdv_transport::{ServerConnection, TransportError};
 
 use crate::agent_relay::ChannelError;
 
-const TILE: u16 = 0x0200;
-const TILE_DROPPED: u16 = 0x7F06;
-/// The `tiles` channel (protocol §1.1).
-const TILES: u8 = 2;
 /// The last this many frames received keep a sent bit, and tiles sent an acked bit (§2).
 const WINDOW: usize = 256;
 
@@ -103,7 +101,7 @@ impl Tiles {
 
     /// Checks one agent `tile` body against the last `frame_seq` received, the latest layout and
     /// the client's (`written`); returns whether it went into `client`'s tile queue.
-    pub fn on_tile<C: Session>(
+    pub fn on_tile<C: ServerConnection>(
         &mut self,
         body: &[u8],
         open: bool,
@@ -127,8 +125,13 @@ impl Tiles {
             .iter()
             .find(|m| m.id == t.monitor_id)
             .ok_or(ChannelError::Tile("monitor_id"))?;
-        let u = u32::from;
-        if u(t.x) + u(t.w) > m.w || u(t.y) + u(t.h) > m.h {
+        let rect = Region {
+            x: t.x,
+            y: t.y,
+            w: t.w,
+            h: t.h,
+        };
+        if !rect.fits_within(m.w, m.h) {
             return Err(ChannelError::Tile("rect"));
         }
         if self.frame_dropped(t.frame_seq) {
@@ -140,7 +143,12 @@ impl Tiles {
             self.pending = Some(t.tile_seq);
             return Ok(false);
         }
-        let r = client.send(local::encode_message(TILE, TILES, false, body));
+        let r = client.send(local::encode_message(
+            message_type::TILE,
+            channel::TILES,
+            false,
+            body,
+        ));
         match r {
             Ok(_) => {
                 if self.sent.len() == WINDOW && !self.sent[0].1 {
@@ -171,7 +179,12 @@ impl Tiles {
     /// The pending `tile_dropped` message, taken once.
     pub fn take_dropped(&mut self) -> Option<Vec<u8>> {
         let seq = self.pending.take()?.to_le_bytes();
-        Some(local::encode_message(TILE_DROPPED, 0, false, &seq))
+        Some(local::encode_message(
+            local_channel::message_type::TILE_DROPPED,
+            0,
+            false,
+            &seq,
+        ))
     }
 }
 

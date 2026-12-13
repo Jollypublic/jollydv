@@ -1,26 +1,26 @@
 //! Validation and relay of the client's input events (spec/protocol.md §1.1 caps, §5 bodies):
 //! `monitor_id` exists, coordinates clamped to the monitor (never refused: §5 allows negatives
 //! at the edges), `code` in `KEY_CODES`, at most 2000 events a second per connection. No I/O and
-//! no clock; the caller passes `now`. The input hook of the attach relay
-//! calls [`InputGate::check`] with the message type and body, and forwards a [`Verdict::Forward`]
-//! body to the agent.
+//! no clock; the caller passes `now`. The input hook of the attach relay calls
+//! [`InputGate::check`] with the message type and body, and forwards an
+//! [`InputVerdict::Forward`] body to the agent.
 
 use std::time::{Duration, Instant};
 
 use jdv_proto::input::{Key, PointerButton, PointerMove, Touch, Wheel, evdev_for};
 use jdv_proto::local::Monitor;
+use jdv_proto::message_type;
+use jdv_proto::rate_window::RateWindow;
 
-pub const KEY: u16 = 0x0300;
-pub const POINTER_MOVE: u16 = 0x0301;
-pub const POINTER_BUTTON: u16 = 0x0302;
-pub const WHEEL: u16 = 0x0303;
-pub const TOUCH: u16 = 0x0304;
+// The old paths, kept for agent_relay.rs.
+pub use jdv_proto::message_type::{KEY, TOUCH};
 
 /// Input events a second, per connection (protocol §1.1).
 pub const MAX_PER_SECOND: u32 = 2000;
+const WINDOW: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Verdict {
+pub enum InputVerdict {
     /// Send this body (coordinates clamped) to the agent.
     Forward(Vec<u8>),
     /// Valid but not for us (unknown monitor or code): drop it, keep the connection.
@@ -29,19 +29,20 @@ pub enum Verdict {
     BadMessage,
 }
 
+// The old name, kept for agent_relay.rs.
+pub use InputVerdict as Verdict;
+
 pub struct InputGate {
     /// `(id, w, h)` of each monitor in the latest layout.
     monitors: Vec<(u16, u32, u32)>,
-    window_start: Option<Instant>,
-    count: u32,
+    rate: RateWindow<Instant>,
 }
 
 impl InputGate {
     pub fn new(monitors: &[Monitor]) -> InputGate {
         let mut g = InputGate {
             monitors: Vec::new(),
-            window_start: None,
-            count: 0,
+            rate: RateWindow::with_length(MAX_PER_SECOND, WINDOW),
         };
         g.set_layout(monitors);
         g
@@ -59,46 +60,36 @@ impl InputGate {
         Some((x.clamp(0, hi(w)), y.clamp(0, hi(h))))
     }
 
-    fn over_cap(&mut self, now: Instant) -> bool {
-        match self.window_start {
-            Some(t) if now.saturating_duration_since(t) < Duration::from_secs(1) => {}
-            _ => {
-                self.window_start = Some(now);
-                self.count = 0;
-            }
-        }
-        self.count += 1;
-        self.count > MAX_PER_SECOND
-    }
-
     /// Check one input message (`ty` 0x0300–0x0304) and its body.
-    pub fn check(&mut self, now: Instant, ty: u16, body: &[u8]) -> Verdict {
-        if self.over_cap(now) {
-            return Verdict::BadMessage;
+    pub fn check(&mut self, now: Instant, ty: u16, body: &[u8]) -> InputVerdict {
+        if self.rate.is_over_cap(now) {
+            return InputVerdict::BadMessage;
         }
         let out = match ty {
-            KEY => Key::decode(body).map(|k| {
+            message_type::KEY => Key::decode(body).map(|k| {
                 (evdev_for(k.code).is_some() && self.has(k.monitor_id)).then(|| body.to_vec())
             }),
-            POINTER_MOVE => PointerMove::decode(body).map(|m| {
+            message_type::POINTER_MOVE => PointerMove::decode(body).map(|m| {
                 let (x, y) = self.clamp(m.monitor_id, m.x, m.y)?;
                 PointerMove { x, y, ..m }.encode().ok()
             }),
-            POINTER_BUTTON => PointerButton::decode(body).map(|p| {
+            message_type::POINTER_BUTTON => PointerButton::decode(body).map(|p| {
                 let (x, y) = self.clamp(p.monitor_id, p.x, p.y)?;
                 PointerButton { x, y, ..p }.encode().ok()
             }),
-            WHEEL => Wheel::decode(body).map(|w| self.has(w.monitor_id).then(|| body.to_vec())),
-            TOUCH => Touch::decode(body).map(|t| {
+            message_type::WHEEL => {
+                Wheel::decode(body).map(|w| self.has(w.monitor_id).then(|| body.to_vec()))
+            }
+            message_type::TOUCH => Touch::decode(body).map(|t| {
                 let (x, y) = self.clamp(t.monitor_id, t.x, t.y)?;
                 Touch { x, y, ..t }.encode().ok()
             }),
-            _ => return Verdict::BadMessage,
+            _ => return InputVerdict::BadMessage,
         };
         match out {
-            Err(_) => Verdict::BadMessage,
-            Ok(None) => Verdict::Drop,
-            Ok(Some(b)) => Verdict::Forward(b),
+            Err(_) => InputVerdict::BadMessage,
+            Ok(None) => InputVerdict::Drop,
+            Ok(Some(b)) => InputVerdict::Forward(b),
         }
     }
 
@@ -111,6 +102,7 @@ impl InputGate {
 mod tests {
     use super::*;
     use jdv_proto::input::{MOD_SHIFT, TouchPhase, WheelMode};
+    use jdv_proto::message_type::{KEY, POINTER_BUTTON, POINTER_MOVE, TOUCH, WHEEL};
 
     fn gate() -> InputGate {
         InputGate::new(&[Monitor {
@@ -138,9 +130,9 @@ mod tests {
     fn key_code_and_monitor() {
         let (mut g, t) = (gate(), Instant::now());
         let ok = key(0, "KeyA");
-        assert_eq!(g.check(t, KEY, &ok), Verdict::Forward(ok));
-        assert_eq!(g.check(t, KEY, &key(0, "NoSuchKey")), Verdict::Drop);
-        assert_eq!(g.check(t, KEY, &key(1, "KeyA")), Verdict::Drop);
+        assert_eq!(g.check(t, KEY, &ok), InputVerdict::Forward(ok));
+        assert_eq!(g.check(t, KEY, &key(0, "NoSuchKey")), InputVerdict::Drop);
+        assert_eq!(g.check(t, KEY, &key(1, "KeyA")), InputVerdict::Drop);
     }
 
     #[test]
@@ -157,15 +149,15 @@ mod tests {
         };
         assert_eq!(
             g.check(t, POINTER_MOVE, &mv(-2, 5000)),
-            Verdict::Forward(mv(0, 719))
+            InputVerdict::Forward(mv(0, 719))
         );
         assert_eq!(
             g.check(t, POINTER_MOVE, &mv(1280, 3)),
-            Verdict::Forward(mv(1279, 3))
+            InputVerdict::Forward(mv(1279, 3))
         );
         assert_eq!(
             g.check(t, POINTER_MOVE, &mv(i32::MIN, i32::MAX)),
-            Verdict::Forward(mv(0, 719))
+            InputVerdict::Forward(mv(0, 719))
         );
         let b = |monitor_id, x| {
             PointerButton {
@@ -185,9 +177,9 @@ mod tests {
             x: 100,
             y: 0,
         };
-        let want = Verdict::Forward(clamped.encode().unwrap());
+        let want = InputVerdict::Forward(clamped.encode().unwrap());
         assert_eq!(g.check(t, POINTER_BUTTON, &b(0, 100)), want);
-        assert_eq!(g.check(t, POINTER_BUTTON, &b(4, 100)), Verdict::Drop);
+        assert_eq!(g.check(t, POINTER_BUTTON, &b(4, 100)), InputVerdict::Drop);
         let moved = |monitor_id| {
             PointerMove {
                 monitor_id,
@@ -197,7 +189,7 @@ mod tests {
             .encode()
             .unwrap()
         };
-        assert_eq!(g.check(t, POINTER_MOVE, &moved(7)), Verdict::Drop);
+        assert_eq!(g.check(t, POINTER_MOVE, &moved(7)), InputVerdict::Drop);
     }
 
     #[test]
@@ -213,8 +205,8 @@ mod tests {
             .encode()
             .unwrap()
         };
-        assert_eq!(g.check(t, WHEEL, &w(0)), Verdict::Forward(w(0)));
-        assert_eq!(g.check(t, WHEEL, &w(3)), Verdict::Drop);
+        assert_eq!(g.check(t, WHEEL, &w(0)), InputVerdict::Forward(w(0)));
+        assert_eq!(g.check(t, WHEEL, &w(3)), InputVerdict::Drop);
         let tc = |m, x| {
             Touch {
                 monitor_id: m,
@@ -226,17 +218,23 @@ mod tests {
             .encode()
             .unwrap()
         };
-        assert_eq!(g.check(t, TOUCH, &tc(0, 10)), Verdict::Forward(tc(0, 10)));
-        assert_eq!(g.check(t, TOUCH, &tc(0, -9)), Verdict::Forward(tc(0, 0)));
-        assert_eq!(g.check(t, TOUCH, &tc(2, 10)), Verdict::Drop);
+        assert_eq!(
+            g.check(t, TOUCH, &tc(0, 10)),
+            InputVerdict::Forward(tc(0, 10))
+        );
+        assert_eq!(
+            g.check(t, TOUCH, &tc(0, -9)),
+            InputVerdict::Forward(tc(0, 0))
+        );
+        assert_eq!(g.check(t, TOUCH, &tc(2, 10)), InputVerdict::Drop);
     }
 
     #[test]
     fn malformed_and_unknown_type() {
         let (mut g, t) = (gate(), Instant::now());
-        assert_eq!(g.check(t, KEY, &[0, 0]), Verdict::BadMessage);
-        assert_eq!(g.check(t, TOUCH, &[0; 40]), Verdict::BadMessage);
-        assert_eq!(g.check(t, 0x0305, &[]), Verdict::BadMessage);
+        assert_eq!(g.check(t, KEY, &[0, 0]), InputVerdict::BadMessage);
+        assert_eq!(g.check(t, TOUCH, &[0; 40]), InputVerdict::BadMessage);
+        assert_eq!(g.check(t, 0x0305, &[]), InputVerdict::BadMessage);
     }
 
     #[test]
@@ -244,13 +242,13 @@ mod tests {
         let (mut g, t0) = (gate(), Instant::now());
         let k = key(0, "KeyA");
         for _ in 0..MAX_PER_SECOND {
-            assert!(matches!(g.check(t0, KEY, &k), Verdict::Forward(_)));
+            assert!(matches!(g.check(t0, KEY, &k), InputVerdict::Forward(_)));
         }
         let late = t0 + Duration::from_millis(999);
-        assert_eq!(g.check(late, KEY, &k), Verdict::BadMessage);
+        assert_eq!(g.check(late, KEY, &k), InputVerdict::BadMessage);
         // The next second starts a new window.
         let next = t0 + Duration::from_secs(1);
-        assert!(matches!(g.check(next, KEY, &k), Verdict::Forward(_)));
+        assert!(matches!(g.check(next, KEY, &k), InputVerdict::Forward(_)));
     }
 
     #[test]
@@ -273,6 +271,9 @@ mod tests {
             .encode()
             .unwrap()
         };
-        assert_eq!(g.check(t, POINTER_MOVE, &mv(500)), Verdict::Forward(mv(63)));
+        assert_eq!(
+            g.check(t, POINTER_MOVE, &mv(500)),
+            InputVerdict::Forward(mv(63))
+        );
     }
 }

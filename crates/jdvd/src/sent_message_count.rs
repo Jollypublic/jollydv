@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use jdv_proto::frame::HEADER_LEN;
+use jdv_proto::{local_channel, message_type};
 use jdv_transport::queues::{LinkState, Make};
 use jdv_transport::slots::{SendVideo, SlotState};
 use jdv_transport::ws::CloseReason;
-use jdv_transport::{Incoming, SendOutcome, Session, Transport, TransportError};
+use jdv_transport::{Incoming, SendOutcome, ServerConnection, Transport, TransportError};
 use tokio::sync::watch;
 
 use crate::liveness::{Client, SendStamped};
@@ -50,28 +51,33 @@ fn message_type(m: &[u8]) -> u16 {
 /// The kind a whole client message (header and body) is counted as: an index into `KINDS`.
 fn kind(m: &[u8]) -> usize {
     match message_type(m) {
-        0x0100 if m.get(KEYFRAME_AT) == Some(&1) => 0,
-        0x0100 => 1,
-        0x0200 => TILE,
-        0x000B => 3,
-        0x0006 => 4,
-        0x0009 => 5,
-        0x0008 => 6,
+        message_type::VIDEO_FRAME if m.get(KEYFRAME_AT) == Some(&1) => 0,
+        message_type::VIDEO_FRAME => 1,
+        message_type::TILE => TILE,
+        message_type::CURSOR => 3,
+        message_type::LAYOUT => 4,
+        message_type::STATS => 5,
+        message_type::CLOCK_SYNC => 6,
+        // Every type of the clipboard family (0x04xx) and of the file family (0x05xx).
         0x0400..=0x04FF => 7,
         0x0500..=0x05FF => 8,
         _ => 9,
     }
 }
 
-/// Messages and bytes per kind, and the events beside them, since the last [`TxCount::take`].
+/// Messages and bytes per kind, and the events beside them, since the last
+/// [`SentMessageCount::take`].
 #[derive(Debug, Default)]
-pub struct TxCount {
+pub struct SentMessageCount {
     msgs: [AtomicU64; 10],
     bytes: [AtomicU64; 10],
     events: [AtomicU64; 5],
 }
 
-impl TxCount {
+// The old name, kept for the files that still use it.
+pub use SentMessageCount as TxCount;
+
+impl SentMessageCount {
     fn count(&self, k: usize, len: usize) {
         self.msgs[k].fetch_add(1, Relaxed);
         self.bytes[k].fetch_add(len as u64, Relaxed);
@@ -106,8 +112,8 @@ impl TxCount {
     /// A message jdvd queues for the agent: its `keyframe_request`s and `backpressure` changes.
     pub fn to_agent(&self, m: &[u8]) {
         match message_type(m) {
-            jdv_proto::local::KEYFRAME_REQUEST => self.event(KEY_REQ),
-            jdv_proto::local::BACKPRESSURE => self.event(BP),
+            local_channel::message_type::LOCAL_KEYFRAME_REQUEST => self.event(KEY_REQ),
+            local_channel::message_type::BACKPRESSURE => self.event(BP),
             _ => {}
         }
     }
@@ -135,16 +141,16 @@ impl TxCount {
 /// The client as the relay sees it: every call goes through, and each send is counted.
 pub struct Counted<'a, C> {
     inner: &'a mut C,
-    count: Arc<TxCount>,
+    count: Arc<SentMessageCount>,
 }
 
 impl<'a, C> Counted<'a, C> {
-    pub fn new(inner: &'a mut C, count: Arc<TxCount>) -> Self {
+    pub fn new(inner: &'a mut C, count: Arc<SentMessageCount>) -> Self {
         Counted { inner, count }
     }
 }
 
-impl<C: Session> Transport for Counted<'_, C> {
+impl<C: ServerConnection> Transport for Counted<'_, C> {
     fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError> {
         let (k, len) = (kind(&msg), msg.len());
         let r = self.inner.send(msg);
@@ -175,7 +181,7 @@ impl<C: Client> Client for Counted<'_, C> {
     }
 }
 
-impl<C: Session> Session for Counted<'_, C> {
+impl<C: ServerConnection> ServerConnection for Counted<'_, C> {
     fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
         let (k, len) = (kind(&msg), msg.len());
         let r = self.inner.send_video(msg);
@@ -214,7 +220,9 @@ impl<C: Session> Session for Counted<'_, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jdv_proto::channel;
     use jdv_proto::local::encode_message;
+    use jdv_proto::local_channel::message_type::{BACKPRESSURE, LOCAL_KEYFRAME_REQUEST, PAUSE};
     use jdv_proto::media::{Codec, VideoFrame};
 
     fn video(keyframe: bool, n: usize) -> Vec<u8> {
@@ -228,15 +236,20 @@ mod tests {
             regions: vec![],
             payload: &payload,
         };
-        encode_message(0x0100, 1, false, &f.encode().unwrap())
+        encode_message(
+            message_type::VIDEO_FRAME,
+            channel::VIDEO,
+            false,
+            &f.encode().unwrap(),
+        )
     }
 
     #[test]
     fn each_kind_and_event_is_counted_in_one_line_and_an_empty_count_gives_none() {
-        let c = TxCount::default();
+        let c = SentMessageCount::default();
         let (key, delta) = (video(true, 100), video(false, 10));
-        let tile = encode_message(0x0200, 2, false, &[0; 40]);
-        let stats = encode_message(0x0009, 0, true, &[0xa0]);
+        let tile = encode_message(message_type::TILE, channel::TILES, false, &[0; 40]);
+        let stats = encode_message(message_type::STATS, 0, true, &[0xa0]);
         let rec = |m: &[u8], r| c.video(kind(m), m.len(), &Ok(r));
         rec(&key, SendVideo::Sent);
         rec(&delta, SendVideo::Sent);
@@ -270,15 +283,15 @@ mod tests {
 
     #[test]
     fn refused_tiles_replaced_frames_and_agent_messages_are_events() {
-        let c = TxCount::default();
-        let tile = encode_message(0x0200, 2, false, &[0; 40]);
+        let c = SentMessageCount::default();
+        let tile = encode_message(message_type::TILE, channel::TILES, false, &[0; 40]);
         c.sent(kind(&tile), tile.len(), &Err(TransportError::Full));
         c.sent(kind(&tile), tile.len(), &Err(TransportError::Closed));
         let key = video(true, 5);
         c.video(kind(&key), key.len(), &Ok(SendVideo::Replaced));
-        c.to_agent(&encode_message(0x7F04, 0, false, &[0, 0]));
-        c.to_agent(&encode_message(0x7F00, 0, false, &[1]));
-        c.to_agent(&encode_message(0x7F02, 0, false, &[]));
+        c.to_agent(&encode_message(LOCAL_KEYFRAME_REQUEST, 0, false, &[0, 0]));
+        c.to_agent(&encode_message(BACKPRESSURE, 0, false, &[1]));
+        c.to_agent(&encode_message(PAUSE, 0, false, &[]));
         let l = c.take("s", 2.0).unwrap();
         assert!(l.starts_with("TX [s] 2.0s video_key=1/"), "{l}");
         assert!(l.contains(" tile=0/0 "), "{l}");
@@ -309,9 +322,9 @@ mod tests {
     #[tokio::test]
     async fn counted_is_a_client() {
         let (mut ws, _peer) = ws_pair().await;
-        let count = Arc::new(TxCount::default());
+        let count = Arc::new(SentMessageCount::default());
         let c = Counted::new(&mut ws, count.clone());
-        let stats = encode_message(0x0009, 0, true, &[0xa0]);
+        let stats = encode_message(message_type::STATS, 0, true, &[0xa0]);
         let len = stats.len();
         send_through(&c, stats);
         let l = count.take("s", 1.0).unwrap();
