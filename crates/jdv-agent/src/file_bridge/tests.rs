@@ -1,5 +1,5 @@
 use super::*;
-use crate::files::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
+use crate::file_upload::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
 use jdv_proto::control::{Bstr, Control};
 use jdv_proto::file::{ACK_EVERY, FileAccept, FileCancel, FileChunk, FileOffer};
 use jdv_proto::local::{self, Dir};

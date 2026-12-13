@@ -1,5 +1,6 @@
 //! Download sender, offers (spec/protocol.md §4.4): the protocol side without
-//! threads, as files.rs's `Inbox` is. Each listed file of the storage folder is a live server offer.
+//! threads, as file_upload.rs's `UploadReceiver` is. Each listed file of the storage folder is a
+//! live server offer.
 
 use std::collections::VecDeque;
 #[cfg(unix)]
@@ -12,10 +13,10 @@ use jdv_proto::file::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::clip_bridge::Out;
-use crate::files::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
+use crate::clipboard_bridge::Out;
+use crate::file_upload::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
 use crate::io::Message;
-use crate::storage::{Listed, ReadError, Storage};
+use crate::linux::file_store::{Listed, ReadError, Storage};
 
 /// The download in flight: one at a time, under the receiver's window.
 struct Download {
@@ -39,7 +40,7 @@ struct Offer {
 }
 
 /// The server's offers of the storage folder's files, and the messages for jdvd.
-pub struct Outbox {
+pub struct DownloadSender {
     store: Option<Storage>,
     offers: Vec<Offer>,
     /// The next even id; never reset, so no id is reused within the agent's life.
@@ -48,10 +49,10 @@ pub struct Outbox {
     out: VecDeque<Out>,
 }
 
-impl Outbox {
+impl DownloadSender {
     /// `None` when the storage folder could not be opened: nothing is offered.
     pub fn new(store: Option<Storage>) -> Self {
-        Outbox {
+        DownloadSender {
             store,
             offers: Vec::new(),
             next_id: 2,

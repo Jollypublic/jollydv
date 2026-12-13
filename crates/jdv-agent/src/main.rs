@@ -24,7 +24,7 @@ mod windows;
 use agent_loop as control;
 use bitrate_control as rate;
 use clipboard_bridge as clip_bridge;
-use file_download as files_out;
+#[cfg(any(windows, test))]
 use file_upload as files;
 use linux::file_store as storage;
 #[cfg(unix)]

@@ -10,9 +10,9 @@ impl Home {
         std::fs::create_dir_all(&p).unwrap();
         Home(p)
     }
-    fn outbox(&self) -> Outbox {
+    fn outbox(&self) -> DownloadSender {
         let euid = rustix::process::geteuid().as_raw();
-        Outbox::new(Some(Storage::open(&self.0, euid).unwrap()))
+        DownloadSender::new(Some(Storage::open(&self.0, euid).unwrap()))
     }
     fn file(&self, name: &str, body: &[u8]) -> PathBuf {
         let p = self.0.join("jdv-files").join(name);
@@ -32,7 +32,7 @@ enum Msg {
     Gone(u64),
 }
 
-fn drain(o: &mut Outbox) -> Vec<Msg> {
+fn drain(o: &mut DownloadSender) -> Vec<Msg> {
     let m = std::iter::from_fn(|| o.next_out()).map(|(ty, b)| match ty {
         FILE_OFFER => {
             let f = FileOffer::decode(&b).unwrap();
@@ -147,7 +147,7 @@ fn accept(id: u64, offset: u64) -> Message {
     msg(FILE_ACCEPT, FileAccept { id, offset }.encode())
 }
 /// An outbox with `name` of `body` offered, the offer drained; returns its id.
-fn offered_one(h: &Home, name: &str, body: &[u8]) -> (Outbox, u64) {
+fn offered_one(h: &Home, name: &str, body: &[u8]) -> (DownloadSender, u64) {
     let mut o = h.outbox();
     h.file(name, body);
     o.rescan();
@@ -155,7 +155,7 @@ fn offered_one(h: &Home, name: &str, body: &[u8]) -> (Outbox, u64) {
     (o, id)
 }
 /// Every message out, chunks as (offset, data), anything else as its type and body.
-fn pull(o: &mut Outbox) -> (Vec<(u64, Vec<u8>)>, Vec<Out>) {
+fn pull(o: &mut DownloadSender) -> (Vec<(u64, Vec<u8>)>, Vec<Out>) {
     let (mut chunks, mut rest) = (Vec::new(), Vec::new());
     while let Some((ty, b)) = o.next_out() {
         if ty == FILE_CHUNK {
@@ -274,7 +274,7 @@ fn a_file_shrunk_after_its_offer_is_gone() {
 }
 
 /// An outbox mid-download of a 2-window file: the first window pulled.
-fn mid_download(h: &Home) -> (Outbox, u64) {
+fn mid_download(h: &Home) -> (DownloadSender, u64) {
     let (mut o, id) = offered_one(h, "a.bin", &vec![7; 2 * WINDOW as usize]);
     o.on_jdvd(&accept(id, 0));
     assert_eq!(pull(&mut o).0.len() as u64, WINDOW / C);
@@ -282,7 +282,7 @@ fn mid_download(h: &Home) -> (Outbox, u64) {
 }
 
 /// The next rescan offers `name` again, under an id above `old`, and withdraws nothing.
-fn reoffered(o: &mut Outbox, old: u64, name: &str) {
+fn reoffered(o: &mut DownloadSender, old: u64, name: &str) {
     o.rescan();
     let m = drain(o);
     assert_eq!(m.len(), 1, "{m:?}");
@@ -391,7 +391,7 @@ fn reset_mid_download_ends_it() {
 
 #[test]
 fn no_storage_offers_nothing() {
-    let mut o = Outbox::new(None);
+    let mut o = DownloadSender::new(None);
     o.rescan();
     assert!(o.next_out().is_none());
 }

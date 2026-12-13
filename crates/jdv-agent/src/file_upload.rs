@@ -1,5 +1,6 @@
 //! Upload receiver (spec/protocol.md §4.4): the protocol side without threads, as
-//! clip_bridge.rs's `Clip` is. The storage sits behind `Store` so tests can fail its calls.
+//! clipboard_bridge.rs's `Clip` is. The storage sits behind `FileStore` so tests can fail its
+//! calls.
 
 use std::collections::VecDeque;
 use std::io;
@@ -12,11 +13,11 @@ use jdv_proto::file::{
 use jdv_proto::file_name;
 use sha2::{Digest, Sha256};
 
-use crate::clip_bridge::Out;
+use crate::clipboard_bridge::Out;
 use crate::io::Message;
-use crate::storage::CommitError;
+use crate::linux::file_store::CommitError;
 #[cfg(unix)]
-use crate::storage::{Partial, Storage};
+use crate::linux::file_store::{Partial, Storage};
 
 pub const FILE_OFFER: u16 = 0x0500;
 pub const FILE_ACCEPT: u16 = 0x0501;
@@ -27,7 +28,7 @@ pub const FILE_CANCEL: u16 = 0x0504;
 const RESERVE: u64 = 1_073_741_824;
 
 /// The storage calls the receiver makes.
-pub trait Store {
+pub trait FileStore {
     type Part;
     fn create_partial(&self, id: u64) -> io::Result<Self::Part>;
     fn discard(&self, part: Self::Part) -> io::Result<()>;
@@ -48,8 +49,14 @@ pub trait Store {
     fn commit(&self, part: Self::Part, name: &str) -> Result<String, CommitError>;
 }
 
+// The old names, for the files under `windows/` that still use them.
+#[cfg(any(windows, test))]
+pub use FileStore as Store;
+#[cfg(test)]
+pub use UploadReceiver as Inbox;
+
 #[cfg(unix)]
-impl Store for Storage {
+impl FileStore for Storage {
     type Part = Partial;
     fn create_partial(&self, id: u64) -> io::Result<Partial> {
         Storage::create_partial(self, id)
@@ -89,16 +96,16 @@ struct Upload<P> {
 }
 
 /// Client uploads relayed by jdvd: one in flight, its partial file, and the messages for jdvd.
-pub struct Inbox<S: Store> {
+pub struct UploadReceiver<S: FileStore> {
     store: Option<S>,
     current: Option<Upload<S::Part>>,
     out: VecDeque<Out>,
 }
 
-impl<S: Store> Inbox<S> {
+impl<S: FileStore> UploadReceiver<S> {
     /// `None` when the storage folder could not be opened: every offer gets `unavailable`.
     pub fn new(store: Option<S>) -> Self {
-        Inbox {
+        UploadReceiver {
             store,
             current: None,
             out: VecDeque::new(),

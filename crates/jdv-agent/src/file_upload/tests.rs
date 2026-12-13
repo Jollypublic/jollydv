@@ -19,7 +19,7 @@ fn cancel(id: u64) -> Message {
     let reason = file::CANCELLED.into();
     msg(FILE_CANCEL, FileCancel { id, reason }.encode())
 }
-fn drain<S: Store>(i: &mut Inbox<S>) -> Vec<Out> {
+fn drain<S: FileStore>(i: &mut UploadReceiver<S>) -> Vec<Out> {
     std::iter::from_fn(|| i.next_out()).collect()
 }
 fn cancelled(out: &[Out]) -> Vec<(u64, String)> {
@@ -39,9 +39,9 @@ impl Home {
         std::fs::create_dir_all(&p).unwrap();
         Home(p)
     }
-    fn inbox(&self) -> Inbox<Storage> {
+    fn inbox(&self) -> UploadReceiver<Storage> {
         let euid = rustix::process::geteuid().as_raw();
-        Inbox::new(Some(Storage::open(&self.0, euid).unwrap()))
+        UploadReceiver::new(Some(Storage::open(&self.0, euid).unwrap()))
     }
     fn partials(&self) -> usize {
         let p = self.0.join("jdv-files/.partial");
@@ -68,7 +68,7 @@ struct Fake {
     /// An errno besides `ENOSPC` that `is_full` claims.
     full: Cell<Option<Errno>>,
 }
-impl Store for Fake {
+impl FileStore for Fake {
     fn write(&self, _: &(), data: &[u8]) -> io::Result<()> {
         if let Some(e) = self.fail.get() {
             return Err(io::Error::from_raw_os_error(e.raw_os_error()));
@@ -145,7 +145,7 @@ fn a_tick_leaves_an_upload_alone_where_the_store_is_always_there() {
 
 #[test]
 fn no_storage_is_unavailable() {
-    let mut i = Inbox::<Storage>::new(None);
+    let mut i = UploadReceiver::<Storage>::new(None);
     i.on_jdvd(&offer(1, "a.txt", 5));
     assert_eq!(cancelled(&drain(&mut i)), [(1, file::UNAVAILABLE.into())]);
 }
@@ -154,7 +154,7 @@ fn no_storage_is_unavailable() {
 fn an_offer_leaving_under_1_gib_free_is_space_floor() {
     let fake = |free| {
         let live = Cell::new(0);
-        Inbox::new(Some(Fake {
+        UploadReceiver::new(Some(Fake {
             free,
             live,
             ..Fake::default()
@@ -172,7 +172,7 @@ fn an_offer_leaving_under_1_gib_free_is_space_floor() {
 
 #[test]
 fn a_free_space_error_is_no_space_or_unavailable_when_the_store_says_so() {
-    let mut i = Inbox::new(Some(Fake::default()));
+    let mut i = UploadReceiver::new(Some(Fake::default()));
     i.store.as_ref().unwrap().free_err.set(Some(Errno::IO));
     i.on_jdvd(&offer(1, "a.txt", 5));
     assert_eq!(cancelled(&drain(&mut i)), [(1, file::NO_SPACE.into())]);
@@ -184,7 +184,7 @@ fn a_free_space_error_is_no_space_or_unavailable_when_the_store_says_so() {
 
 #[test]
 fn a_write_error_the_store_marks_full_is_no_space() {
-    let mut i = Inbox::new(Some(Fake {
+    let mut i = UploadReceiver::new(Some(Fake {
         free: 5 + RESERVE,
         ..Fake::default()
     }));
@@ -245,9 +245,9 @@ fn chunk(id: u64, offset: u64, data: Vec<u8>) -> Message {
     msg(FILE_CHUNK, FileChunk { id, offset, data }.encode())
 }
 /// An inbox over a roomy fake with upload 1 of `size` accepted.
-fn upload(size: u64) -> Inbox<Fake> {
+fn upload(size: u64) -> UploadReceiver<Fake> {
     let free = u64::MAX / 2;
-    let mut i = Inbox::new(Some(Fake {
+    let mut i = UploadReceiver::new(Some(Fake {
         free,
         ..Fake::default()
     }));
@@ -255,7 +255,7 @@ fn upload(size: u64) -> Inbox<Fake> {
     assert_eq!(drain(&mut i)[0].0, FILE_ACCEPT);
     i
 }
-fn fake(i: &Inbox<Fake>) -> &Fake {
+fn fake(i: &UploadReceiver<Fake>) -> &Fake {
     i.store.as_ref().unwrap()
 }
 fn acks(out: &[Out]) -> Vec<u64> {
@@ -268,7 +268,7 @@ fn acks(out: &[Out]) -> Vec<u64> {
     a.collect()
 }
 /// The upload was cancelled with `reason`, its partial removed, and it is no longer in flight.
-fn ended(i: &mut Inbox<Fake>, reason: &str) {
+fn ended(i: &mut UploadReceiver<Fake>, reason: &str) {
     assert_eq!(cancelled(&drain(i)), [(1, reason.into())]);
     assert_eq!(fake(i).live.get(), 0);
     assert!(i.current.is_none());
@@ -356,7 +356,7 @@ fn each_chunk_rule_broken_is_sequence_and_discards_the_partial() {
         assert!(i.current.is_none(), "{rule}");
     }
     // With no upload in flight a chunk is ignored.
-    let mut i = Inbox::new(Some(Fake::default()));
+    let mut i = UploadReceiver::new(Some(Fake::default()));
     i.on_jdvd(&chunk(1, 0, full()));
     assert!(drain(&mut i).is_empty());
 }
@@ -397,7 +397,7 @@ fn done(id: u64, sha256: Vec<u8>) -> Message {
     msg(FILE_DONE, FileDone { id, sha256, name }.encode())
 }
 /// Upload 1 of `data` as `name` into the real storage, every chunk sent, the acks drained.
-fn sent(h: &Home, name: &str, data: &[u8]) -> Inbox<Storage> {
+fn sent(h: &Home, name: &str, data: &[u8]) -> UploadReceiver<Storage> {
     let mut i = h.inbox();
     i.on_jdvd(&offer(1, name, data.len() as u64));
     for (n, part) in data.chunks(CHUNK).enumerate() {
@@ -407,7 +407,7 @@ fn sent(h: &Home, name: &str, data: &[u8]) -> Inbox<Storage> {
     i
 }
 /// The upload was cancelled with `reason`, nothing is left in `.partial` and nothing in flight.
-fn refused(h: &Home, i: &mut Inbox<Storage>, reason: &str) {
+fn refused(h: &Home, i: &mut UploadReceiver<Storage>, reason: &str) {
     assert_eq!(cancelled(&drain(i)), [(1, reason.into())]);
     assert_eq!(h.partials(), 0);
     assert!(i.current.is_none());
