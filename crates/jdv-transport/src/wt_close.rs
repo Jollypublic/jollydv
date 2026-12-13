@@ -5,8 +5,7 @@
 use tokio::time::{Instant, timeout_at};
 use wtransport::VarInt;
 
-use crate::shared::{CLOSE_TIMEOUT, Closing, Shared};
-use crate::ws::WriteMsg;
+use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, WriteMsg};
 use crate::wt_send::Streams;
 
 /// (1) Writes what control holds when `end` asks for a drain, (2) finishes the live stream and
@@ -32,21 +31,22 @@ pub(crate) async fn close(s: &Shared, st: &mut Streams, end: Closing) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wt::tests::{LONG, WAIT, msg};
+    use crate::wt::tests::{LONG, WAIT};
     use crate::wt_send::tests::{authed, big_video, read_msg};
     use crate::{CloseReason, Transport, TransportError};
     use futures_util::FutureExt;
+    use jdv_proto::testing::message;
     use std::time::Duration;
     use tokio::time::{sleep, timeout};
     use wtransport::Connection;
     use wtransport::error::ConnectionError;
 
     fn bye() -> Vec<u8> {
-        msg(0, 0x000F, 1, b"\xa1\x66reason\x6asuperseded")
+        message(0x000F, b"\xa1\x66reason\x6asuperseded")
     }
 
     fn bad_message() -> Vec<u8> {
-        msg(0, 0x000E, 1, b"\xa1\x64code\x6bbad_message")
+        message(0x000E, b"\xa1\x64code\x6bbad_message")
     }
 
     /// The application close code the client's connection ended with; the reason is empty.

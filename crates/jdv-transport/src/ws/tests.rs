@@ -1,20 +1,11 @@
 use super::*;
+use crate::{ServerConnection, Transport};
+use jdv_proto::testing::message;
 use jdv_proto::tiles::Tile;
+use jdv_proto::{encode_message, message_type};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 use tokio::io::duplex;
-
-fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
-    let h = Header {
-        channel,
-        message_type,
-        flags,
-        length: body.len() as u32,
-    };
-    let mut v = h.encode().to_vec();
-    v.extend_from_slice(body);
-    v
-}
 
 #[test]
 fn config_comes_from_channel_limits() {
@@ -52,7 +43,7 @@ async fn round_trip_and_unsent_video_is_replaced() {
     let got = client.recv().await.unwrap().unwrap();
     assert!(got.body.ends_with(b"two"));
     assert!(got.known);
-    server.send(msg(0, 0x0004, 1, b"\xa0")).unwrap();
+    server.send(message(0x0004, b"\xa0")).unwrap();
     assert_eq!(client.recv().await.unwrap().unwrap().header.channel, 0);
 }
 
@@ -60,7 +51,7 @@ async fn round_trip_and_unsent_video_is_replaced() {
 async fn send_rejects_bad_messages() {
     let (server, _client) = pair().await;
     // wrong direction: the server may not send input
-    assert!(server.send(msg(3, 0x0301, 0, b"x")).is_err());
+    assert!(server.send(message(0x0301, b"x")).is_err());
     // length field disagrees with the payload
     let mut m = crate::video_msg(0, true, b"abc");
     m.pop();
@@ -75,7 +66,7 @@ async fn oversize_and_bad_input_are_refused() {
     // A raw peer that ignores our limits.
     let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
     // Header declares a small body but the message is far over the size cap.
-    let big = msg(4, 0x0400, 1, &vec![0u8; 40_000]);
+    let big = message(0x0400, &vec![0u8; 40_000]);
     peer.send(Message::Binary(big.into())).await.unwrap();
     assert!(matches!(
         server.recv().await,
@@ -87,15 +78,7 @@ async fn oversize_and_bad_input_are_refused() {
     server.auth_done();
     let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
     // Declared length 100 on a 64-byte-limit input channel: refused from the header alone.
-    let mut m = Header {
-        channel: 3,
-        message_type: 0x0301,
-        flags: 0,
-        length: 100,
-    }
-    .encode()
-    .to_vec();
-    m.extend_from_slice(&[0; 100]);
+    let m = encode_message(3, 0x0301, 0, &[0; 100]);
     peer.send(Message::Binary(m.into())).await.unwrap();
     assert_eq!(
         server.recv().await.unwrap_err(),
@@ -152,8 +135,8 @@ async fn pre_auth_stream_is_not_read_past_78_bytes() {
 #[tokio::test]
 async fn pipelined_message_after_auth_done_passes() {
     let (mut server, mut peer) = raw_server().await;
-    let first = msg(4, 0x0400, 1, &[1; 32]);
-    let second = msg(4, 0x0400, 1, &[2; 92]);
+    let first = message(0x0400, &[1; 32]);
+    let second = message(0x0400, &[2; 92]);
     assert_eq!((first.len(), second.len()), (40, 100));
     peer.send(Message::Binary(first.into())).await.unwrap();
     peer.send(Message::Binary(second.into())).await.unwrap();
@@ -167,7 +150,7 @@ async fn client_role_starts_authenticated() {
     let (a, b) = duplex(1 << 16);
     let mut client = WsTransport::from_raw(a, Role::Client, Dir::ClientToServer, None).await;
     let mut peer = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
-    let m = msg(1, 0x0100, 0, &[0; 92]);
+    let m = message(0x0100, &[0; 92]);
     peer.send(Message::Binary(m.into())).await.unwrap();
     assert_eq!(client.recv().await.unwrap().unwrap().body.len(), 92);
 }
@@ -188,7 +171,7 @@ async fn stalled_pair() -> (WsTransport<Pipe>, Peer) {
 }
 
 fn ctrl() -> Vec<u8> {
-    msg(0, 0x6FFF, 0, &[0; 8192])
+    encode_message(0, 0x6FFF, 0, &[0; 8192])
 }
 
 /// A whole `tile` message for `monitor` whose body is `body_len` bytes.
@@ -207,7 +190,7 @@ pub(crate) fn tile_for(monitor: u16, body_len: usize) -> Vec<u8> {
     }
     .encode()
     .unwrap();
-    msg(2, 0x0200, 0, &body)
+    message(0x0200, &body)
 }
 
 fn tile() -> Vec<u8> {
@@ -219,7 +202,7 @@ fn tile() -> Vec<u8> {
 async fn tile_waits_behind_an_unwritten_layout() {
     let (server, mut client) = pair().await;
     server.send(tile_for(0, 100)).unwrap();
-    server.send(msg(0, TYPE_LAYOUT, 1, b"\xa0")).unwrap();
+    server.send(message(message_type::LAYOUT, b"\xa0")).unwrap();
     assert_eq!(client.recv().await.unwrap().unwrap().header.channel, 0);
     assert_eq!(client.recv().await.unwrap().unwrap().header.channel, 2);
 }
@@ -231,7 +214,7 @@ async fn discard_monitor_drops_that_monitors_video_and_tiles_only() {
     server.send(crate::video_msg(1, true, b"one")).unwrap();
     server.send(tile_for(0, 100)).unwrap();
     server.send(tile_for(1, 100)).unwrap();
-    Session::discard_monitor(&server, 0);
+    ServerConnection::discard_monitor(&server, 0);
     let mut got = vec![];
     for _ in 0..2 {
         let m = client.recv().await.unwrap().unwrap();
@@ -257,7 +240,7 @@ async fn tile_cap_and_bad_body_are_refused() {
     assert_eq!(server.send(tile_for(0, 100)), Err(TransportError::Full));
     let (server, _client) = pair().await;
     assert_eq!(
-        server.send(msg(2, 0x0200, 0, b"short")),
+        server.send(message(0x0200, b"short")),
         Err(TransportError::Header(FrameError::Short))
     );
 }
@@ -323,7 +306,7 @@ async fn reads_pause_while_control_is_full_and_resume_when_it_drains() {
     fill_control(&server).await;
     let n = Arc::new(AtomicUsize::new(0));
     let h = loop_recv(server, n.clone());
-    let m = msg(0, 0x6FFF, 0, b"x");
+    let m = encode_message(0, 0x6FFF, 0, b"x");
     peer.send(Message::Binary(m.into())).await.unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(n.load(Relaxed), 0, "the socket is not polled while paused");
@@ -349,7 +332,7 @@ async fn a_waiting_recv_is_woken_by_close() {
 #[tokio::test(start_paused = true)]
 async fn control_queued_before_close_arrives_before_the_close_frame() {
     let (server, mut peer) = stalled_pair().await;
-    server.send(msg(0, 0x6FFF, 0, b"hi")).unwrap();
+    server.send(encode_message(0, 0x6FFF, 0, b"hi")).unwrap();
     server.close(CloseReason::Normal);
     assert_eq!(server.send(ctrl()), Err(TransportError::Closed));
     match peer.next().await.unwrap().unwrap() {
@@ -407,10 +390,10 @@ async fn registry_failures_leave_the_connection_open_for_one_reply() {
         let mut server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
         let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
         server.auth_done();
-        let m = msg(0, ty, 0, b"");
+        let m = encode_message(0, ty, 0, b"");
         peer.send(Message::Binary(m.into())).await.unwrap();
         assert_eq!(server.recv().await, Err(TransportError::Header(want)));
-        server.send(msg(0, 0x000E, 1, b"\xa0")).unwrap();
+        server.send(message(0x000E, b"\xa0")).unwrap();
         server.close(CloseReason::BadMessage);
         let Some(Ok(Message::Binary(b))) = peer.next().await else {
             panic!("type {ty:#06x}: the reply must reach the peer");
@@ -455,7 +438,7 @@ async fn each_close_path_puts_its_code_on_the_wire() {
             Path::Close => server.close(CloseReason::Normal),
             Path::FrameError => {
                 // channel 9 does not exist
-                let bad = msg(9, 0, 0, b"");
+                let bad = encode_message(9, 0, 0, b"");
                 peer.send(Message::Binary(bad.into())).await.unwrap();
                 assert_eq!(
                     server.recv().await,
@@ -510,7 +493,7 @@ async fn stamped_message_is_made_when_written() {
     tokio::time::sleep(Duration::from_millis(1)).await; // the writer blocks in the video
     let ran = Arc::new(AtomicUsize::new(0));
     let r = ran.clone();
-    let stamped = msg(0, 0x6FFF, 0, b"stamped");
+    let stamped = encode_message(0, 0x6FFF, 0, b"stamped");
     let want = stamped.clone();
     server
         .send_stamped(Box::new(move || {
@@ -539,8 +522,8 @@ async fn stamped_message_is_made_when_written() {
 async fn malformed_stamped_message_closes_with_1002() {
     for bad in [
         vec![0; 3],
-        msg(0, TYPE_LAYOUT, 1, b"\xa0"),
-        msg(9, 0, 0, b""),
+        message(message_type::LAYOUT, b"\xa0"),
+        encode_message(9, 0, 0, b""),
     ] {
         let (server, mut peer) = stalled_pair().await;
         server.send_stamped(Box::new(move || bad)).unwrap();
@@ -557,7 +540,7 @@ async fn recv_dropped_half_way_through_a_message_loses_nothing() {
     use tokio::io::AsyncWriteExt;
     let (a, mut raw) = duplex(1 << 16);
     let mut client = WsTransport::from_raw(a, Role::Client, Dir::ClientToServer, None).await;
-    let m = msg(0, 0x0004, 1, b"\xa0");
+    let m = message(0x0004, b"\xa0");
     let mut frame = vec![0x82, m.len() as u8]; // an unmasked binary frame from the server
     frame.extend_from_slice(&m);
     raw.write_all(&frame[..5]).await.unwrap();

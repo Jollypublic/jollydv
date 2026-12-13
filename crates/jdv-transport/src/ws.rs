@@ -18,12 +18,11 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::queues::{LinkState, Make, Queues};
-use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, Turn};
-use crate::slots::{SendVideo, SlotState, Slots};
-use crate::{Incoming, SendOutcome, Session, Transport, TransportError};
-
-pub(crate) const TYPE_LAYOUT: u16 = 0x0006;
-pub(crate) const TYPE_CURSOR: u16 = 0x000B;
+// `ws::CloseReason` stays a path: the server names it there.
+pub use crate::shared::CloseReason;
+use crate::shared::{CLOSE_TIMEOUT, Closing, Shared, SharedTransport, WriteMsg, write_loop};
+use crate::slots::Slots;
+use crate::{Incoming, ServerConnection, TransportError};
 
 /// Largest WebSocket payload (header included) a peer may send us, from the channel limits.
 fn max_payload(recv: Dir, ext_limit: Option<u32>) -> usize {
@@ -115,130 +114,11 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for PreAuthCap<S> {
     }
 }
 
-/// The WebSocket close code to send for a transport error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloseReason {
-    Normal,
-    BadMessage,
-    NotBinary,
-    ControlStall,
-    TooLarge,
-}
-
-impl CloseReason {
-    pub fn code(self) -> u16 {
-        match self {
-            Self::Normal => 1000,
-            Self::BadMessage => 1002,
-            Self::NotBinary => 1003,
-            Self::ControlStall => 1008,
-            Self::TooLarge => 1009,
-        }
-    }
-
-    pub fn for_error(e: &TransportError) -> Self {
-        match e {
-            TransportError::Closed => Self::Normal,
-            TransportError::Full => Self::ControlStall,
-            TransportError::NotBinary => Self::NotBinary,
-            TransportError::Header(FrameError::TooLarge) => Self::TooLarge,
-            TransportError::Header(_) | TransportError::WebSocket(_) => Self::BadMessage,
-        }
-    }
-}
-
 type Sink<S> = SplitSink<WebSocketStream<PreAuthCap<S>>, Message>;
-
-enum Step {
-    Sent,
-    Failed,
-    Stalled,
-    /// The close was started without a drain, or its 2 s have run out.
-    Abort,
-}
-
-async fn sleep_opt(t: Option<Instant>) {
-    match t {
-        Some(t) => tokio::time::sleep_until(t).await,
-        None => std::future::pending().await,
-    }
-}
-
-/// One write (`send`: true once written whole), raced against the control stall deadline and
-/// the close deadline, so neither a full control queue nor a `close` waits for a peer that has
-/// stopped reading.
-async fn send_one(
-    s: &Shared,
-    link: &mut watch::Receiver<LinkState>,
-    close: &mut watch::Receiver<Option<Closing>>,
-    send: impl Future<Output = bool>,
-) -> Step {
-    tokio::pin!(send);
-    loop {
-        let stall = s.q.lock().unwrap().stall_deadline();
-        let c = *close.borrow();
-        if c.is_some_and(|c| !c.drain) {
-            return Step::Abort;
-        }
-        tokio::select! {
-            r = &mut send => return if r { Step::Sent } else { Step::Failed },
-            () = sleep_opt(stall) => {}
-            _ = link.changed() => {}
-            () = sleep_opt(c.map(|c| c.at + CLOSE_TIMEOUT)) => return Step::Abort,
-            _ = close.changed() => {}
-        }
-        s.q.lock().unwrap().tick(Instant::now());
-        if link.borrow().stalled {
-            return Step::Stalled;
-        }
-    }
-}
-
-/// Where a writer puts one whole message; the future is true once it is written.
-pub(crate) trait WriteMsg {
-    fn write(&mut self, m: Vec<u8>) -> impl Future<Output = bool> + Send;
-}
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> WriteMsg for Sink<S> {
     async fn write(&mut self, m: Vec<u8>) -> bool {
         self.send(Message::Binary(m.into())).await.is_ok()
-    }
-}
-
-/// The writer's loop, both transports': it takes [`Shared::next`] and hands each whole message
-/// to `write` until a close reason is set, and returns that reason.
-pub(crate) async fn write_loop(s: &Shared, write: &mut impl WriteMsg) -> Closing {
-    let mut link = s.q.lock().unwrap().subscribe();
-    let mut close = s.close.subscribe();
-    let mut turn = Turn::default();
-    loop {
-        let c = *close.borrow();
-        if let Some(c) = c {
-            return c;
-        }
-        let next = s.next(&mut turn, Instant::now());
-        match next {
-            Some((e, is_layout)) => {
-                let step = match s.build(e) {
-                    Some(m) => send_one(s, &mut link, &mut close, write.write(m)).await,
-                    None => Step::Failed, // a stamped message failing `check`: as a bad write
-                };
-                match step {
-                    Step::Sent => {
-                        if is_layout {
-                            s.slots.lock().unwrap().layout_written();
-                        }
-                    }
-                    Step::Abort => {}
-                    Step::Failed => s.end(CloseReason::BadMessage, false),
-                    Step::Stalled => s.end(CloseReason::ControlStall, false),
-                }
-            }
-            None => tokio::select! {
-                () = s.wake.notified() => {}
-                _ = close.changed() => {}
-            },
-        }
     }
 }
 
@@ -265,7 +145,7 @@ async fn writer<S: AsyncRead + AsyncWrite + Unpin + Send>(s: Arc<Shared>, mut tx
     drop(tx);
 }
 
-/// A [`Transport`] over one WebSocket connection.
+/// A [`Transport`](crate::Transport) over one WebSocket connection.
 pub struct WsTransport<S> {
     own: Dir,
     ext_limit: Option<u32>,
@@ -324,12 +204,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> WsTransport<S> {
     /// progress, sends what control already holds, then a close frame carrying `reason`, all
     /// within 2 s of this call. A pending or the next `recv` then returns `Closed`.
     pub fn close(&self, reason: CloseReason) {
-        self.shared.end(reason, true);
+        ServerConnection::close(self, reason);
     }
 
     /// Why the connection ended locally, if it did (the first reason wins).
     pub fn close_reason(&self) -> Option<CloseReason> {
-        self.shared.close.borrow().map(|c| c.reason)
+        ServerConnection::close_reason(self)
     }
 
     /// Lifts the pre-auth read cap and the 64-byte message check.
@@ -355,78 +235,29 @@ impl<S> WsTransport<S> {
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session for WsTransport<S> {
-    fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
-        self.shared.send_video(msg)
-    }
-
-    fn auth_done(&self) {
-        WsTransport::auth_done(self);
-    }
-
-    fn close(&self, reason: CloseReason) {
-        WsTransport::close(self, reason);
-    }
-
-    fn close_reason(&self) -> Option<CloseReason> {
-        WsTransport::close_reason(self)
-    }
-
-    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
-        self.link.clone()
-    }
-
-    fn slot_events(&self) -> watch::Receiver<SlotState> {
-        self.shared.slots.lock().unwrap().subscribe()
-    }
-
-    fn discard_monitor(&self, monitor: u16) {
-        self.shared.slots.lock().unwrap().discard_monitor(monitor);
-    }
-
-    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
-        self.shared.ended.subscribe()
-    }
-
-    fn audio_dropped(&self) -> u64 {
-        self.shared.audio_dropped()
-    }
-
-    fn carries_audio(&self) -> bool {
-        true
-    }
-}
-
 impl<S> Drop for WsTransport<S> {
     fn drop(&mut self) {
         self.shared.end(CloseReason::Normal, true);
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Transport for WsTransport<S> {
-    fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError> {
-        self.shared.send(msg)
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> SharedTransport for WsTransport<S> {
+    fn shared(&self) -> &Shared {
+        &self.shared
     }
 
-    async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
-        match self.read_one().await {
-            // Registry failures are the caller's to answer (protocol §1.1, "Who enforces what"),
-            // with `error` `bad_message` (§1, §2) and then `close`: the stream is still in sync,
-            // so the connection stays open for that one reply (§1).
-            Err(
-                e @ TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir),
-            ) => Err(e),
-            Err(e) if e != TransportError::Closed => {
-                self.failed = true;
-                self.shared.end(CloseReason::for_error(&e), false);
-                Err(e)
-            }
-            r => r,
-        }
+    fn control_queue_receiver(&self) -> &watch::Receiver<LinkState> {
+        &self.link
     }
-}
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> WsTransport<S> {
+    fn lift_pre_auth_cap(&self) {
+        WsTransport::auth_done(self);
+    }
+
+    fn set_failed(&mut self) {
+        self.failed = true;
+    }
+
     /// Cancel-safe: tungstenite keeps a partly read message in its own buffer, every future in
     /// the `select!` is cancel-safe, and nothing awaits once a message has been taken.
     async fn read_one(&mut self) -> Result<Option<Incoming>, TransportError> {

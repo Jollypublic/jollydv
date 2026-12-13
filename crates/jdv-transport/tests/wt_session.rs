@@ -7,8 +7,10 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use jdv_proto::encode_message;
 use jdv_proto::frame::{Dir, FrameError, HEADER_LEN, Header};
 use jdv_proto::media::{Codec, VideoFrame};
+use jdv_proto::testing::message;
 use jdv_transport::queues::LinkState;
 use jdv_transport::slots::SendVideo;
 use jdv_transport::ws::WsTransport;
@@ -26,16 +28,6 @@ use wtransport::{ClientConfig, Connection, Endpoint, Identity, RecvStream, SendS
 const WAIT: Duration = Duration::from_millis(200);
 const LONG: Duration = Duration::from_secs(10);
 
-fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
-    let h = Header {
-        channel,
-        message_type,
-        flags,
-        length: body.len() as u32,
-    };
-    [&h.encode()[..], body].concat()
-}
-
 fn video(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8> {
     let body = VideoFrame {
         frame_seq: 0,
@@ -48,11 +40,11 @@ fn video(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8> {
     }
     .encode()
     .unwrap();
-    msg(1, 0x0100, 0, &body)
+    message(0x0100, &body)
 }
 
 fn auth() -> Vec<u8> {
-    msg(0, 0x0003, 1, &[0xa0; 32])
+    message(0x0003, &[0xa0; 32])
 }
 
 fn message_type(m: &[u8]) -> u16 {
@@ -218,8 +210,8 @@ async fn video_outcomes_sent_replaced_full<S: Build>() {
     let out = server.send(video(2, true, &big)).unwrap();
     assert!(out.replaced_unsent);
     // not a video message, or not a parseable one
-    assert!(server.send_video(msg(0, 0x0004, 1, b"\xa0")).is_err());
-    assert!(server.send(msg(1, 0x0100, 0, b"junk")).is_err());
+    assert!(server.send_video(message(0x0004, b"\xa0")).is_err());
+    assert!(server.send(message(0x0100, b"junk")).is_err());
 }
 
 async fn drained_and_written_events<S: Build>() {
@@ -227,8 +219,8 @@ async fn drained_and_written_events<S: Build>() {
     let mut ev = server.slot_events();
     server.send_video(video(0, true, b"a")).unwrap();
     server.send_video(video(0, false, b"b")).unwrap(); // Full
-    server.send(msg(0, 0x0006, 1, b"\xa0")).unwrap(); // layout
-    server.send(msg(0, 0x000B, 1, b"\xa0")).unwrap(); // cursor
+    server.send(message(0x0006, b"\xa0")).unwrap(); // layout
+    server.send(message(0x000B, b"\xa0")).unwrap(); // cursor
     let first = peer.read().await.unwrap();
     assert_eq!(message_type(&first), 0x0006, "layout is the barrier");
     let second = peer.read().await.unwrap();
@@ -253,7 +245,7 @@ async fn close_with_a_reason_is_an_event_and_ends_the_peer<S: Build>() {
         .unwrap();
     assert_eq!(seen, Some(CloseReason::TooLarge));
     assert_eq!(
-        server.send(msg(0, 0x0004, 1, b"\xa0")),
+        server.send(message(0x0004, b"\xa0")),
         Err(TransportError::Closed)
     );
     assert_eq!(peer.read().await, None);
@@ -266,7 +258,7 @@ async fn auth_done_lifts_the_pre_auth_cap<S: Build>() {
     } = S::rig().await;
     assert_eq!(*server.control_queue_state().borrow(), LinkState::default());
     server.auth_done();
-    peer.write(msg(0, 0x0003, 1, &[0xa0; 100])).await;
+    peer.write(message(0x0003, &[0xa0; 100])).await;
     let got = timeout(LONG, server.recv())
         .await
         .unwrap()
@@ -282,15 +274,7 @@ async fn oversize_is_too_large<S: Build>() {
     } = S::rig().await;
     server.auth_done();
     // Declared length 100 on a 64-byte-limit input channel: refused from the header alone.
-    let mut m = Header {
-        channel: 3,
-        message_type: 0x0301,
-        flags: 0,
-        length: 100,
-    }
-    .encode()
-    .to_vec();
-    m.extend_from_slice(&[0; 100]);
+    let m = encode_message(3, 0x0301, 0, &[0; 100]);
     peer.write(m).await;
     let r = timeout(LONG, server.recv()).await.unwrap();
     assert_eq!(r, Err(TransportError::Header(FrameError::TooLarge)));
@@ -312,9 +296,11 @@ async fn reads_pause_while_control_is_full_and_resume_when_it_drains<S: Build>()
             break;
         }
         assert!(n < 20, "control never filled");
-        server.send(msg(0, 0x6FFF, 0, &[0; 8192])).unwrap();
+        server
+            .send(encode_message(0, 0x6FFF, 0, &[0; 8192]))
+            .unwrap();
     }
-    peer.write(msg(0, 0x6FFF, 0, b"x")).await;
+    peer.write(encode_message(0, 0x6FFF, 0, b"x")).await;
     assert!(timeout(WAIT, server.recv()).await.is_err(), "paused");
     while link.borrow().paused {
         peer.read().await.expect("still open");
@@ -338,11 +324,11 @@ async fn registry_failures_leave_the_connection_open_for_one_reply<S: Build>() {
             mut peer,
         } = S::rig().await;
         server.auth_done();
-        peer.write(msg(0, ty, 0, b"")).await;
+        peer.write(encode_message(0, ty, 0, b"")).await;
         let r = timeout(LONG, server.recv()).await.unwrap();
         assert_eq!(r, Err(TransportError::Header(want)), "type {ty:#06x}");
         assert_eq!(server.close_reason(), None, "still open");
-        server.send(msg(0, 0x000E, 1, b"\xa0")).unwrap(); // the one reply
+        server.send(message(0x000E, b"\xa0")).unwrap(); // the one reply
         server.close(CloseReason::BadMessage);
         let reply = peer.read().await.expect("the reply reaches the peer");
         assert_eq!(message_type(&reply), 0x000E, "type {ty:#06x}");
@@ -352,10 +338,10 @@ async fn registry_failures_leave_the_connection_open_for_one_reply<S: Build>() {
 
 async fn control_queued_before_close_arrives_before_the_close<S: Build>() {
     let Rig { server, mut peer } = S::rig().await;
-    let hi = msg(0, 0x6FFF, 0, b"hi");
+    let hi = encode_message(0, 0x6FFF, 0, b"hi");
     server.send(hi.clone()).unwrap();
     server.close(CloseReason::Normal);
-    let more = msg(0, 0x6FFF, 0, &[0; 8192]);
+    let more = encode_message(0, 0x6FFF, 0, &[0; 8192]);
     assert_eq!(server.send(more), Err(TransportError::Closed));
     assert_eq!(peer.read().await, Some(hi));
     assert_eq!(peer.read().await, None);
@@ -364,7 +350,9 @@ async fn control_queued_before_close_arrives_before_the_close<S: Build>() {
 async fn messages_keep_their_order<S: Build>() {
     let Rig { server, mut peer } = S::rig().await;
     for i in 0..1000u32 {
-        server.send(msg(0, 0x6FFF, 0, &i.to_le_bytes())).unwrap();
+        server
+            .send(encode_message(0, 0x6FFF, 0, &i.to_le_bytes()))
+            .unwrap();
     }
     for i in 0..1000u32 {
         let m = peer.read().await.expect("open");

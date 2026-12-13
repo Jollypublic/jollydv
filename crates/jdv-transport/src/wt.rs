@@ -1,22 +1,22 @@
 //! WebTransport transport: the live stream's reader (protocol
-//! §1.1); the bulk streams' reader is wt_bulk.rs, the writer and the traits wt_send.rs.
+//! §1.1); the bulk streams' reader is wt_bulk.rs, the writer wt_send.rs.
 
 use std::sync::{Arc, Mutex};
 
-use jdv_proto::frame::{Dir, FrameError};
+use jdv_proto::frame::Dir;
 use jdv_proto::stream::{PRE_AUTH_BYTES, StreamFramer, StreamMode};
 use tokio::sync::{Notify, watch};
 use wtransport::error::{ConnectionError, StreamReadError};
 use wtransport::{Connection, RecvStream};
 
-use crate::queues::{LinkState, Queues};
-use crate::shared::{Closing, Shared};
+use crate::queues::{LinkState, Make, Queues};
+use crate::shared::{Closing, Shared, SharedTransport};
 use crate::slots::Slots;
 use crate::wt_bulk::Bulk;
 use crate::wt_config::after_auth;
 use crate::wt_pace::Pacer;
 use crate::wt_send::{Streams, writer};
-use crate::{CloseReason, Incoming, TransportError};
+use crate::{CloseReason, Incoming, ServerConnection, Transport, TransportError};
 
 /// What one read from the live stream may take; the buffer is fixed.
 pub(crate) const READ_BUF: usize = 16 * 1024;
@@ -99,37 +99,43 @@ impl WtTransport {
     /// Records the end of the connection (the first reason wins); the writer closes it in order
     /// (wt_close.rs).
     pub fn close(&self, reason: CloseReason) {
-        self.shared.end(reason, true);
+        ServerConnection::close(self, reason);
     }
 
     pub fn close_reason(&self) -> Option<CloseReason> {
-        self.shared.close.borrow().map(|c| c.reason)
+        ServerConnection::close_reason(self)
     }
 
     /// The control-queue state; `paused` is the stop-reading state.
     pub fn control_queue_state(&self) -> watch::Receiver<LinkState> {
-        self.link.clone()
+        ServerConnection::control_queue_state(self)
     }
 
-    /// Next message from the live stream; `Ok(None)` when the peer closed the connection.
-    /// A registry failure (`FrameError::LocalType`, `FrameError::WrongChannelOrDir`) leaves the
-    /// connection open for the caller's one `error` `bad_message` and its `close`; any other
-    /// error ends it. Cancel-safe: the partial message is the framer's and the unread bytes
-    /// `buf`'s, never the future's.
+    /// Next message from the live stream: [`Transport::recv`], callable without the trait.
     pub async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
-        match self.read_one().await {
-            Err(
-                e @ TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir),
-            ) => Err(e),
-            Err(e) if e != TransportError::Closed => {
-                self.failed = true;
-                self.shared.end(CloseReason::for_error(&e), false);
-                Err(e)
-            }
-            r => r,
-        }
+        Transport::recv(self).await
+    }
+}
+
+impl SharedTransport for WtTransport {
+    fn shared(&self) -> &Shared {
+        &self.shared
     }
 
+    fn control_queue_receiver(&self) -> &watch::Receiver<LinkState> {
+        &self.link
+    }
+
+    fn lift_pre_auth_cap(&self) {
+        WtTransport::auth_done(self);
+    }
+
+    fn set_failed(&mut self) {
+        self.failed = true;
+    }
+
+    /// Cancel-safe: the partial message is the framer's and the unread bytes `buf`'s, never the
+    /// future's.
     async fn read_one(&mut self) -> Result<Option<Incoming>, TransportError> {
         loop {
             // A local close (not one our own error caused) releases the live stream.
@@ -218,10 +224,31 @@ impl WtTransport {
     }
 }
 
+impl WtTransport {
+    /// As [`WsTransport::send_stamped`](crate::ws::WsTransport::send_stamped).
+    pub fn send_stamped(&self, make: Make) -> Result<(), TransportError> {
+        self.shared.send_stamped(make)
+    }
+
+    /// The QUIC send window last set; 0 before the first write.
+    pub fn send_window(&self) -> u64 {
+        self.pacer.last()
+    }
+}
+
+impl Drop for WtTransport {
+    fn drop(&mut self) {
+        self.shared.end(CloseReason::Normal, true);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::wt_config::tests::pair_with;
+    use jdv_proto::encode_message;
+    use jdv_proto::frame::FrameError;
+    use jdv_proto::testing::message;
     use std::time::Duration;
     use tokio::time::{Instant, timeout};
     use wtransport::endpoint::endpoint_side::{Client, Server};
@@ -230,23 +257,13 @@ pub(crate) mod tests {
     pub(crate) const WAIT: Duration = Duration::from_millis(200);
     pub(crate) const LONG: Duration = Duration::from_secs(5);
 
-    pub(crate) fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
-        let h = jdv_proto::frame::Header {
-            channel,
-            message_type,
-            flags,
-            length: body.len() as u32,
-        };
-        [&h.encode()[..], body].concat()
-    }
-
     /// 40 bytes, the size of a valid `auth`.
     pub(crate) fn auth() -> Vec<u8> {
-        msg(0, 0x0003, 1, &[0xa0; 32])
+        message(0x0003, &[0xa0; 32])
     }
 
     pub(crate) fn key() -> Vec<u8> {
-        msg(3, 0x0300, 0, &[7; 12])
+        message(0x0300, &[7; 12])
     }
 
     pub(crate) fn bytes(m: Incoming) -> Vec<u8> {
@@ -316,8 +333,8 @@ pub(crate) mod tests {
         let mut l = live(&auth()).await;
         assert_eq!(next_msg(&mut l.t).await, auth());
         l.t.auth_done();
-        let big = msg(0, 0x0003, 1, &[0xa0; 1000]);
-        let unknown = msg(0, 0x00F0, 0, &[1]);
+        let big = message(0x0003, &[0xa0; 1000]);
+        let unknown = encode_message(0, 0x00F0, 0, &[1]);
         let sent = [key(), big.clone(), unknown.clone(), key()];
         l.tx.write_all(&sent.concat()).await.unwrap();
         for want in sent {
@@ -330,7 +347,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn pre_auth_reads_64_bytes_only() {
-        let second = msg(0, 0x0003, 1, &[0xa0; 40]); // 24 of its 48 bytes fit under the cap
+        let second = message(0x0003, &[0xa0; 40]); // 24 of its 48 bytes fit under the cap
         let mut l = live(&[auth(), second.clone()].concat()).await;
         assert_eq!(next_msg(&mut l.t).await, auth());
         assert!(timeout(WAIT, l.t.recv()).await.is_err(), "the cap holds");
@@ -338,7 +355,7 @@ pub(crate) mod tests {
         l.t.auth_done();
         assert_eq!(next_msg(&mut l.t).await, second);
         // a first `length` over 56 is refused, and ends the connection
-        let mut l = live(&msg(0, 0x0003, 1, &[0xa0; 57])).await;
+        let mut l = live(&message(0x0003, &[0xa0; 57])).await;
         let too_large = TransportError::Header(FrameError::TooLarge);
         assert_eq!(next(&mut l.t).await, Err(too_large));
         assert_eq!(l.t.close_reason(), Some(CloseReason::TooLarge));
@@ -358,8 +375,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn registry_failure_leaves_it_open_for_one_reply() {
         for (bad, e) in [
-            (msg(1, 0x0100, 0, &[]), FrameError::WrongChannelOrDir),
-            (msg(0, 0x7F00, 0, &[]), FrameError::LocalType),
+            (message(0x0100, &[]), FrameError::WrongChannelOrDir),
+            (encode_message(0, 0x7F00, 0, &[]), FrameError::LocalType),
         ] {
             let mut l = live(&auth()).await;
             assert_eq!(next_msg(&mut l.t).await, auth());
@@ -367,7 +384,7 @@ pub(crate) mod tests {
             l.tx.write_all(&bad).await.unwrap();
             assert_eq!(next(&mut l.t).await, Err(TransportError::Header(e)));
             assert_eq!(l.t.close_reason(), None, "still open");
-            l.t.shared.send(msg(0, 0x0004, 1, b"\xa0")).unwrap(); // the one reply
+            l.t.shared.send(message(0x0004, b"\xa0")).unwrap(); // the one reply
             l.t.close(CloseReason::BadMessage);
             assert_eq!(l.t.close_reason(), Some(CloseReason::BadMessage));
             assert_eq!(next(&mut l.t).await, Err(TransportError::Closed));

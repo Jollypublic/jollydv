@@ -1,4 +1,5 @@
-//! Transport trait; WebSocket (v0.1.0) and WebTransport (flagged)
+//! The server's side of a client connection: the `Transport` and `ServerConnection` traits, over
+//! WebSocket, and over WebTransport behind the `webtransport` feature.
 #![forbid(unsafe_code)]
 
 pub mod queues;
@@ -21,9 +22,10 @@ mod wt_send;
 
 use jdv_proto::frame::{FrameError, Header};
 use queues::LinkState;
+pub use shared::CloseReason;
+use shared::SharedTransport;
 use slots::{SendVideo, SlotState};
 use tokio::sync::watch;
-pub use ws::CloseReason;
 
 /// A validated message received from the peer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,8 +69,8 @@ impl std::error::Error for TransportError {}
 
 /// What a server session needs beyond [`Transport`]: video through per-monitor slots, the
 /// pre-auth cap, closing with a reason, and read-only receivers for the latest state. All of it
-/// is built in `queues`, `slots` and `ws`; `ext_limit` is fixed at construction.
-pub trait Session: Transport {
+/// is built in `queues`, `slots` and `shared`; `ext_limit` is fixed at construction.
+pub trait ServerConnection: Transport {
     /// Offers a `video_frame` message; its monitor and keyframe flag are read from the body.
     fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError>;
     /// Lifts the pre-auth read cap.
@@ -94,6 +96,9 @@ pub trait Session: Transport {
     }
 }
 
+/// The trait's earlier name.
+pub use ServerConnection as Session;
+
 /// One connection carrying framed messages (header + body), with priority and backpressure.
 pub trait Transport {
     /// Validates and queues a whole message (8-byte header + body) without blocking.
@@ -106,10 +111,80 @@ pub trait Transport {
     fn recv(&mut self) -> impl Future<Output = Result<Option<Incoming>, TransportError>> + Send;
 }
 
+/// Both transports' `Transport`: `send` and the one `recv`, over `shared()`.
+impl<T: SharedTransport> Transport for T {
+    fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError> {
+        self.shared().send(msg)
+    }
+
+    async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
+        match self.read_one().await {
+            // Registry failures are the caller's to answer (protocol §1.1, "Who enforces what"),
+            // with `error` `bad_message` (§1, §2) and then `close`: the stream is still in sync,
+            // so the connection stays open for that one reply (§1).
+            Err(
+                e @ TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir),
+            ) => Err(e),
+            Err(e) if e != TransportError::Closed => {
+                self.set_failed();
+                self.shared().end(CloseReason::for_error(&e), false);
+                Err(e)
+            }
+            r => r,
+        }
+    }
+}
+
+/// Both transports' `ServerConnection`, over `shared()`.
+impl<T: SharedTransport> ServerConnection for T {
+    fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
+        self.shared().send_video(msg)
+    }
+
+    fn auth_done(&self) {
+        self.lift_pre_auth_cap();
+    }
+
+    /// The writer then closes the connection in order (`ws.rs`, `wt_close.rs`).
+    fn close(&self, reason: CloseReason) {
+        self.shared().end(reason, true);
+    }
+
+    fn close_reason(&self) -> Option<CloseReason> {
+        self.shared().close.borrow().map(|c| c.reason)
+    }
+
+    fn control_queue_state(&self) -> watch::Receiver<LinkState> {
+        self.control_queue_receiver().clone()
+    }
+
+    fn slot_events(&self) -> watch::Receiver<SlotState> {
+        self.shared().slots.lock().unwrap().subscribe()
+    }
+
+    fn discard_monitor(&self, monitor: u16) {
+        self.shared().slots.lock().unwrap().discard_monitor(monitor);
+    }
+
+    fn close_events(&self) -> watch::Receiver<Option<CloseReason>> {
+        self.shared().ended.subscribe()
+    }
+
+    fn audio_dropped(&self) -> u64 {
+        self.shared().audio_dropped()
+    }
+
+    /// Both carry channel 7: on the WebSocket, and on WebTransport's live stream.
+    fn carries_audio(&self) -> bool {
+        true
+    }
+}
+
 /// A whole `video_frame` message (channel 1) for `monitor`.
 #[cfg(test)]
 pub(crate) fn video_msg(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8> {
     use jdv_proto::media::{Codec, VideoFrame};
+    use jdv_proto::{channel, message_type};
     let body = VideoFrame {
         frame_seq: 0,
         capture_us: 0,
@@ -121,23 +196,16 @@ pub(crate) fn video_msg(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8>
     }
     .encode()
     .unwrap();
-    let h = Header {
-        channel: 1,
-        message_type: 0x0100,
-        flags: 0,
-        length: body.len() as u32,
-    };
-    let mut v = h.encode().to_vec();
-    v.extend_from_slice(&body);
-    v
+    jdv_proto::encode_message(channel::VIDEO, message_type::VIDEO_FRAME, 0, &body)
 }
 
-/// The `Session` surface through `WsTransport` on a loopback pair.
+/// The `ServerConnection` surface through `WsTransport` on a loopback pair.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ws::WsTransport;
     use jdv_proto::frame::Dir;
+    use jdv_proto::testing::message;
     use tokio::io::{DuplexStream, duplex};
     use tokio_tungstenite::tungstenite::protocol::Role;
 
@@ -146,18 +214,6 @@ mod tests {
         let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
         let client = WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
         (server, client)
-    }
-
-    fn msg(channel: u8, message_type: u16, flags: u8, body: &[u8]) -> Vec<u8> {
-        let h = Header {
-            channel,
-            message_type,
-            flags,
-            length: body.len() as u32,
-        };
-        let mut v = h.encode().to_vec();
-        v.extend_from_slice(body);
-        v
     }
 
     #[tokio::test]
@@ -175,8 +231,8 @@ mod tests {
         let out = server.send(video_msg(2, true, &big)).unwrap();
         assert!(out.replaced_unsent);
         // not a video message, or not a parseable one
-        assert!(server.send_video(msg(0, 0x0004, 1, b"\xa0")).is_err());
-        assert!(server.send(msg(1, 0x0100, 0, b"junk")).is_err());
+        assert!(server.send_video(message(0x0004, b"\xa0")).is_err());
+        assert!(server.send(message(0x0100, b"junk")).is_err());
     }
 
     #[tokio::test]
@@ -185,8 +241,8 @@ mod tests {
         let mut ev = server.slot_events();
         server.send_video(video_msg(0, true, b"a")).unwrap();
         server.send_video(video_msg(0, false, b"b")).unwrap(); // Full
-        server.send(msg(0, 0x0006, 1, b"\xa0")).unwrap(); // layout
-        server.send(msg(0, 0x000B, 1, b"\xa0")).unwrap(); // cursor
+        server.send(message(0x0006, b"\xa0")).unwrap(); // layout
+        server.send(message(0x000B, b"\xa0")).unwrap(); // cursor
         let first = client.recv().await.unwrap().unwrap();
         assert_eq!(first.header.message_type, 0x0006, "layout is the barrier");
         let second = client.recv().await.unwrap().unwrap();
@@ -204,14 +260,17 @@ mod tests {
     async fn close_with_a_reason_is_an_event_and_ends_the_peer() {
         let (server, mut client) = pair().await;
         let mut conn = server.close_events();
-        assert_eq!(Session::close_reason(&server), None);
-        Session::close(&server, CloseReason::TooLarge);
-        Session::close(&server, CloseReason::Normal); // the first reason wins
-        assert_eq!(Session::close_reason(&server), Some(CloseReason::TooLarge));
+        assert_eq!(ServerConnection::close_reason(&server), None);
+        ServerConnection::close(&server, CloseReason::TooLarge);
+        ServerConnection::close(&server, CloseReason::Normal); // the first reason wins
+        assert_eq!(
+            ServerConnection::close_reason(&server),
+            Some(CloseReason::TooLarge)
+        );
         let seen = *conn.wait_for(Option::is_some).await.unwrap();
         assert_eq!(seen, Some(CloseReason::TooLarge));
         assert_eq!(
-            server.send(msg(0, 0x0004, 1, b"\xa0")),
+            server.send(message(0x0004, b"\xa0")),
             Err(TransportError::Closed)
         );
         assert_eq!(client.recv().await.unwrap(), None);
@@ -221,8 +280,60 @@ mod tests {
     async fn auth_done_lifts_the_pre_auth_cap_and_link_starts_clear() {
         let (mut server, client) = pair().await;
         assert_eq!(*server.control_queue_state().borrow(), LinkState::default());
-        Session::auth_done(&server);
-        client.send(msg(4, 0x0400, 1, &[0xa0; 100])).unwrap();
+        ServerConnection::auth_done(&server);
+        client.send(message(0x0400, &[0xa0; 100])).unwrap();
         assert_eq!(server.recv().await.unwrap().unwrap().body.len(), 100);
+    }
+
+    /// Each method written once over `shared()` reaches `t`'s own `Shared`. No await, so the
+    /// writer (single-threaded runtime) takes nothing meanwhile.
+    fn methods_reach_the_shared_state<T: SharedTransport>(t: &T) {
+        let (s, now) = (t.shared(), tokio::time::Instant::now());
+        let control = message(0x0004, b"\xa0");
+        t.send(control.clone()).unwrap();
+        let queued = s.q.lock().unwrap().pop_control(now).unwrap();
+        assert_eq!(s.build(queued), Some(control), "send");
+        let video = video_msg(1, true, b"v");
+        assert_eq!(t.send_video(video.clone()), Ok(SendVideo::Sent));
+        assert_eq!(s.slots.lock().unwrap().pop_video(), Some((1, video)));
+        t.send_video(video_msg(2, true, b"v")).unwrap();
+        t.discard_monitor(2);
+        assert_eq!(s.slots.lock().unwrap().pop_video(), None, "discard_monitor");
+        let slots = t.slot_events();
+        let mut sl = s.slots.lock().unwrap();
+        sl.set_layout(b"layout".to_vec());
+        sl.take_layout();
+        sl.layout_written();
+        drop(sl);
+        assert_eq!(slots.borrow().layout_written, 1, "slot_events");
+        let link = t.control_queue_state();
+        let full = vec![0; (64 << 10) - 32775]; // free 32775: full
+        s.q.lock().unwrap().push(0, full, now).unwrap();
+        assert!(link.borrow().paused, "control_queue_state");
+        for n in 0..=10 {
+            t.send(message(0x0600, &[n; 20])).unwrap();
+        }
+        assert_eq!((t.audio_dropped(), s.audio_dropped()), (1, 1));
+        assert!(t.carries_audio());
+        let ended = t.close_events();
+        t.close(CloseReason::TooLarge);
+        let reason = s.close.borrow().map(|c| c.reason);
+        assert_eq!(reason, Some(CloseReason::TooLarge), "close");
+        assert_eq!(t.close_reason(), reason);
+        assert_eq!(*ended.borrow(), reason, "close_events");
+    }
+
+    #[tokio::test]
+    async fn ws_methods_reach_the_shared_state() {
+        let (server, _client) = pair().await;
+        methods_reach_the_shared_state(&server);
+    }
+
+    #[cfg(feature = "webtransport")]
+    #[tokio::test]
+    async fn wt_methods_reach_the_shared_state() {
+        use crate::wt::tests::{auth, live};
+        let l = live(&auth()).await;
+        methods_reach_the_shared_state(&l.t);
     }
 }
