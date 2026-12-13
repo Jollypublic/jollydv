@@ -22,6 +22,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
+use jdv_proto::line_throttle::LineThrottle;
 #[cfg(feature = "webtransport")]
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -37,7 +38,7 @@ use crate::bundle::{Bundle, LoadError, check_owner, read_same};
 use crate::capability::{Capability, pinned};
 use crate::conn_limits::{Admit, Limits, Timers, release_on};
 #[cfg(unix)]
-use crate::control;
+use crate::control_socket;
 use crate::headers::{self, Page};
 use crate::liveness::Origin;
 use crate::login::{MAX_BODY, Resp, Router, error, lock, now};
@@ -47,7 +48,7 @@ use crate::sessions::{self, Platform, Registry};
 use crate::trusted_source::Trusted;
 use crate::{handshake, tls, upgrade};
 #[cfg(feature = "webtransport")]
-use crate::{wt_conn, wt_server};
+use crate::{wt_connection, wt_server};
 
 /// What main.rs fills from the flags.
 pub struct Config {
@@ -353,17 +354,17 @@ pub(crate) struct Shared<P: Platform> {
     pub(crate) cert_sha256: Arc<str>,
 }
 
-/// One connection's HTTP timers, and what wakes [`Clock::watch`] when they change.
-struct Clock {
+/// One connection's HTTP timers, and what wakes [`TimerWatch::watch`] when they change.
+struct TimerWatch {
     timers: Mutex<Timers>,
     /// Response bodies gone (see [`Done`]); those responses end at the next completed flush.
     ended: AtomicUsize,
     changed: Notify,
 }
 
-impl Clock {
+impl TimerWatch {
     fn new() -> Arc<Self> {
-        Arc::new(Clock {
+        Arc::new(TimerWatch {
             timers: Mutex::new(Timers::new(now())),
             ended: AtomicUsize::new(0),
             changed: Notify::new(),
@@ -399,7 +400,7 @@ impl Clock {
 /// A stream whose reads and writes reach the connection's [`Timers`].
 struct Timed<S> {
     inner: S,
-    clock: Arc<Clock>,
+    clock: Arc<TimerWatch>,
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for Timed<S> {
@@ -475,7 +476,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Timed<S> {
 /// Dropped with the response body, which hyper does however the response ends (a HEAD or empty
 /// body is never polled), but once the body is in hyper's buffer, before it is written. So the
 /// drop only marks the body ended; [`Timed::poll_flush`] ends the response.
-struct Done(Arc<Clock>);
+struct Done(Arc<TimerWatch>);
 
 impl Drop for Done {
     fn drop(&mut self) {
@@ -488,7 +489,7 @@ type Slot = Arc<Mutex<Option<oneshot::Sender<()>>>>;
 
 /// Cisco's attribution, for a capability that includes H.264.
 fn h264_notice(cap: &Capability) -> Option<&'static str> {
-    cap.can_encode(jdv_proto::control::Codec::H264)
+    cap.can_encode(jdv_proto::media::Codec::H264)
         .then_some("H.264 is on: OpenH264 Video Codec provided by Cisco Systems, Inc.")
 }
 
@@ -568,7 +569,7 @@ pub async fn run<P: Platform>(cfg: Config, platform: P) -> io::Result<()> {
         }
     };
     let listeners = bind_all(&cfg.listen, cfg.listen_given, bind_tcp).await?;
-    let control = control::bind(&control::socket_path(), 0)?;
+    let control = control_socket::bind(&control_socket::socket_path(), 0)?;
     serve_with(
         listeners,
         Some(control),
@@ -751,14 +752,14 @@ async fn serve_with<P: Platform>(
     });
     if let Some(c) = control {
         #[cfg(unix)]
-        let served = control::Served {
+        let served = control_socket::Served {
             reg: sh.reg.clone(),
             started: sh.origin.at,
             cert_sha256: sh.cert_sha256.clone(),
             budget: sh.router.budget.clone(),
         };
         #[cfg(unix)]
-        tokio::spawn(control::serve(c, served, 0));
+        tokio::spawn(control_socket::serve(c, served, 0));
         #[cfg(windows)]
         match c {}
     }
@@ -770,7 +771,7 @@ async fn serve_with<P: Platform>(
     let wt_loop = (!wt.is_empty()).then(|| {
         let (held, sh) = (sh.clone(), sh.clone());
         tokio::spawn(async move {
-            let handler = |i, ip, tx| wt_conn::serve(held.clone(), i, ip, tx);
+            let handler = |i, ip, tx| wt_connection::serve(held.clone(), i, ip, tx);
             let never = std::future::pending;
             let serving = wt
                 .iter()
@@ -922,12 +923,24 @@ const REFUSALS_EVERY: Duration = Duration::from_secs(60);
 /// Both accept loops' refusals since the last line (#1276): two counts per transport and the
 /// minute's first source, so a browser's reset shows in the log at most once a minute. No
 /// per-source state. A Retry is not a refusal and is never added.
-#[derive(Default)]
 pub(crate) struct Refusals {
     /// Over the rate and over the slots, indexed by [`Via`].
     rate: [u64; 2],
     slots: [u64; 2],
-    first: Option<(Instant, IpAddr)>,
+    first_from: Option<IpAddr>,
+    /// The line, due a minute after the first refusal it reports.
+    line: LineThrottle<std::time::Instant>,
+}
+
+impl Default for Refusals {
+    fn default() -> Self {
+        Self {
+            rate: [0; 2],
+            slots: [0; 2],
+            first_from: None,
+            line: LineThrottle::new(REFUSALS_EVERY),
+        }
+    }
 }
 
 impl Refusals {
@@ -936,17 +949,18 @@ impl Refusals {
             Refused::Rate => self.rate[via as usize] += 1,
             Refused::Slots => self.slots[via as usize] += 1,
         }
-        self.first.get_or_insert((Instant::now(), from));
+        self.first_from.get_or_insert(from);
+        self.line.add_at(Instant::now().into_std());
     }
 
     /// When the pending line is due: a minute after the first refusal.
     fn due(&self) -> Option<Instant> {
-        self.first.map(|(t, _)| t + REFUSALS_EVERY)
+        self.line.due_at().map(Instant::from_std)
     }
 
     /// Writes the pending line, if any, and starts over.
     fn write(&mut self) {
-        if let Some((_, from)) = self.first {
+        if let (1.., Some(from)) = (self.line.take(), self.first_from) {
             let (r, s) = (self.rate, self.slots);
             log::warn!(
                 target: "jdv::net",
@@ -990,7 +1004,7 @@ async fn conn<P: Platform, S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     tx: oneshot::Sender<()>,
 ) {
     let slot: Slot = Arc::new(Mutex::new(Some(tx)));
-    let clock = Clock::new();
+    let clock = TimerWatch::new();
     let served = async {
         let Ok(inner) = accept.await else {
             return;
@@ -1085,7 +1099,7 @@ async fn route<P: Platform>(
     ip: IpAddr,
     slot: Slot,
     kill: Arc<Notify>,
-    clock: Arc<Clock>,
+    clock: Arc<TimerWatch>,
     mut req: Request<Incoming>,
 ) -> Result<Response<BoxBody<Bytes, Infallible>>, Infallible> {
     let get = req.method() == Method::GET;
@@ -1158,7 +1172,7 @@ async fn route<P: Platform>(
 
 async fn router<P: Platform>(
     sh: &Shared<P>,
-    clock: &Clock,
+    clock: &TimerWatch,
     req: Request<Incoming>,
     ip: IpAddr,
 ) -> Resp {
@@ -1186,7 +1200,7 @@ fn ws<P: Platform>(
     sh: &Arc<Shared<P>>,
     slot: &Slot,
     kill: Arc<Notify>,
-    clock: Arc<Clock>,
+    clock: Arc<TimerWatch>,
     req: &mut Request<Incoming>,
     peer: IpAddr,
 ) -> Resp {

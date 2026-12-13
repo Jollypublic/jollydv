@@ -1,7 +1,7 @@
 //! The jdv command-line tool: talks to jdvd over its local control socket.
 //!
 //! Framing, as on jdvd's side: each message is a 4-byte big-endian length, then that many bytes
-//! of CBOR from `jdv_proto::ctl`. One request, one response, per connection.
+//! of CBOR from `jdv_proto::control_socket`. One request, one response, per connection.
 //!
 //! The control socket is a Unix socket, so the client is `cfg(unix)`; on Windows every command
 //! says it isn't supported yet and exits 2. The protocol code stays shared.
@@ -9,7 +9,7 @@
 // On Windows nothing calls the shared protocol code yet.
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use jdv_proto::ctl::{Request, Response};
+use jdv_proto::control_socket::{Request, Response};
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
@@ -137,7 +137,7 @@ fn client(_args: &[String]) -> ExitCode {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use jdv_proto::ctl::SessionInfo;
+    use jdv_proto::control_socket::SessionInfo;
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_owned()).collect()

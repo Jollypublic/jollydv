@@ -21,10 +21,10 @@ mod lifecycle;
 mod linux;
 mod liveness;
 mod log;
-// The spike runs its agent over a Unix socketpair.
-#[cfg(all(feature = "spike", unix))]
+// The no-sign-in mode runs its agent over a Unix socketpair.
+#[cfg(all(feature = "no-sign-in", unix))]
 mod no_sign_in_relay;
-#[cfg(all(feature = "spike", unix))]
+#[cfg(all(feature = "no-sign-in", unix))]
 mod no_sign_in_server;
 mod resize_relay;
 mod sent_message_count;
@@ -59,16 +59,10 @@ use clipboard_relay as clipboard;
 use connection_limits as conn_limits;
 use control_rate_window as control_rate;
 #[cfg(unix)]
-use control_socket as control;
-#[cfg(unix)]
 use failure_budget::hashed_buckets as login_budget;
 use input_relay as input;
 #[cfg(unix)]
 use linux::platform;
-#[cfg(all(feature = "spike", unix))]
-use no_sign_in_relay as spike_relay;
-#[cfg(all(feature = "spike", unix))]
-use no_sign_in_server as spike_server;
 use resize_relay as resize;
 use sent_message_count as tx_count;
 use sign_in as login;
@@ -94,8 +88,6 @@ use windows::sign_in as win_login;
 use windows::supervise as win_supervise;
 #[cfg(windows)]
 use windows::tls as win_tls;
-#[cfg(feature = "webtransport")]
-use wt_connection as wt_conn;
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::PathBuf;
@@ -104,7 +96,7 @@ use jdv_proto::file_quota::{MAX_QUOTA_GIB, MAX_QUOTA_TRANSFERS, QuotaLimits};
 
 use crate::trusted_source::Trusted;
 
-/// `--help`'s text without the spike, which only `spike` builds have: see [`help`].
+/// `--help`'s text without the no-sign-in mode, which only `no-sign-in` builds have: see [`help`].
 const HELP: &str = "usage: jdvd [flags]
   --agent-path PATH       the agent binary (default: jdv-agent next to jdvd)
   --xkb-layout NAME       keyboard layout of new sessions (default: us)
@@ -153,17 +145,18 @@ const SELFTEST_ACCOUNT_HELP: &str = "  --selftest-account NAME
 ";
 
 /// What `--help` prints: [`HELP`], plus, before `--help`, the Windows flags' lines in a Windows build and the
-/// `--spike` line in a `spike` build.
+/// `--no-sign-in` line in a `no-sign-in` build.
 fn help() -> String {
     help_for(cfg!(windows))
 }
 
 /// [`help`] for a Windows build or for any other.
 fn help_for(windows: bool) -> String {
-    let spike = "  --spike                 run the single-client spike instead of the server\n";
+    let no_sign_in =
+        "  --no-sign-in            run the single-client no-sign-in mode instead of the server\n";
     let at = HELP.find("  --help ").unwrap_or(HELP.len());
-    let spike = if cfg!(all(feature = "spike", unix)) {
-        spike
+    let no_sign_in = if cfg!(all(feature = "no-sign-in", unix)) {
+        no_sign_in
     } else {
         ""
     };
@@ -172,7 +165,7 @@ fn help_for(windows: bool) -> String {
     } else {
         String::new()
     };
-    let help = format!("{}{display}{spike}{}", &HELP[..at], &HELP[at..]);
+    let help = format!("{}{display}{no_sign_in}{}", &HELP[..at], &HELP[at..]);
     match windows {
         true => help
             .replacen(LINUX_OPENH264_DEFAULT, WINDOWS_OPENH264_DEFAULT, 1)
@@ -566,8 +559,8 @@ struct Opts {
     self_signed_ok: bool,
     layout: String,
     worker: PathBuf,
-    #[cfg(all(feature = "spike", unix))]
-    spike: bool,
+    #[cfg(all(feature = "no-sign-in", unix))]
+    no_sign_in: bool,
     /// `--foreground`: serve without the service control manager.
     #[cfg(windows)]
     foreground: bool,
@@ -621,8 +614,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Opts>, String>
     #[cfg(unix)]
     let (mut groups, mut all_accounts) = (Vec::new(), false);
     let mut self_signed_ok = false;
-    #[cfg(all(feature = "spike", unix))]
-    let mut spike = false;
+    #[cfg(all(feature = "no-sign-in", unix))]
+    let mut no_sign_in = false;
     #[cfg(windows)]
     let mut foreground = false;
     #[cfg(windows)]
@@ -635,11 +628,11 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Opts>, String>
     while let Some(f) = it.next() {
         match f.as_str() {
             "--help" => return Ok(None),
-            #[cfg(all(feature = "spike", not(unix)))]
-            "--spike" => return Err("--spike: Unix only".to_owned()),
-            #[cfg(all(feature = "spike", unix))]
-            "--spike" => {
-                spike = true;
+            #[cfg(all(feature = "no-sign-in", not(unix)))]
+            "--no-sign-in" => return Err("--no-sign-in: Unix only".to_owned()),
+            #[cfg(all(feature = "no-sign-in", unix))]
+            "--no-sign-in" => {
+                no_sign_in = true;
                 continue;
             }
             "--allow-root" => {
@@ -801,8 +794,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Opts>, String>
         self_signed_ok,
         layout,
         worker,
-        #[cfg(all(feature = "spike", unix))]
-        spike,
+        #[cfg(all(feature = "no-sign-in", unix))]
+        no_sign_in,
         #[cfg(windows)]
         foreground,
         #[cfg(windows)]
@@ -941,8 +934,8 @@ async fn main() -> std::io::Result<()> {
         self_signed_ok,
         layout,
         worker,
-        #[cfg(all(feature = "spike", unix))]
-        spike,
+        #[cfg(all(feature = "no-sign-in", unix))]
+        no_sign_in,
         #[cfg(windows)]
         foreground,
         #[cfg(windows)]
@@ -1007,9 +1000,9 @@ async fn main() -> std::io::Result<()> {
         &jdv_platform_win::eventlog::Win32,
         log::file::to,
     );
-    #[cfg(all(feature = "spike", unix))]
-    if spike {
-        return run_spike(cfg.web_dir).await;
+    #[cfg(all(feature = "no-sign-in", unix))]
+    if no_sign_in {
+        return run_no_sign_in(cfg.web_dir).await;
     }
     if cfg.lifecycle.file_transfer {
         let line = lifecycle::quota_line(&cfg.lifecycle.file_quota);
@@ -1091,9 +1084,9 @@ fn serve_as_service(cfg: server::Config, platform: platform::WinPlatform) -> std
     })
 }
 
-/// `jdvd --spike`: the single-client spike, in `spike` builds only.
-#[cfg(all(feature = "spike", unix))]
-async fn run_spike(web_dir: PathBuf) -> std::io::Result<()> {
+/// `jdvd --no-sign-in`: the single-client no-sign-in mode, in `no-sign-in` builds only.
+#[cfg(all(feature = "no-sign-in", unix))]
+async fn run_no_sign_in(web_dir: PathBuf) -> std::io::Result<()> {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     use agent_relay::AgentChannel;
@@ -1102,30 +1095,30 @@ async fn run_spike(web_dir: PathBuf) -> std::io::Result<()> {
     use jdv_transport::ws::WsTransport;
 
     // The agent captures the display jdvd was started on (spec/local-channel.md §1's argv).
-    let display = spike_relay::display(std::env::var_os("DISPLAY"))
-        .inspect_err(|e| eprintln!("jdvd spike: {e}"))?;
+    let display = no_sign_in_relay::display(std::env::var_os("DISPLAY"))
+        .inspect_err(|e| eprintln!("jdvd no-sign-in: {e}"))?;
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8443);
-    let server = spike_server::SpikeServer::bind(addr, web_dir).await?;
-    eprintln!("jdvd spike: serving on :8443, waiting for a client at /ws");
+    let server = no_sign_in_server::NoSignInServer::bind(addr, web_dir).await?;
+    eprintln!("jdvd no-sign-in: serving on :8443, waiting for a client at /ws");
     let (ws, codec) = server.accept_ws().await?;
-    eprintln!("jdvd spike: client connected, codec {codec:?}");
+    eprintln!("jdvd no-sign-in: client connected, codec {codec:?}");
     let codec = match codec {
-        spike_server::Codec::H264 => Codec::H264,
-        spike_server::Codec::Vp9 => Codec::Vp9,
-        spike_server::Codec::Vp8 => Codec::Vp8,
+        no_sign_in_server::Codec::H264 => Codec::H264,
+        no_sign_in_server::Codec::Vp9 => Codec::Vp9,
+        no_sign_in_server::Codec::Vp8 => Codec::Vp8,
     };
     // JDV_AGENT overrides the default: jdv-agent next to this binary.
     let agent = std::env::var_os("JDV_AGENT")
         .map(PathBuf::from)
         .or_else(|| Some(std::env::current_exe().ok()?.with_file_name("jdv-agent")))
         .unwrap_or_else(|| PathBuf::from("jdv-agent"));
-    let env = spike_relay::agent_env(|k| std::env::var_os(k));
-    let (_child, sock) = spike_relay::spawn_agent(&agent, &display, env)?;
+    let env = no_sign_in_relay::agent_env(|k| std::env::var_os(k));
+    let (_child, sock) = no_sign_in_relay::spawn_agent(&agent, &display, env)?;
     let mut agent = AgentChannel::new(sock, 64);
-    spike_relay::start_agent(&mut agent, codec)
+    no_sign_in_relay::start_agent(&mut agent, codec)
         .await
-        .inspect_err(|e| eprintln!("jdvd spike: {e}"))?;
-    // The spike has no auth step, so the pre-auth cap is lifted at once.
+        .inspect_err(|e| eprintln!("jdvd no-sign-in: {e}"))?;
+    // The no-sign-in mode has no auth step, so the pre-auth cap is lifted at once.
     let client = WsTransport::from_raw(
         ws,
         tokio_tungstenite::tungstenite::protocol::Role::Server,
@@ -1134,7 +1127,7 @@ async fn run_spike(web_dir: PathBuf) -> std::io::Result<()> {
     )
     .await;
     client.auth_done();
-    spike_relay::relay(agent, client, agent_relay::monotonic_us).await
+    no_sign_in_relay::relay(agent, client, jdv_clock::monotonic_us).await
 }
 
 #[path = "main/tests.rs"]

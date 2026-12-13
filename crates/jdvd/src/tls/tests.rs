@@ -264,16 +264,16 @@ fn the_log_line_says_whose_certificate_it_is() {
     let mut served = Served {
         config,
         sha256: "0f".repeat(32),
-        source: Source::Operator,
+        source: CertOrigin::Operator,
     };
     let digits = "0f".repeat(32);
     assert_eq!(served.log_line(), format!("certificate sha256 {digits}"));
-    served.source = Source::BuiltIn { new: false };
+    served.source = CertOrigin::BuiltIn { new: false };
     assert_eq!(
         served.log_line(),
         format!("certificate sha256 {digits} (built-in)")
     );
-    served.source = Source::BuiltIn { new: true };
+    served.source = CertOrigin::BuiltIn { new: true };
     assert_eq!(
         served.log_line(),
         format!("certificate sha256 {digits} (built-in, new)")
@@ -293,25 +293,25 @@ fn the_served_fingerprint_is_the_certificates_and_a_made_pair_is_new() {
     let made = config_for(None, &s.0, &names).unwrap();
     assert_eq!(
         (made.source, &made.sha256),
-        (Source::BuiltIn { new: true }, &on_disk())
+        (CertOrigin::BuiltIn { new: true }, &on_disk())
     );
     assert_eq!(made.sha256.len(), 64);
     let kept = config_for(None, &s.0, &names).unwrap();
     assert_eq!(
         (kept.source, &kept.sha256),
-        (Source::BuiltIn { new: false }, &made.sha256)
+        (CertOrigin::BuiltIn { new: false }, &made.sha256)
     );
     let remade = config_for(None, &s.0, &own_names(None, &[])).unwrap();
     assert_eq!(
         (remade.source, &remade.sha256),
-        (Source::BuiltIn { new: true }, &on_disk())
+        (CertOrigin::BuiltIn { new: true }, &on_disk())
     );
     assert_ne!(remade.sha256, made.sha256);
     let operator = (s.0.join("cert.pem"), s.0.join("key.pem"));
     let theirs = config_for(Some((&operator.0, &operator.1)), &s.0, &names).unwrap();
     assert_eq!(
         (theirs.source, theirs.sha256),
-        (Source::Operator, on_disk())
+        (CertOrigin::Operator, on_disk())
     );
 }
 

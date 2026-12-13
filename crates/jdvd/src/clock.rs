@@ -2,10 +2,7 @@
 
 /// Microseconds on CLOCK_MONOTONIC, the clock the agent stamps its hops with.
 #[cfg(unix)]
-pub fn monotonic_us() -> u64 {
-    let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    (t.tv_sec as u64) * 1_000_000 + (t.tv_nsec as u64) / 1_000
-}
+pub use jdv_clock::monotonic_us;
 
 /// Microseconds on `QueryPerformanceCounter`, the clock the agent stamps its hops with: the same
 /// `Win32Clock`, so a stamp from the agent and one from jdvd subtract to a delay.
@@ -19,14 +16,14 @@ pub fn monotonic_us() -> u64 {
 
 /// One reading of `clock`, 0 without one.
 #[cfg(any(windows, test))]
-fn read_us(clock: Option<&impl jdv_platform_win::console_query::Clock>) -> u64 {
-    clock.map_or(0, jdv_platform_win::console_query::Clock::now_us)
+fn read_us(clock: Option<&impl jdv_clock::MonotonicClock>) -> u64 {
+    clock.map_or(0, jdv_clock::MonotonicClock::now_us)
 }
 
 #[cfg(test)]
 mod tests {
     use super::read_us;
-    use jdv_platform_win::console_query::FakeClock;
+    use jdv_clock::FakeClock;
 
     /// A counter-style clock far from zero (host uptime): the agent's stamp and jdvd's receive stamp
     /// subtract to the real delay, where the old per-process origin made it 0 (#1924).

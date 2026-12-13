@@ -43,8 +43,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p jdv-agent --features tiles-off --locked
-cargo clippy -p jdvd --all-targets --features spike --locked -- -D warnings
-cargo test -p jdvd --features spike --locked
+cargo clippy -p jdvd --all-targets --features no-sign-in --locked -- -D warnings
+cargo test -p jdvd --features no-sign-in --locked
 cargo clippy -p jdv-transport --all-targets --features webtransport --locked -- -D warnings
 cargo test -p jdv-transport --features webtransport --locked
 cargo clippy -p jdvd --all-targets --features webtransport --locked -- -D warnings

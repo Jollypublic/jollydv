@@ -99,7 +99,8 @@ mod tests {
     use futures_util::SinkExt;
     use http_body_util::Full;
     use hyper::service::service_fn;
-    use jdv_proto::frame::{FrameError, Header};
+    use jdv_proto::frame::{FLAG_CBOR, FrameError};
+    use jdv_proto::{channel, encode_message, message_type};
     use jdv_transport::{Transport, TransportError};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
     use tokio_tungstenite::WebSocketStream;
@@ -230,14 +231,13 @@ mod tests {
         assert!(resp.contains(SAMPLE_ACCEPT), "{resp}");
         let mut peer = WebSocketStream::from_raw_socket(cli, Role::Client, None).await;
         let mut server = rx.await.unwrap();
-        let h = Header {
-            channel: 4,
-            message_type: 0x0400,
-            flags: 1,
-            length: (len - 8) as u32,
-        };
-        let mut m = h.encode().to_vec();
-        m.resize(len, 1);
+        let body = vec![1; len - 8];
+        let m = encode_message(
+            channel::CLIPBOARD,
+            message_type::CLIPBOARD_OFFER,
+            FLAG_CBOR,
+            &body,
+        );
         peer.send(Message::Binary(m.into())).await.unwrap();
         server.recv().await.map(|i| i.map(|i| i.body.len()))
     }

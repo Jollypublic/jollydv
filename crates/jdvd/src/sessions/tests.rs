@@ -3,8 +3,8 @@
 use super::SelectError as E;
 use super::*;
 use crate::agent_relay::tests::{msg as agent_msg, report};
-use jdv_proto::local::Ready;
-use jdv_proto::media::Codec as MCodec;
+use jdv_proto::local_channel::{Ready, message_type::READY};
+use jdv_proto::media::Codec;
 use jdv_transport::ws::WsTransport;
 use std::io::Write;
 #[cfg(unix)]
@@ -89,9 +89,9 @@ impl Platform for Arc<Fake> {
         }
         let (agent, mut peer) = UnixStream::pair()?;
         if mode != 3 {
-            let codecs = vec![[MCodec::Vp9, MCodec::H264][usize::from(self.h264_only)]];
+            let codecs = vec![[Codec::Vp9, Codec::H264][usize::from(self.h264_only)]];
             peer.write_all(&agent_msg(
-                0x7F07,
+                READY,
                 &Ready {
                     proto: 1,
                     codecs,
@@ -159,7 +159,7 @@ async fn the_create_gets_the_first_selects_address_and_a_later_one_changes_nothi
 
 /// The registry's row for the session `a` is attached to (`Attached` carries no id).
 #[cfg(unix)]
-pub(crate) fn row(r: &Reg, a: &Attached) -> jdv_proto::ctl::SessionInfo {
+pub(crate) fn row(r: &Reg, a: &Attached) -> jdv_proto::control_socket::SessionInfo {
     let st = r.lock();
     let mut ids = st.sessions.iter();
     let id = ids.find(|(_, e)| Arc::ptr_eq(&e.channel, &a.channel));
@@ -509,7 +509,7 @@ async fn a_select_outside_the_allowed_groups_is_forbidden() {
 }
 
 /// The connection path takes any `Client`. The upgrade (upgrade.rs), the
-/// impls (liveness.rs, sent_message_count.rs) and the spike (no_sign_in_server.rs, main.rs's `run_spike`) may
+/// impls (liveness.rs, sent_message_count.rs) and the no-sign-in mode (no_sign_in_server.rs, main.rs's `run_no_sign_in`) may
 /// name the WebSocket type; these files' code above their tests may not.
 #[test]
 fn connection_path_never_names_the_websocket() {
@@ -545,13 +545,13 @@ fn connection_path_never_names_the_websocket() {
 
 pub(crate) mod serving {
     use super::*;
-    use crate::auth::TYPE_ERROR;
     use crate::capability::Capability;
     use crate::login::lock;
     use crate::tokens::Tokens;
     use futures_util::{SinkExt, StreamExt};
-    use jdv_proto::control::{Clock, Codec, Error, Hello};
-    use jdv_proto::frame::{Dir, FLAG_CBOR, HEADER_LEN, Header};
+    use jdv_proto::control::{ClockSync, ErrorMessage, Hello};
+    use jdv_proto::frame::{Dir, HEADER_LEN, Header};
+    use jdv_proto::testing::message;
     use tokio::io::{DuplexStream, duplex};
     use tokio::task::JoinHandle;
     use tokio_tungstenite::WebSocketStream;
@@ -560,14 +560,14 @@ pub(crate) mod serving {
 
     pub(crate) type Client = WebSocketStream<DuplexStream>;
 
+    pub(crate) fn binary(m: Vec<u8>) -> Message {
+        Message::Binary(m.into())
+    }
+
+    /// A channel-0 message with the header as given: for a type the registry lacks, and for the lifecycle's
+    /// and the Windows supervisor's tests.
     pub(crate) fn msg(message_type: u16, flags: u8, body: &[u8]) -> Message {
-        let h = Header {
-            channel: 0,
-            message_type,
-            flags,
-            length: body.len() as u32,
-        };
-        Message::Binary([&h.encode()[..], body].concat().into())
+        binary(encode_message(channel::CONTROL, message_type, flags, body))
     }
 
     fn ty(b: &[u8]) -> u16 {
@@ -576,17 +576,19 @@ pub(crate) mod serving {
 
     /// Answers a `clock` frame.
     async fn answer(c: &mut Client, b: &[u8]) {
-        let mut ck = Clock::decode(&b[HEADER_LEN..]).unwrap();
+        let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
-        let _ = c.send(msg(TYPE_CLOCK, FLAG_CBOR, &ck.encode())).await;
+        let _ = c
+            .send(binary(message(message_type::CLOCK_SYNC, &ck.encode())))
+            .await;
     }
 
     /// Next message but `clock` and an attach's `layout` as (type, body); `None` at the end.
     pub(crate) async fn next_answering(c: &mut Client) -> Option<(u16, Vec<u8>)> {
         loop {
             match c.next().await? {
-                Ok(Message::Binary(b)) if ty(&b) == TYPE_CLOCK => answer(c, &b).await,
-                Ok(Message::Binary(b)) if ty(&b) == 0x0006 => {}
+                Ok(Message::Binary(b)) if ty(&b) == message_type::CLOCK_SYNC => answer(c, &b).await,
+                Ok(Message::Binary(b)) if ty(&b) == message_type::LAYOUT => {}
                 Ok(Message::Binary(b)) => return Some((ty(&b), b[HEADER_LEN..].to_vec())),
                 Ok(Message::Close(_)) | Err(_) => return None,
                 Ok(_) => {}
@@ -653,7 +655,10 @@ pub(crate) mod serving {
         let (a, b) = duplex(1 << 16);
         let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
         let mut client = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-        client.send(msg(0x0001, 0, &tok)).await.unwrap();
+        client
+            .send(binary(message(message_type::AUTH, &tok)))
+            .await
+            .unwrap();
         let cap = Capability::with_h264(codec == Codec::H264);
         let (tx, _rx) = oneshot::channel();
         let h = tokio::spawn(async move {
@@ -663,7 +668,10 @@ pub(crate) mod serving {
                 .unwrap();
             serve(ws, n, reg).await;
         });
-        assert_eq!(next_answering(&mut client).await.unwrap().0, 0x0002);
+        assert_eq!(
+            next_answering(&mut client).await.unwrap().0,
+            message_type::AUTH_OK
+        );
         send_n(&mut client, &stray_clock(), strays).await;
         let hello = Hello {
             proto: 1,
@@ -673,11 +681,12 @@ pub(crate) mod serving {
             extensions: Default::default(),
             audio: vec![],
         };
-        client
-            .send(msg(0x0003, FLAG_CBOR, &hello.encode()))
-            .await
-            .unwrap();
-        assert_eq!(next_answering(&mut client).await.unwrap().0, 0x0004);
+        let hello = binary(message(message_type::HELLO, &hello.encode()));
+        client.send(hello).await.unwrap();
+        assert_eq!(
+            next_answering(&mut client).await.unwrap().0,
+            message_type::WELCOME
+        );
         (h, client)
     }
 
@@ -690,29 +699,26 @@ pub(crate) mod serving {
     }
 
     pub(crate) fn select(role: &str) -> Message {
-        msg(
-            0x0005,
-            FLAG_CBOR,
-            &[
-                &b"\xa1\x64role"[..],
-                &[0x60 + role.len() as u8],
-                role.as_bytes(),
-            ]
-            .concat(),
-        )
+        let body = [
+            &b"\xa1\x64role"[..],
+            &[0x60 + role.len() as u8],
+            role.as_bytes(),
+        ]
+        .concat();
+        binary(message(message_type::SESSION_SELECT, &body))
     }
 
     // One control-rate window (`ControlRate`) for the whole connection.
 
     /// A decodable `clock` echoing no probe sent: ignored, but a control message.
     fn stray_clock() -> Message {
-        let ck = Clock {
+        let ck = ClockSync {
             seq: 1 << 40,
             t1_us: 0,
             t2_us: Some(1),
             t3_us: Some(2),
         };
-        msg(TYPE_CLOCK, FLAG_CBOR, &ck.encode())
+        binary(message(message_type::CLOCK_SYNC, &ck.encode()))
     }
 
     async fn send_n(c: &mut Client, m: &Message, n: usize) {
@@ -726,8 +732,8 @@ pub(crate) mod serving {
         let error = async {
             loop {
                 let (t, body) = next_answering(c).await.expect("an error before the close");
-                if t == TYPE_ERROR {
-                    return Error::decode(&body).unwrap().code;
+                if t == message_type::ERROR {
+                    return ErrorMessage::decode(&body).unwrap().code;
                 }
             }
         };
@@ -750,7 +756,7 @@ pub(crate) mod serving {
     }
 
     fn stats() -> Message {
-        msg(0x0009, FLAG_CBOR, b"\xa0")
+        binary(message(message_type::STATS, b"\xa0"))
     }
 
     /// `serve` answers a `TokenDead` select `bye expired`, not `error internal`.
@@ -764,7 +770,7 @@ pub(crate) mod serving {
         let (t, body) = next_answering(&mut c).await.expect("a bye");
         assert_eq!(
             (t, Bye::decode(&body).unwrap().reason.as_str()),
-            (0x000F, "expired")
+            (message_type::BYE, "expired")
         );
         assert!(next_answering(&mut c).await.is_none(), "then the close");
     }
@@ -819,12 +825,18 @@ pub(crate) mod serving {
             decoded_us: 0,
         };
         send_n(&mut c, &stats(), 200).await;
-        send_n(&mut c, &msg(0x0102, 0, &fa.encode()), 50).await;
-        send_n(&mut c, &msg(0x0201, FLAG_CBOR, &ta.encode()), 50).await;
+        let fa = binary(message(message_type::FRAME_ACK, &fa.encode()));
+        send_n(&mut c, &fa, 50).await;
+        send_n(
+            &mut c,
+            &binary(message(message_type::TILE_ACK, &ta.encode())),
+            50,
+        )
+        .await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(!h.is_finished(), "acks are not control messages");
         // The 101st ignored ack in the window goes over the cap.
-        send_n(&mut c, &msg(0x0102, 0, &fa.encode()), 1).await;
+        send_n(&mut c, &fa, 1).await;
         bad_then_closed(&mut c, h).await;
     }
 
@@ -843,8 +855,8 @@ pub(crate) mod serving {
             let Some(Ok(Message::Binary(b))) = c.next().await else {
                 panic!("connection ended during the create");
             };
-            assert_eq!(ty(&b), TYPE_CLOCK);
-            let seq = Clock::decode(&b[HEADER_LEN..]).unwrap().seq;
+            assert_eq!(ty(&b), message_type::CLOCK_SYNC);
+            let seq = ClockSync::decode(&b[HEADER_LEN..]).unwrap().seq;
             assert!(last.is_none_or(|l| seq == l + 1), "one clock per second");
             last = Some(seq);
             answer(&mut c, &b).await;
@@ -854,7 +866,7 @@ pub(crate) mod serving {
         // A newer connection of the same user supersedes this one, whichever attaches first.
         let newer = r.select("alice", ip(), &own()).await;
         let (t, body) = next_answering(&mut c).await.expect("bye");
-        assert_eq!(t, TYPE_BYE);
+        assert_eq!(t, message_type::BYE);
         assert_eq!(Bye::decode(&body).unwrap().reason, "superseded");
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         h.await.unwrap();
@@ -869,8 +881,11 @@ pub(crate) mod serving {
         let (h, mut c) = start(r).await;
         c.send(select("viewer")).await.unwrap();
         let (t, body) = next_answering(&mut c).await.expect("error");
-        assert_eq!(t, TYPE_ERROR);
-        assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(t, message_type::ERROR);
+        assert_eq!(
+            ErrorMessage::decode(&body).unwrap().code,
+            ErrorCode::Unsupported
+        );
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         h.await.unwrap();
     }
@@ -948,7 +963,7 @@ pub(crate) mod serving {
         let body = Bye {
             reason: reason.into(),
         };
-        msg(TYPE_BYE, FLAG_CBOR, &body.encode())
+        binary(message(message_type::BYE, &body.encode()))
     }
 
     fn valid(tokens: &Mutex<Tokens>, tok: &[u8; 32]) -> bool {
@@ -1034,10 +1049,10 @@ pub(crate) mod serving {
     /// The `error` a refused select gets, then the close.
     pub(crate) async fn error_then_closed(c: &mut Client, h: JoinHandle<()>) -> ErrorCode {
         let (t, body) = next_answering(c).await.expect("an error");
-        assert_eq!(t, TYPE_ERROR);
+        assert_eq!(t, message_type::ERROR);
         assert!(next_answering(c).await.is_none(), "then the close");
         h.await.unwrap();
-        Error::decode(&body).unwrap().code
+        ErrorMessage::decode(&body).unwrap().code
     }
 
     /// A token of (alice, 1000) whose account is now
@@ -1246,7 +1261,7 @@ pub(crate) mod serving {
         let count = Arc::new(crate::tx_count::TxCount::default());
         superseded(&crate::tx_count::Counted::new(&mut ws, count.clone()));
         let (t, body) = next_answering(&mut c).await.expect("bye");
-        assert_eq!(t, TYPE_BYE);
+        assert_eq!(t, message_type::BYE);
         assert_eq!(Bye::decode(&body).unwrap().reason, "superseded");
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         let l = count.take("s", 1.0).unwrap();
@@ -1263,8 +1278,11 @@ pub(crate) mod serving {
         let counted = crate::tx_count::Counted::new(&mut ws, count.clone());
         refused(&counted, SelectError::Forbidden);
         let (t, body) = next_answering(&mut c).await.expect("error");
-        assert_eq!(t, TYPE_ERROR);
-        assert_eq!(Error::decode(&body).unwrap().code, ErrorCode::Forbidden);
+        assert_eq!(t, message_type::ERROR);
+        assert_eq!(
+            ErrorMessage::decode(&body).unwrap().code,
+            ErrorCode::Forbidden
+        );
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         let l = count.take("s", 1.0).unwrap();
         assert!(l.contains(" other=1/"), "{l}");
@@ -1293,8 +1311,13 @@ pub(crate) mod serving {
             serve(counted, n, r.clone()).await;
         };
         let client = async {
-            c.send(msg(0x0001, 0, &tok)).await.unwrap();
-            assert_eq!(next_answering(&mut c).await.unwrap().0, 0x0002);
+            c.send(binary(message(message_type::AUTH, &tok)))
+                .await
+                .unwrap();
+            assert_eq!(
+                next_answering(&mut c).await.unwrap().0,
+                message_type::AUTH_OK
+            );
             let hello = Hello {
                 proto: 1,
                 codecs: vec![Codec::Vp9],
@@ -1303,15 +1326,20 @@ pub(crate) mod serving {
                 extensions: Default::default(),
                 audio: vec![],
             };
-            let hello = msg(0x0003, FLAG_CBOR, &hello.encode());
+            let hello = binary(message(message_type::HELLO, &hello.encode()));
             c.send(hello).await.unwrap();
-            assert_eq!(next_answering(&mut c).await.unwrap().0, 0x0004);
+            assert_eq!(
+                next_answering(&mut c).await.unwrap().0,
+                message_type::WELCOME
+            );
             c.send(select("owner")).await.unwrap();
             // `next_answering` passes over `layout`: wait for it here.
             loop {
                 match c.next().await.expect("a layout").expect("a message") {
-                    Message::Binary(b) if ty(&b) == 0x0006 => break,
-                    Message::Binary(b) if ty(&b) == TYPE_CLOCK => answer(&mut c, &b).await,
+                    Message::Binary(b) if ty(&b) == message_type::LAYOUT => break,
+                    Message::Binary(b) if ty(&b) == message_type::CLOCK_SYNC => {
+                        answer(&mut c, &b).await
+                    }
                     _ => {}
                 }
             }
