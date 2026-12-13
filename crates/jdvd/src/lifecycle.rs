@@ -12,7 +12,6 @@ use std::time::Duration;
 use jdv_platform_win::leave::Event;
 use jdv_proto::control::{self, Control, ErrorCode};
 use jdv_proto::file_quota::QuotaLimits;
-use jdv_proto::media::Codec;
 use jdv_proto::{channel, message_type};
 use jdv_transport::ws::CloseReason;
 use tokio::sync::oneshot;
@@ -75,15 +74,6 @@ pub fn off_lines(c: &Config) -> Vec<&'static str> {
         lines.push("file transfer off (--file-transfer off): every upload and download is refused");
     }
     lines
-}
-
-/// jdv_proto's two codec enums have no conversion.
-fn media_codec(c: control::Codec) -> Codec {
-    match c {
-        control::Codec::H264 => Codec::H264,
-        control::Codec::Vp9 => Codec::Vp9,
-        control::Codec::Vp8 => Codec::Vp8,
-    }
 }
 
 /// Relays `ws` on its session until it detaches or is superseded, once an older holder lets go of
@@ -165,7 +155,7 @@ async fn attach_one<C: Client>(
         left(&mut a.leaving, Event::TokenExpired);
         return dead_or_gone(&ws, &n.authed, n.peer, &mut a.superseded);
     }
-    let codec = media_codec(n.codec);
+    let codec = n.codec;
     if !ch.codecs().contains(&codec) {
         return refuse(&ws, ErrorCode::Unsupported, CloseReason::Normal);
     }

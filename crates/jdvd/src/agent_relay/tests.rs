@@ -1,7 +1,7 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use jdv_proto::frame::Dir as FDir;
-use jdv_proto::local::{AGENT_TO_JDVD, Monitor, encode_message};
+use jdv_proto::local_channel::{AGENT_TO_JDVD, ReportedMonitor, encode_message};
 use jdv_transport::Transport;
 use jdv_transport::ws::WsTransport;
 use tokio::io::{DuplexStream, duplex};
@@ -85,7 +85,7 @@ pub(crate) fn ready(proto: u64) -> Vec<u8> {
 }
 
 fn layout() -> LayoutReport {
-    let m = Monitor {
+    let m = ReportedMonitor {
         id: 0,
         w: 1920,
         h: 1080,
@@ -379,7 +379,7 @@ async fn bad_client_messages_end_only_the_connection() {
             panic!("no error message")
         };
         assert_eq!(&b[1..3], &0x000Eu16.to_le_bytes());
-        let e = Error::decode(&b[HEADER_LEN..]).unwrap();
+        let e = ErrorMessage::decode(&b[HEADER_LEN..]).unwrap();
         assert_eq!(e.code, ErrorCode::BadMessage);
     }
     // A text frame: a close with its own reason.
@@ -604,7 +604,7 @@ async fn a_clipboard_fault_is_an_error_that_ends_neither_the_link_nor_the_sessio
     let (mut ch, mut agent) = clip_open().await;
     let (mut server, mut client) = authed_pair().await;
     let too_large = (message_type::ERROR, Some(ErrorCode::TooLarge));
-    let error = |(ty, b): (u16, Vec<u8>)| (ty, Error::decode(&b).ok().map(|e| e.code));
+    let error = |(ty, b): (u16, Vec<u8>)| (ty, ErrorMessage::decode(&b).ok().map(|e| e.code));
     during(&mut ch, &mut server, async {
         // Data past the size the offer declared is dropped, with `error`.
         for (ty, body) in [
@@ -819,7 +819,10 @@ async fn killable(first: &[Vec<u8>]) -> (AgentChannel, DuplexStream, Arc<AtomicB
 async fn expect_fatal_messages(client: &mut Ws) {
     let m = client.recv().await.unwrap().unwrap();
     assert_eq!(m.header.message_type, message_type::ERROR);
-    assert_eq!(Error::decode(&m.body).unwrap().code, ErrorCode::Internal);
+    assert_eq!(
+        ErrorMessage::decode(&m.body).unwrap().code,
+        ErrorCode::Internal
+    );
     let m = client.recv().await.unwrap().unwrap();
     assert_eq!(m.header.message_type, message_type::BYE);
     assert_eq!(Bye::decode(&m.body).unwrap().reason, "shutdown");
@@ -1058,17 +1061,18 @@ async fn a_drained_queue_resumes_reading_the_client() {
 }
 
 // The layout barrier.
-use jdv_proto::media::{KeyframeRequest, Region, VideoFrame};
+use jdv_proto::local_channel::LocalKeyframeRequest;
+use jdv_proto::media::{Region, VideoFrame};
 
-fn mon(id: u16) -> Monitor {
-    Monitor { id, ..mon0() }
+fn mon(id: u16) -> ReportedMonitor {
+    ReportedMonitor { id, ..mon0() }
 }
 
-fn mon0() -> Monitor {
+fn mon0() -> ReportedMonitor {
     layout().monitors[0]
 }
 
-fn of(monitors: Vec<Monitor>) -> LayoutReport {
+fn of(monitors: Vec<ReportedMonitor>) -> LayoutReport {
     LayoutReport { monitors }
 }
 
@@ -1136,12 +1140,12 @@ async fn recv_seq(client: &mut Ws) -> u64 {
 
 #[tokio::test]
 async fn each_layout_report_check_is_fatal() {
-    let with = |f: fn(&mut Monitor)| {
+    let with = |f: fn(&mut ReportedMonitor)| {
         let mut m = mon0();
         f(&mut m);
         m
     };
-    let edge = |id| Monitor {
+    let edge = |id| ReportedMonitor {
         id,
         ..with(|m| (m.w, m.h, m.scale, m.x, m.y) = (64, 8192, 0.5, -32767, 32767))
     };
@@ -1205,7 +1209,7 @@ async fn every_attach_gets_the_layout_before_the_first_frame() {
         let l = recv_layout(&mut client).await;
         assert_eq!((l.session.as_str(), l.kind), ("s-1", SessionKind::Virtual));
         let [m] = &l.monitors[..] else { panic!() };
-        let want = (0, 1920, 1080, 0, 0, 1.0, control::Codec::Vp9);
+        let want = (0, 1920, 1080, 0, 0, 1.0, Codec::Vp9);
         assert_eq!((m.id, m.w, m.h, m.x, m.y, m.scale, m.codec), want);
         assert_eq!(recv_seq(&mut client).await, n);
         agent.write_all(&frame(n as usize + 1)).await.unwrap(); // for the next attach
@@ -1229,7 +1233,7 @@ async fn the_barrier_discards_changed_and_removed_monitors_and_requests_keyframe
         agent.write_all(&key(seq, id, n, 1)).await.unwrap();
     }
     // Monitor 0 resized, monitor 1 gone, monitor 2 unchanged.
-    let next = of(vec![Monitor { w: 1280, ..mon0() }, mon(2)]).encode();
+    let next = of(vec![ReportedMonitor { w: 1280, ..mon0() }, mon(2)]).encode();
     agent
         .write_all(&msg(local_channel::message_type::LAYOUT_REPORT, &next))
         .await
@@ -1239,7 +1243,7 @@ async fn the_barrier_discards_changed_and_removed_monitors_and_requests_keyframe
     // One request, for the changed monitor still in the layout.
     let (t, b) = read_msg(&mut agent).await;
     assert_eq!(t, local_channel::message_type::LOCAL_KEYFRAME_REQUEST);
-    assert_eq!(KeyframeRequest::decode(&b).unwrap().monitor_id, 0);
+    assert_eq!(LocalKeyframeRequest::decode(&b).unwrap().monitor_id, 0);
     let mut one = [0u8; 1];
     let idle = timeout(Duration::from_millis(20), agent.read(&mut one));
     assert!(idle.await.is_err());
@@ -1303,7 +1307,7 @@ async fn a_frame_at_a_report_over_the_rate_waits_for_its_layout() {
 }
 
 // The connection's clock and `stats` during an attach.
-use jdv_proto::control::Clock;
+use jdv_proto::control::ClockSync;
 
 /// The client's messages until none comes for 1 ms.
 pub(crate) async fn drain(client: &mut Ws) -> Vec<jdv_transport::Incoming> {
@@ -1314,18 +1318,18 @@ pub(crate) async fn drain(client: &mut Ws) -> Vec<jdv_transport::Incoming> {
     got
 }
 
-pub(crate) fn clocks(got: &[jdv_transport::Incoming]) -> Vec<Clock> {
+pub(crate) fn clocks(got: &[jdv_transport::Incoming]) -> Vec<ClockSync> {
     let c = got
         .iter()
         .filter(|m| m.header.message_type == message_type::CLOCK_SYNC);
-    c.map(|m| Clock::decode(&m.body).unwrap()).collect()
+    c.map(|m| ClockSync::decode(&m.body).unwrap()).collect()
 }
 
 /// The client's answer to `c`, received and sent at `t_us` on its clock.
-pub(crate) fn answer(client: &Ws, c: &Clock, t_us: u64) {
+pub(crate) fn answer(client: &Ws, c: &ClockSync, t_us: u64) {
     let (t2_us, t3_us) = (Some(t_us), Some(t_us));
     let (seq, t1_us) = (c.seq, c.t1_us);
-    let a = Clock {
+    let a = ClockSync {
         seq,
         t1_us,
         t2_us,
@@ -1378,7 +1382,7 @@ async fn answers_keep_it_open_and_a_malformed_one_gets_bad_message() {
     let mut errors = got
         .iter()
         .filter(|m| m.header.message_type == message_type::ERROR);
-    let e = Error::decode(&errors.next().unwrap().body).unwrap();
+    let e = ErrorMessage::decode(&errors.next().unwrap().body).unwrap();
     assert_eq!((e.code, errors.next()), (ErrorCode::BadMessage, None));
 }
 
@@ -1421,7 +1425,7 @@ async fn stats_each_second_from_the_latest_answer_and_the_frames_sent() {
         offset_us: Some(1_000_000),
         fps: Some(3.0),
         bitrate_bps: Some(bytes as u64 * 8),
-        codec: Some(control::Codec::Vp9),
+        codec: Some(Codec::Vp9),
         drops: Some(0),
         // `attach` is a connection whose `welcome` carried `audio`.
         audio: Some(AudioStat::Off),
@@ -1714,7 +1718,7 @@ async fn ack_batches(
     let mut errors = got
         .iter()
         .filter(|m| m.header.message_type == message_type::ERROR);
-    let e = Error::decode(&errors.next().unwrap().body).unwrap();
+    let e = ErrorMessage::decode(&errors.next().unwrap().body).unwrap();
     assert_eq!((e.code, errors.next()), (ErrorCode::BadMessage, None));
     true
 }
@@ -1876,7 +1880,7 @@ async fn ctrl_alt_delete_goes_to_the_sequence_not_the_agent() {
 #[tokio::test]
 async fn console_state_follows_the_layout_with_what_a_lock_wait_read() {
     use jdv_proto::control::{ConsoleCapture, ConsoleState, DesktopKind};
-    use jdv_proto::local::CaptureReason::OtherDesktop;
+    use jdv_proto::local_channel::CaptureReason::OtherDesktop;
     let (ch, mut agent) = started().await;
     let mut ch = ch.with_console(Some(crate::win_console::tests::flags(&[Some(1)])));
     put(
@@ -2885,7 +2889,10 @@ async fn a_malformed_resize_request_ack_or_bye_is_bad_message() {
                 .iter()
                 .find(|m| m.header.message_type == message_type::ERROR)
                 .unwrap();
-            assert_eq!(Error::decode(&e.body).unwrap().code, ErrorCode::BadMessage);
+            assert_eq!(
+                ErrorMessage::decode(&e.body).unwrap().code,
+                ErrorCode::BadMessage
+            );
             let mut b = [0u8; 1];
             let read = timeout(Duration::from_millis(20), agent.read(&mut b)).await;
             assert!(read.is_err(), "{ty:#x} reached the agent");
@@ -2949,7 +2956,10 @@ async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
                 .iter()
                 .find(|m| m.header.message_type == message_type::ERROR)
                 .unwrap();
-            assert_eq!(Error::decode(&e.body).unwrap().code, ErrorCode::BadMessage);
+            assert_eq!(
+                ErrorMessage::decode(&e.body).unwrap().code,
+                ErrorCode::BadMessage
+            );
             let mut b = [0u8; 1];
             let read = timeout(Duration::from_millis(20), agent.read(&mut b)).await;
             assert!(read.is_err(), "{ty:#x} reached the agent");
@@ -2974,7 +2984,7 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
         kind: None,
         session: None,
     };
-    let err = Error {
+    let err = ErrorMessage {
         code: ErrorCode::BadMessage,
         detail: None,
     };
@@ -3256,7 +3266,7 @@ async fn a_refused_audio_send_is_counted_as_a_drop_and_changes_nothing_else() {
     let sent = &client.0.lock().unwrap().1;
     assert_eq!(
         sent[..],
-        [local::encode_message(
+        [local_channel::encode_message(
             message_type::AUDIO,
             7,
             false,
@@ -3363,7 +3373,7 @@ async fn a_video_frame_and_a_control_message_queued_with_the_packets_keep_their_
         local_channel::message_type::STARTED
     );
     ch.barrier(&server, true).await;
-    let e = Error {
+    let e = ErrorMessage {
         code: ErrorCode::TooLarge,
         detail: None,
     };
