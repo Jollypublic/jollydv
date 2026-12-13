@@ -1085,7 +1085,7 @@ fn reports_for(changes: &[(u64, (u64, u64))]) -> Vec<(u64, (u32, u32))> {
         } else if ty == 0x0100 {
             let f = video(&body);
             let (w, h) = geometry;
-            let fits = |r: &jdv_proto::media::Region| {
+            let fits = |r: &jdv_proto::geometry::Region| {
                 u32::from(r.x) + u32::from(r.w) <= w && u32::from(r.y) + u32::from(r.h) <= h
             };
             assert!(

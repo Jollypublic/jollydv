@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::audio::Audio;
 use crate::control::AudioStat;
 use crate::line_throttle::LineThrottle;
-use crate::local::AudioState;
+use crate::local_channel::AudioState;
 use crate::rate_window::RateWindow;
 
 /// The agent's `audio` messages a second; past it, dropped and counted.

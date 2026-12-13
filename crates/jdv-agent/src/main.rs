@@ -27,8 +27,9 @@ use jdv_capture::{CapturedFrame, DamageRect};
 use jdv_codec::h264::H264Encoder;
 #[cfg(not(windows))]
 use jdv_codec::vp9::{Vp9Encoder, Vp9Frame as Packet};
+use jdv_proto::geometry::Region;
 use jdv_proto::local_channel::{Ack, Backpressure, Codec, LocalKeyframeRequest};
-use jdv_proto::media::{Region, VideoFrame};
+use jdv_proto::media::VideoFrame;
 
 use bitrate_control::BitrateController;
 use io::Message;

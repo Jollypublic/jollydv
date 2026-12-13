@@ -69,12 +69,6 @@ pub mod message_type {
     pub const LOCK_RESULT: u16 = 0x7F14;
 }
 
-// The old names, kept for their users.
-pub use self::{
-    LocalDirection as Dir, LocalKeyframeRequest as KeyframeRequest, ReportedMonitor as Monitor,
-};
-pub use message_type::{BACKPRESSURE, LOCAL_KEYFRAME_REQUEST as KEYFRAME_REQUEST};
-
 /// jdvd → agent (§3).
 pub const JDVD_TO_AGENT: &[LocalType] = &[
     e(0x7F00, "backpressure", 0, false, LOCAL_LIMIT),
@@ -179,8 +173,6 @@ pub fn encode_message(id: u16, channel: u8, cbor: bool, body: &[u8]) -> Vec<u8> 
 
 use crate::closed_map::{ClosedMapError, Fields, V, encode as encode_map, field, t};
 pub use crate::control::AudioCodec;
-// The old name of the error, kept for its users.
-pub use crate::closed_map::ClosedMapError as CtlError;
 use crate::media::Reader;
 pub use crate::media::{BodyError, Codec};
 

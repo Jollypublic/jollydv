@@ -1061,8 +1061,9 @@ async fn a_drained_queue_resumes_reading_the_client() {
 }
 
 // The layout barrier.
+use jdv_proto::geometry::Region;
 use jdv_proto::local_channel::LocalKeyframeRequest;
-use jdv_proto::media::{Region, VideoFrame};
+use jdv_proto::media::VideoFrame;
 
 fn mon(id: u16) -> ReportedMonitor {
     ReportedMonitor { id, ..mon0() }

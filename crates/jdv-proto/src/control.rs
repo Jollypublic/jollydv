@@ -594,13 +594,13 @@ impl TryFrom<String> for SasOutcome {
     }
 }
 
-impl Serialize for crate::local::CaptureReason {
+impl Serialize for crate::local_channel::CaptureReason {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(self.name())
     }
 }
 
-impl<'de> Deserialize<'de> for crate::local::CaptureReason {
+impl<'de> Deserialize<'de> for crate::local_channel::CaptureReason {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
         Self::ALL
@@ -618,7 +618,7 @@ pub struct ConsoleState {
     pub capture: ConsoleCapture,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "some")]
-    pub reason: Option<crate::local::CaptureReason>,
+    pub reason: Option<crate::local_channel::CaptureReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "some")]
     pub sas: Option<SasOutcome>,

@@ -60,7 +60,7 @@ fn ack(tile_seq: u64) -> Vec<u8> {
 }
 
 /// A client transport whose writer never runs between offers, and monitor 0 (1920x1080).
-async fn client() -> (Ws, DuplexStream, Vec<Monitor>) {
+async fn client() -> (Ws, DuplexStream, Vec<ReportedMonitor>) {
     let (a, b) = duplex(1 << 16);
     let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
     let l = LayoutReport::decode(&report()[HEADER_LEN..]).unwrap();
@@ -73,7 +73,7 @@ async fn each_check_in_order() {
     let mut t = Tiles::default();
     t.on_frame(1, 0, true, false);
     t.on_frame(2, 0, false, false);
-    let offer = |t: &mut Tiles, tl: Tile, open, written: &[Monitor]| {
+    let offer = |t: &mut Tiles, tl: Tile, open, written: &[ReportedMonitor]| {
         t.on_tile(&tl.encode().unwrap(), open, Some(2), &ms, written, &c)
     };
     let at = |tile_seq, x, y, monitor_id| Tile {
@@ -542,7 +542,7 @@ async fn a_hidpi_keyframes_tiles_acked_in_order_keep_the_connection() {
 }
 
 /// `n` tiles of frame 1 offered from `tile_seq` `from`, each relayed.
-fn relay(t: &mut Tiles, c: &Ws, ms: &[Monitor], from: u64, n: u64) {
+fn relay(t: &mut Tiles, c: &Ws, ms: &[ReportedMonitor], from: u64, n: u64) {
     for s in from..from + n {
         let body = tile(s, 1, b"").encode().unwrap();
         assert_eq!(t.on_tile(&body, true, Some(1), ms, ms, c), Ok(true));

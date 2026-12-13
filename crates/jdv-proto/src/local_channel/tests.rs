@@ -1,6 +1,7 @@
 use super::*;
 use crate::cbor::CborError;
 use crate::header::HEADER_LEN;
+use LocalDirection::{AgentToJdvd, JdvdToAgent};
 use proptest::prelude::*;
 
 fn hex(s: &str) -> Vec<u8> {
@@ -13,69 +14,61 @@ fn hex(s: &str) -> Vec<u8> {
 /// The CBOR bodies are start (epoch 1, h264, 20000000, 30), ready (proto 1, one codec),
 /// started (epoch 1), layout_report (no monitors), capture_state (`ok`), input_desktop
 /// (`Default`) and lock_result (initiated, 0 ms).
-const GOLDEN: &[(Dir, &str, &str)] = &[
-    (Dir::JdvdToAgent, "client_alive", "00 0a 7f 00 00 00 00 00"),
-    (Dir::JdvdToAgent, "lock", "00 0c 7f 00 00 00 00 00"),
+const GOLDEN: &[(LocalDirection, &str, &str)] = &[
+    (JdvdToAgent, "client_alive", "00 0a 7f 00 00 00 00 00"),
+    (JdvdToAgent, "lock", "00 0c 7f 00 00 00 00 00"),
     (
-        Dir::AgentToJdvd,
+        AgentToJdvd,
         "input_desktop",
         "00 13 7f 01 0e 00 00 00 a1 64 6e 61 6d 65 67 44 65 66 61 75 6c 74",
     ),
     (
-        Dir::AgentToJdvd,
+        AgentToJdvd,
         "lock_result",
         "00 14 7f 01 17 00 00 00 a2 69 69 6e 69 74 69 61 74 65 64 f5 69 77 61 69 74 65 64 5f 6d 73 00",
     ),
-    (Dir::JdvdToAgent, "audio_on", "00 0b 7f 00 01 00 00 00 01"),
+    (JdvdToAgent, "audio_on", "00 0b 7f 00 01 00 00 00 01"),
+    (AgentToJdvd, "audio_state", "00 12 7f 00 01 00 00 00 01"),
     (
-        Dir::AgentToJdvd,
-        "audio_state",
-        "00 12 7f 00 01 00 00 00 01",
-    ),
-    (
-        Dir::AgentToJdvd,
+        AgentToJdvd,
         "capture_state",
         "00 11 7f 01 0a 00 00 00 a1 65 73 74 61 74 65 62 6f 6b",
     ),
+    (JdvdToAgent, "backpressure", "00 00 7f 00 01 00 00 00 01"),
+    (JdvdToAgent, "pause", "00 02 7f 00 00 00 00 00"),
+    (JdvdToAgent, "shutdown", "00 03 7f 00 00 00 00 00"),
     (
-        Dir::JdvdToAgent,
-        "backpressure",
-        "00 00 7f 00 01 00 00 00 01",
-    ),
-    (Dir::JdvdToAgent, "pause", "00 02 7f 00 00 00 00 00"),
-    (Dir::JdvdToAgent, "shutdown", "00 03 7f 00 00 00 00 00"),
-    (
-        Dir::JdvdToAgent,
+        JdvdToAgent,
         "keyframe_request",
         "00 04 7f 00 02 00 00 00 02 00",
     ),
     (
-        Dir::JdvdToAgent,
+        JdvdToAgent,
         "ack",
         "00 05 7f 00 18 00 00 00 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00",
     ),
     (
-        Dir::JdvdToAgent,
+        JdvdToAgent,
         "tile_dropped",
         "00 06 7f 00 08 00 00 00 07 00 00 00 00 00 00 00",
     ),
     (
-        Dir::JdvdToAgent,
+        JdvdToAgent,
         "start",
         "00 01 7f 01 32 00 00 00 a4 65 65 70 6f 63 68 01 65 63 6f 64 65 63 64 68 32 36 34 6f 6d 61 78 5f 62 69 74 72 61 74 65 5f 62 70 73 1a 01 31 2d 00 67 6d 61 78 5f 66 70 73 18 1e",
     ),
     (
-        Dir::AgentToJdvd,
+        AgentToJdvd,
         "ready",
         "00 07 7f 01 15 00 00 00 a2 65 70 72 6f 74 6f 01 66 63 6f 64 65 63 73 81 64 68 32 36 34",
     ),
     (
-        Dir::AgentToJdvd,
+        AgentToJdvd,
         "started",
         "00 08 7f 01 08 00 00 00 a1 65 65 70 6f 63 68 01",
     ),
     (
-        Dir::AgentToJdvd,
+        AgentToJdvd,
         "layout_report",
         "00 10 7f 01 0b 00 00 00 a1 68 6d 6f 6e 69 74 6f 72 73 80",
     ),
@@ -90,7 +83,7 @@ fn golden_vectors_round_trip() {
         let re = encode_message(t.id, t.channel, t.cbor, &msg[HEADER_LEN..]);
         assert_eq!(re, msg, "{name}");
     }
-    for dir in [Dir::JdvdToAgent, Dir::AgentToJdvd] {
+    for dir in [JdvdToAgent, AgentToJdvd] {
         for t in table(dir).iter().filter(|t| t.id >= 0x7F00) {
             assert!(
                 GOLDEN.iter().any(|g| g.1 == t.name),
@@ -103,7 +96,7 @@ fn golden_vectors_round_trip() {
 
 #[test]
 fn every_type_accepts_its_limit_and_refuses_one_more() {
-    for dir in [Dir::JdvdToAgent, Dir::AgentToJdvd] {
+    for dir in [JdvdToAgent, AgentToJdvd] {
         for t in table(dir) {
             let h = Header {
                 channel: t.channel,
@@ -136,10 +129,7 @@ fn every_type_accepts_its_limit_and_refuses_one_more() {
 
 #[test]
 fn wrong_direction_is_refused() {
-    for (from, to) in [
-        (Dir::JdvdToAgent, Dir::AgentToJdvd),
-        (Dir::AgentToJdvd, Dir::JdvdToAgent),
-    ] {
+    for (from, to) in [(JdvdToAgent, AgentToJdvd), (AgentToJdvd, JdvdToAgent)] {
         for t in table(from)
             .iter()
             .filter(|t| !table(to).iter().any(|u| u.id == t.id))
@@ -155,7 +145,7 @@ fn wrong_direction_is_refused() {
     for id in [0x0002, 0x0006, 0x7F00, 0x7F09, 0x7FFF] {
         let m = encode_message(id, 0, true, &[]);
         assert_eq!(
-            validate_message(Dir::AgentToJdvd, &m),
+            validate_message(AgentToJdvd, &m),
             Err(HeaderError::WrongChannelOrDir)
         );
     }
@@ -166,11 +156,11 @@ fn length_must_match_payload() {
     let mut m = encode_message(message_type::LOCAL_KEYFRAME_REQUEST, 0, false, &[1, 0]);
     m.push(0);
     assert_eq!(
-        validate_message(Dir::JdvdToAgent, &m),
+        validate_message(JdvdToAgent, &m),
         Err(HeaderError::LengthMismatch)
     );
     assert_eq!(
-        validate_message(Dir::JdvdToAgent, &m[..5]),
+        validate_message(JdvdToAgent, &m[..5]),
         Err(HeaderError::Short)
     );
 }
@@ -188,8 +178,8 @@ fn spliced(b: &[u8], at: usize, len: usize, with: &str) -> Vec<u8> {
     b
 }
 
-fn mon(id: u16, x: i32) -> Monitor {
-    Monitor {
+fn mon(id: u16, x: i32) -> ReportedMonitor {
+    ReportedMonitor {
         id,
         w: 1920,
         h: 1080,
@@ -229,8 +219,11 @@ fn bodies_match_golden_vectors() {
     let got = (a.frame_seq, a.client_decoded_us, a.jdvd_recv_us);
     assert_eq!(got, (1, 2, 3));
     assert_eq!(a.encode().to_vec(), body("ack"));
-    let k = KeyframeRequest { monitor_id: 2 };
-    assert_eq!(KeyframeRequest::decode(&body("keyframe_request")), Ok(k));
+    let k = LocalKeyframeRequest { monitor_id: 2 };
+    assert_eq!(
+        LocalKeyframeRequest::decode(&body("keyframe_request")),
+        Ok(k)
+    );
     let full = Ok(Backpressure::Full);
     assert_eq!(Backpressure::decode(&body("backpressure")), full);
     // Beyond the vectors: every codec, negative integers and floats.
@@ -264,7 +257,7 @@ fn open_bodies_ignore_unknown_keys_of_any_value() {
 
 #[test]
 fn malformed_bodies_are_refused() {
-    let shape = Some(CtlError::Shape);
+    let shape = Some(ClosedMapError::Shape);
     // started: missing epoch; epoch null, negative, text, float; an int key at the top.
     for v in [
         "a0",
@@ -277,7 +270,7 @@ fn malformed_bodies_are_refused() {
         assert_eq!(Started::decode(&hex(v)).err(), shape, "{v}");
     }
     // The strict profile runs first: a duplicate key.
-    let dup = Err(CtlError::Profile(CborError::DuplicateKey));
+    let dup = Err(ClosedMapError::Profile(CborError::DuplicateKey));
     assert_eq!(Started::decode(&hex("a2 61 78 01 61 78 01")), dup);
     // ready's codecs: an unknown codec, a codec that is not text, not an array; start's
     // codec outside the enum ("h265").
@@ -339,7 +332,7 @@ fn ready_audio_vector_and_cuts() {
     assert!(old.audio.is_empty());
     assert_eq!(old.encode(), body("ready"));
     // A non-list value and an unknown codec name are refused.
-    let shape = Some(CtlError::Shape);
+    let shape = Some(ClosedMapError::Shape);
     // The last 6 bytes are the array `["opus"]`.
     let n = v.len();
     assert_eq!(
@@ -387,7 +380,7 @@ fn start_files_switch() {
         let mut bad = spliced(&s, 0, 1, "a5");
         bad.extend(hex("65 66 69 6c 65 73"));
         bad.extend(hex(val));
-        assert_eq!(Start::decode(&bad).err(), Some(CtlError::Shape));
+        assert_eq!(Start::decode(&bad).err(), Some(ClosedMapError::Shape));
     }
 }
 
@@ -399,11 +392,11 @@ fn start_with_bases_round_trips_the_vector() {
     assert_eq!(Start::decode(&v), Ok(s));
     assert_eq!(s.encode(), v);
     let m = encode_message(0x7F01, 0, true, &v);
-    let t = validate_message(Dir::JdvdToAgent, &m).map(|t| t.name);
+    let t = validate_message(JdvdToAgent, &m).map(|t| t.name);
     assert_eq!(t, Ok("start"));
     // A base that is not a uint (here -1) is refused.
     let neg = spliced(&v, v.len() - 3, 3, "20");
-    assert_eq!(Start::decode(&neg).err(), Some(CtlError::Shape));
+    assert_eq!(Start::decode(&neg).err(), Some(ClosedMapError::Shape));
 }
 
 #[test]
@@ -435,9 +428,9 @@ fn a_start_of_116_bytes_passes_and_one_of_129_is_over_limit() {
     assert_eq!(b.len(), 116);
     assert_eq!(Start::decode(&b), Ok(s));
     let ok = encode_message(0x7F01, 0, true, &b);
-    assert!(validate_message(Dir::JdvdToAgent, &ok).is_ok());
+    assert!(validate_message(JdvdToAgent, &ok).is_ok());
     let over = encode_message(0x7F01, 0, true, &[0; 129]);
-    let got = validate_message(Dir::JdvdToAgent, &over);
+    let got = validate_message(JdvdToAgent, &over);
     assert_eq!(got, Err(HeaderError::TooLarge));
 }
 
@@ -457,7 +450,7 @@ fn capture_state_round_trips_each_reason() {
         let s = CaptureState::Waiting(r);
         assert_eq!(CaptureState::decode(&s.encode()), Ok(s));
         let m = encode_message(0x7F11, 0, true, &s.encode());
-        let t = validate_message(Dir::AgentToJdvd, &m).map(|t| t.name);
+        let t = validate_message(AgentToJdvd, &m).map(|t| t.name);
         assert_eq!(t, Ok("capture_state"), "{r:?}");
     }
 }
@@ -467,13 +460,13 @@ fn ok_with_a_reason_is_refused() {
     let b = CaptureState::Waiting(CaptureReason::Limit).encode();
     // "waiting" (67 …) becomes "ok" (62 6f 6b).
     let ok = spliced(&b, 7, 8, "62 6f 6b");
-    assert_eq!(CaptureState::decode(&ok), Err(CtlError::Shape));
+    assert_eq!(CaptureState::decode(&ok), Err(ClosedMapError::Shape));
 }
 
 #[test]
 fn waiting_without_a_reason_is_refused() {
     let b = hex("a1 65 73 74 61 74 65 67 77 61 69 74 69 6e 67");
-    assert_eq!(CaptureState::decode(&b), Err(CtlError::Shape));
+    assert_eq!(CaptureState::decode(&b), Err(ClosedMapError::Shape));
 }
 
 #[test]
@@ -493,46 +486,50 @@ fn an_unknown_reason_or_key_is_refused() {
         // no state at all.
         hex("a0"),
     ] {
-        assert_eq!(CaptureState::decode(&b), Err(CtlError::Shape), "{b:02x?}");
+        assert_eq!(
+            CaptureState::decode(&b),
+            Err(ClosedMapError::Shape),
+            "{b:02x?}"
+        );
     }
 }
 
 #[test]
 fn audio_rows_have_their_limits_and_directions() {
     let row = |dir, id| table(dir).iter().find(|t| t.id == id).copied();
-    let a = row(Dir::AgentToJdvd, 0x0600).unwrap();
+    let a = row(AgentToJdvd, 0x0600).unwrap();
     assert_eq!(
         (a.name, a.channel, a.cbor, a.limit),
         ("audio", 7, false, 1293)
     );
-    let s = row(Dir::AgentToJdvd, 0x7F12).unwrap();
+    let s = row(AgentToJdvd, 0x7F12).unwrap();
     assert_eq!(
         (s.name, s.channel, s.cbor, s.limit),
         ("audio_state", 0, false, 64)
     );
-    let o = row(Dir::JdvdToAgent, 0x7F0B).unwrap();
+    let o = row(JdvdToAgent, 0x7F0B).unwrap();
     assert_eq!(
         (o.name, o.channel, o.cbor, o.limit),
         ("audio_on", 0, false, 64)
     );
     // Each is refused in the other direction's table; 0x7F09 is still unassigned.
-    assert!(row(Dir::JdvdToAgent, 0x0600).is_none());
-    assert!(row(Dir::JdvdToAgent, 0x7F12).is_none());
-    assert!(row(Dir::AgentToJdvd, 0x7F0B).is_none());
-    for dir in [Dir::JdvdToAgent, Dir::AgentToJdvd] {
+    assert!(row(JdvdToAgent, 0x0600).is_none());
+    assert!(row(JdvdToAgent, 0x7F12).is_none());
+    assert!(row(AgentToJdvd, 0x7F0B).is_none());
+    for dir in [JdvdToAgent, AgentToJdvd] {
         assert!(row(dir, 0x7F09).is_none());
     }
     // `audio` on channel 0 is refused.
     let m = encode_message(0x0600, 0, false, &[0; 20]);
     assert_eq!(
-        validate_message(Dir::AgentToJdvd, &m),
+        validate_message(AgentToJdvd, &m),
         Err(HeaderError::WrongChannelOrDir)
     );
     let m = encode_message(0x0600, 7, false, &[0; 1293]);
-    assert!(validate_message(Dir::AgentToJdvd, &m).is_ok());
+    assert!(validate_message(AgentToJdvd, &m).is_ok());
     let m = encode_message(0x0600, 7, false, &[0; 1294]);
     assert_eq!(
-        validate_message(Dir::AgentToJdvd, &m),
+        validate_message(AgentToJdvd, &m),
         Err(HeaderError::TooLarge)
     );
 }
@@ -584,17 +581,17 @@ fn an_empty_name_and_one_of_57_bytes_are_refused() {
         let b = named(&n);
         assert_eq!(InputDesktop::decode(&b).map(|d| d.name), Ok(n));
         let m = encode_message(0x7F13, 0, true, &b);
-        assert!(validate_message(Dir::AgentToJdvd, &m).is_ok());
+        assert!(validate_message(AgentToJdvd, &m).is_ok());
     }
     for n in [String::new(), "x".repeat(57)] {
-        assert_eq!(InputDesktop::decode(&named(&n)), Err(CtlError::Shape));
+        assert_eq!(InputDesktop::decode(&named(&n)), Err(ClosedMapError::Shape));
     }
     // A name that is not text: bytes, an integer, null.
     for v in ["47 44 65 66 61 75 6c 74", "01", "f6"] {
         let b = spliced(&vector("local_input_desktop.hex"), 6, 8, v);
-        assert_eq!(InputDesktop::decode(&b), Err(CtlError::Shape), "{v}");
+        assert_eq!(InputDesktop::decode(&b), Err(ClosedMapError::Shape), "{v}");
     }
-    assert_eq!(InputDesktop::decode(&hex("a0")), Err(CtlError::Shape));
+    assert_eq!(InputDesktop::decode(&hex("a0")), Err(ClosedMapError::Shape));
 }
 
 #[test]
@@ -640,12 +637,12 @@ fn lock_result_round_trips_both_vectors() {
     let b = max.encode();
     assert_eq!(LockResult::decode(&b), Ok(max));
     let m = encode_message(0x7F14, 0, true, &b);
-    assert!(validate_message(Dir::AgentToJdvd, &m).is_ok());
+    assert!(validate_message(AgentToJdvd, &m).is_ok());
     let over = "1b 00 00 00 01 00 00 00 00";
     let r = vector("local_lock_result_refused.hex");
     for (at, len) in [(22, 3), (r.len() - 1, 1)] {
         let b = spliced(&r, at, len, over);
-        assert_eq!(LockResult::decode(&b), Err(CtlError::Shape), "{at}");
+        assert_eq!(LockResult::decode(&b), Err(ClosedMapError::Shape), "{at}");
     }
 }
 
@@ -653,19 +650,19 @@ fn lock_result_round_trips_both_vectors() {
 fn a_code_with_initiated_true_is_refused() {
     // The refused vector with `initiated` flipped to true.
     let b = spliced(&vector("local_lock_result_refused.hex"), 11, 1, "f5");
-    assert_eq!(LockResult::decode(&b), Err(CtlError::Shape));
+    assert_eq!(LockResult::decode(&b), Err(ClosedMapError::Shape));
 }
 
 #[test]
 fn no_code_with_initiated_false_is_refused() {
     // The initiated vector with `initiated` flipped to false.
     let b = spliced(&vector("local_lock_result_initiated.hex"), 11, 1, "f4");
-    assert_eq!(LockResult::decode(&b), Err(CtlError::Shape));
+    assert_eq!(LockResult::decode(&b), Err(ClosedMapError::Shape));
 }
 
 #[test]
 fn an_unknown_key_is_refused() {
-    let shape = Some(CtlError::Shape);
+    let shape = Some(ClosedMapError::Shape);
     // An extra "x" => 1 at the front of each vector.
     let x = |name, head| spliced(&vector(name), 0, 1, &format!("{head} 61 78 01"));
     let d = InputDesktop::decode(&x("local_input_desktop.hex", "a2"));
@@ -688,22 +685,22 @@ fn an_unknown_key_is_refused() {
 fn each_is_refused_in_the_other_direction() {
     let row = |dir, id| table(dir).iter().find(|t| t.id == id).copied();
     for (dir, id, name, cbor) in [
-        (Dir::JdvdToAgent, 0x7F0C, "lock", false),
-        (Dir::AgentToJdvd, 0x7F13, "input_desktop", true),
-        (Dir::AgentToJdvd, 0x7F14, "lock_result", true),
+        (JdvdToAgent, 0x7F0C, "lock", false),
+        (AgentToJdvd, 0x7F13, "input_desktop", true),
+        (AgentToJdvd, 0x7F14, "lock_result", true),
     ] {
         let t = row(dir, id).unwrap();
         assert_eq!((t.name, t.channel, t.cbor, t.limit), (name, 0, cbor, 64));
         let other = match dir {
-            Dir::JdvdToAgent => Dir::AgentToJdvd,
-            Dir::AgentToJdvd => Dir::JdvdToAgent,
+            JdvdToAgent => AgentToJdvd,
+            AgentToJdvd => JdvdToAgent,
         };
         assert!(row(other, id).is_none(), "{name}");
         let m = encode_message(id, 0, cbor, &[]);
         let got = validate_message(other, &m);
         assert_eq!(got, Err(HeaderError::WrongChannelOrDir), "{name}");
     }
-    for dir in [Dir::JdvdToAgent, Dir::AgentToJdvd] {
+    for dir in [JdvdToAgent, AgentToJdvd] {
         assert!(row(dir, 0x7F09).is_none());
     }
 }
@@ -747,7 +744,7 @@ proptest! {
         msg in proptest::collection::vec(any::<u8>(), 0..64),
         agent in any::<bool>(),
     ) {
-        let dir = if agent { Dir::AgentToJdvd } else { Dir::JdvdToAgent };
+        let dir = if agent { AgentToJdvd } else { JdvdToAgent };
         if let Ok(t) = validate_message(dir, &msg) {
             prop_assert!(table(dir).contains(t));
             prop_assert!(msg.len() - HEADER_LEN <= t.limit as usize);
@@ -757,7 +754,7 @@ proptest! {
 
 #[test]
 fn each_local_constant_is_its_table_row_and_every_row_has_one() {
-    use Dir::{AgentToJdvd as A, JdvdToAgent as J};
+    use LocalDirection::{AgentToJdvd as A, JdvdToAgent as J};
     use message_type::*;
     // Each constant, its number as spec/local-channel.md §3 writes it, the direction whose table has it, and the
     // name its row has on the wire.

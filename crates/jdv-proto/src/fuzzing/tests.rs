@@ -1040,10 +1040,10 @@ fn binary_bodies_reach_every_fixed_point_path() {
     assert!(media::FrameAck::decode(&v).is_ok());
     binary_bodies(&v);
     let v = body_vector("body_keyframe_request");
-    assert!(media::KeyframeRequest::decode(&v).is_ok());
+    assert!(crate::local_channel::LocalKeyframeRequest::decode(&v).is_ok());
     binary_bodies(&v);
     let v = body_vector("body_backpressure");
-    assert!(media::Backpressure::decode(&v).is_ok());
+    assert!(crate::local_channel::Backpressure::decode(&v).is_ok());
     binary_bodies(&v);
     let v = body_vector("body_tile");
     assert!(tiles::Tile::decode(&v).is_ok());
@@ -1055,8 +1055,9 @@ fn binary_bodies_reach_every_fixed_point_path() {
 
 #[test]
 fn local_bodies_reach_every_fixed_point_path() {
-    use crate::local::{
-        Ack, CaptureReason, CaptureState, ClientAlive, LayoutReport, Monitor, Ready, Start, Started,
+    use crate::local_channel::{
+        Ack, CaptureReason, CaptureState, ClientAlive, LayoutReport, Ready, ReportedMonitor, Start,
+        Started,
     };
     use crate::media::Codec;
     for base in [None, Some(4096)] {
@@ -1093,7 +1094,7 @@ fn local_bodies_reach_every_fixed_point_path() {
     let started = Started { epoch: 1 }.encode();
     assert!(Started::decode(&started).is_ok());
     local_bodies(&started);
-    let monitors = vec![Monitor {
+    let monitors = vec![ReportedMonitor {
         id: 0,
         w: 1920,
         h: 1080,

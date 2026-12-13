@@ -221,7 +221,7 @@ impl<C: ServerConnection> ServerConnection for Counted<'_, C> {
 mod tests {
     use super::*;
     use jdv_proto::channel;
-    use jdv_proto::local::encode_message;
+    use jdv_proto::local_channel::encode_message;
     use jdv_proto::local_channel::message_type::{BACKPRESSURE, LOCAL_KEYFRAME_REQUEST, PAUSE};
     use jdv_proto::media::{Codec, VideoFrame};
 

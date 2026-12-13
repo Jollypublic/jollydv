@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn file_types_registry_and_local_tables() {
-        use crate::local::{Dir as L, validate_header};
+        use crate::local_channel::{LocalDirection as L, validate_header};
         let c = type_info(0x0504).unwrap();
         assert_eq!(
             (c.name, c.channel, c.dir, c.cbor),

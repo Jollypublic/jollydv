@@ -60,7 +60,7 @@ async fn agent_idle(agent: &mut DuplexStream) -> bool {
 /// written, read by the first attach), and a server/client transport pair.
 async fn open() -> (AgentChannel, DuplexStream, Ws, Ws) {
     let (mut agent, sock) = duplex(1 << 16);
-    let mon = |id| Monitor {
+    let mon = |id| ReportedMonitor {
         id,
         w: 1920,
         h: 1080,
@@ -385,7 +385,7 @@ async fn a_keyframe_over_the_cap_waits_for_drained() {
 #[tokio::test(start_paused = true)]
 async fn a_keyframe_outside_the_written_layout_ends_a_deferred_request() {
     let (_ch, _agent, server, _client) = open().await;
-    let mon = |id, w| Monitor {
+    let mon = |id, w| ReportedMonitor {
         id,
         w,
         h: 1080,
@@ -433,7 +433,7 @@ async fn a_keyframe_outside_the_written_layout_ends_a_deferred_request() {
 #[tokio::test]
 async fn last_is_the_last_frames_seq_and_monitor() {
     let (_ch, _agent, server, _client) = open().await;
-    let mon = |id| Monitor {
+    let mon = |id| ReportedMonitor {
         id,
         w: 1920,
         h: 1080,
@@ -457,7 +457,7 @@ async fn last_is_the_last_frames_seq_and_monitor() {
 #[tokio::test]
 async fn an_empty_region_fits_at_the_edge_and_not_a_pixel_past_it() {
     let (_ch, _agent, server, _client) = open().await;
-    let ms = [Monitor {
+    let ms = [ReportedMonitor {
         id: 0,
         w: 1920,
         h: 1080,

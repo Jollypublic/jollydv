@@ -207,7 +207,7 @@ pub fn binary_bodies(data: &[u8]) {
 /// Local bodies: every typed local body that decodes `data` reaches a fixed point under
 /// encode → decode → encode.
 pub fn local_bodies(data: &[u8]) {
-    use crate::local::{
+    use crate::local_channel::{
         Ack, AudioOn, AudioState, CaptureState, ClientAlive, InputDesktop, LayoutReport, Lock,
         LockResult, Ready, Start, Started,
     };
@@ -654,7 +654,7 @@ pub fn file_relay(data: &[u8]) {
 /// two seconds' 100).
 fn audio_ops(data: &[u8]) -> Vec<Outcome> {
     use crate::audio::{AUDIO_HEADER, Audio, CODEC_OPUS, FLAG_FIRST};
-    use crate::local::AudioState;
+    use crate::local_channel::AudioState;
     let Some((&first, mut data)) = data.split_first() else {
         return Vec::new();
     };

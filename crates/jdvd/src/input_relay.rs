@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use jdv_proto::input::{Key, PointerButton, PointerMove, Touch, Wheel, evdev_for};
-use jdv_proto::local::Monitor;
+use jdv_proto::local_channel::ReportedMonitor;
 use jdv_proto::message_type;
 use jdv_proto::rate_window::RateWindow;
 
@@ -33,7 +33,7 @@ pub struct InputGate {
 }
 
 impl InputGate {
-    pub fn new(monitors: &[Monitor]) -> InputGate {
+    pub fn new(monitors: &[ReportedMonitor]) -> InputGate {
         let mut g = InputGate {
             monitors: Vec::new(),
             rate: RateWindow::with_length(MAX_PER_SECOND, WINDOW),
@@ -43,7 +43,7 @@ impl InputGate {
     }
 
     /// A new `layout_report` arrived.
-    pub fn set_layout(&mut self, monitors: &[Monitor]) {
+    pub fn set_layout(&mut self, monitors: &[ReportedMonitor]) {
         self.monitors = monitors.iter().map(|m| (m.id, m.w, m.h)).collect();
     }
 
@@ -99,7 +99,7 @@ mod tests {
     use jdv_proto::message_type::{KEY, POINTER_BUTTON, POINTER_MOVE, TOUCH, WHEEL};
 
     fn gate() -> InputGate {
-        InputGate::new(&[Monitor {
+        InputGate::new(&[ReportedMonitor {
             id: 0,
             w: 1280,
             h: 720,
@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn layout_change_applies() {
         let (mut g, t) = (gate(), Instant::now());
-        g.set_layout(&[Monitor {
+        g.set_layout(&[ReportedMonitor {
             id: 0,
             w: 64,
             h: 64,

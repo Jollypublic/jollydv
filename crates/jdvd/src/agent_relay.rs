@@ -1,7 +1,7 @@
 //! The agent's end of the local channel (spec/local-channel.md §1–§3).
 //!
 //! An [`AgentChannel`] owns the agent's socket for the whole session, never one client's. A reader
-//! task frames against `jdv_proto::local`: it checks the header (table, flags, length) before it
+//! task frames against `jdv_proto::local_channel`: it checks the header (table, flags, length) before it
 //! reads or allocates a body, decodes the body and re-encodes CBOR with unknown keys dropped. It
 //! reserves the one slot of its queue *before* it reads a message, so it holds at most one body
 //! and stops reading the socket while the slot is taken: a paused agent's socket just backs up.

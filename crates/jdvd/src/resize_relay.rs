@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use jdv_proto::control::{Control, Cursor, Resize};
-use jdv_proto::local::Monitor;
+use jdv_proto::local_channel::ReportedMonitor;
 use tokio::time::Instant;
 
 use crate::agent_relay::ChannelError;
@@ -70,7 +70,7 @@ impl Resizer {
     pub fn on_resize(
         &mut self,
         body: &[u8],
-        monitors: &[Monitor],
+        monitors: &[ReportedMonitor],
         now: Instant,
     ) -> Option<Vec<u8>> {
         let r = Resize::decode(body).ok()?;
@@ -83,7 +83,7 @@ impl Resizer {
     }
 
     /// The pending body once the window is open, if its monitor is still in the layout.
-    pub fn on_deadline(&mut self, monitors: &[Monitor], now: Instant) -> Option<Vec<u8>> {
+    pub fn on_deadline(&mut self, monitors: &[ReportedMonitor], now: Instant) -> Option<Vec<u8>> {
         let b = self.0.take_due(RESIZE_GAP, now)?;
         let r = Resize::decode(&b).ok()?;
         fix(r, monitors)
@@ -91,7 +91,7 @@ impl Resizer {
 }
 
 /// Clamps to [64, framebuffer maximum] and rounds down to even; `None` for a monitor not in the layout.
-fn fix(r: Resize, monitors: &[Monitor]) -> Option<Vec<u8>> {
+fn fix(r: Resize, monitors: &[ReportedMonitor]) -> Option<Vec<u8>> {
     monitors
         .iter()
         .any(|m| u64::from(m.id) == r.monitor)
@@ -150,8 +150,8 @@ mod tests {
     use super::*;
     use jdv_proto::control::Bstr;
 
-    fn mon(id: u16) -> Monitor {
-        Monitor {
+    fn mon(id: u16) -> ReportedMonitor {
+        ReportedMonitor {
             id,
             w: 800,
             h: 600,

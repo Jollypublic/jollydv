@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 
 use jdv_proto::control::{Control, TileAck};
 use jdv_proto::geometry::Region;
-use jdv_proto::local::{self, Monitor};
+use jdv_proto::local_channel::ReportedMonitor;
 use jdv_proto::tiles::Tile;
 use jdv_proto::{channel, local_channel, message_type};
 use jdv_transport::{ServerConnection, TransportError};
@@ -106,8 +106,8 @@ impl Tiles {
         body: &[u8],
         open: bool,
         last_frame: Option<u64>,
-        monitors: &[Monitor],
-        written: &[Monitor],
+        monitors: &[ReportedMonitor],
+        written: &[ReportedMonitor],
         client: &C,
     ) -> Result<bool, ChannelError> {
         let t = Tile::decode(body).map_err(|_| ChannelError::Body)?;
@@ -143,7 +143,7 @@ impl Tiles {
             self.pending = Some(t.tile_seq);
             return Ok(false);
         }
-        let r = client.send(local::encode_message(
+        let r = client.send(local_channel::encode_message(
             message_type::TILE,
             channel::TILES,
             false,
@@ -179,7 +179,7 @@ impl Tiles {
     /// The pending `tile_dropped` message, taken once.
     pub fn take_dropped(&mut self) -> Option<Vec<u8>> {
         let seq = self.pending.take()?.to_le_bytes();
-        Some(local::encode_message(
+        Some(local_channel::encode_message(
             local_channel::message_type::TILE_DROPPED,
             0,
             false,
