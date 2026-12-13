@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "build:spike": "tsc && vite build --mode spike",
+    "build:no-sign-in": "tsc && vite build --mode no-sign-in",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
     "preview": "vite preview"

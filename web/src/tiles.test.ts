@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decode } from "./cbor.ts";
 import { encodeMessage, type VideoFrameBody } from "./proto.ts";
-import { TileLayer, decodeTile, decompressTile, tileAckMessage, type Surface } from "./tiles.ts";
+import { TileLayer, contains, decodeTile, decompressTile, intersects, tileAckMessage, type Surface } from "./tiles.ts";
 
 type TileOpts = { seq?: number; frame?: number; mon?: number; x?: number; y?: number; w: number; h: number; enc?: number };
 const tileBody = (o: TileOpts, payload: Uint8Array) => {
@@ -236,4 +236,24 @@ test("tile_ack is a CBOR control message", () => {
   const m = tileAckMessage(9n, 1234n);
   assert.deepEqual([...m], [...encodeMessage(0, 0x0201, m.subarray(8), 1)]);
   assert.deepEqual(decode(m.subarray(8)), { tile_seq: 9, decoded_us: 1234 });
+});
+
+const region = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+
+test("intersects needs a shared pixel, either way round", () => {
+  const a = region(0, 0, 10, 10);
+  assert.equal(intersects(a, region(9, 9, 5, 5)), true);
+  assert.equal(intersects(region(9, 9, 5, 5), a), true);
+  assert.equal(intersects(a, region(10, 0, 5, 5)), false); // touches the right edge only
+  assert.equal(intersects(region(0, 10, 5, 5), a), false); // touches the bottom edge only
+});
+
+test("contains takes the outer region first, and shared edges count", () => {
+  const outer = region(0, 0, 10, 10);
+  const inner = region(2, 2, 8, 8); // ends on outer's right and bottom edges
+  assert.equal(contains(outer, inner), true);
+  assert.equal(contains(inner, outer), false);
+  assert.equal(contains(outer, outer), true);
+  assert.equal(contains(outer, region(2, 2, 9, 8)), false); // one pixel over the right edge
+  assert.equal(contains(outer, region(2, 2, 8, 9)), false); // one pixel over the bottom edge
 });

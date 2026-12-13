@@ -94,11 +94,14 @@ export interface TileLayerOptions {
 }
 
 type Pending = Pick<VideoFrameBody, "frameSeq" | "monitorId" | "keyframe" | "regions">;
-interface Touch { seq: bigint; regions: Region[] | null } // null: a keyframe, which touches everything
+interface FrameTouch { seq: bigint; regions: Region[] | null } // null: a keyframe, which touches everything
 
 const HISTORY = 256; // decoded frames kept per monitor for the stale check, and the most frames queued to the decoder
-const hit = (a: Region, b: Region) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-const within = (a: Region, b: Region) => a.x <= b.x && a.y <= b.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h;
+/** Whether `a` and `b` share a pixel; regions that only touch at an edge do not. */
+export const intersects = (a: Region, b: Region) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** Whether `outer` contains every pixel of `inner`; shared edges count. */
+export const contains = (outer: Region, inner: Region) =>
+  outer.x <= inner.x && outer.y <= inner.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
 
 /** The overlay of §5. Video frames reach it through queued() then decoded(), so only decoded frames count. */
 export class TileLayer {
@@ -106,7 +109,7 @@ export class TileLayer {
   private pending = new Map<number, Pending>();
   private surfaces = new Map<number, Surface>();
   private live = new Map<number, Region[]>();
-  private touches = new Map<number, Touch[]>();
+  private touches = new Map<number, FrameTouch[]>();
 
   constructor(o: TileLayerOptions) { this.o = o; }
 
@@ -137,7 +140,7 @@ export class TileLayer {
     const touch = { seq: f.frameSeq, regions: f.keyframe ? null : f.regions };
     this.touches.set(m, [...(this.touches.get(m) ?? []), touch].slice(-HISTORY));
     this.live.set(m, (this.live.get(m) ?? []).filter((t) => {
-      if (!f.keyframe && !f.regions.some((r) => hit(t, r))) return true;
+      if (!f.keyframe && !f.regions.some((r) => intersects(t, r))) return true;
       s.clear(t.x, t.y, t.w, t.h);
       return false;
     }));
@@ -152,7 +155,7 @@ export class TileLayer {
     // No decoded frame yet, or outside it: nowhere to put it, so it is not drawn or acked.
     if (t.encoding !== 1 || n === 0 || n > MAX_TILE_BYTES || !s || t.x + t.w > s.w || t.y + t.h > s.h) return "refused";
     const rect = { x: t.x, y: t.y, w: t.w, h: t.h };
-    if (this.touches.get(t.monitorId)?.some((v) => v.seq > t.frameSeq && (v.regions === null || v.regions.some((r) => hit(rect, r))))) {
+    if (this.touches.get(t.monitorId)?.some((v) => v.seq > t.frameSeq && (v.regions === null || v.regions.some((r) => intersects(rect, r))))) {
       return "stale"; // a newer decoded frame already touched this rectangle (§5)
     }
     const px = decompressTile(t.payload, n);
@@ -163,7 +166,7 @@ export class TileLayer {
     }
     s.put(t.x, t.y, t.w, t.h, px);
     // A tile it covers is overwritten, so the live list stays bounded by the cache's area.
-    this.live.set(t.monitorId, [...(this.live.get(t.monitorId) ?? []).filter((l) => !within(rect, l)), rect]);
+    this.live.set(t.monitorId, [...(this.live.get(t.monitorId) ?? []).filter((l) => !contains(rect, l)), rect]);
     this.o.ack(t.tileSeq);
     return "drawn";
   }

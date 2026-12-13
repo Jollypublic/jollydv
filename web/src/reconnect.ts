@@ -24,7 +24,7 @@ export class KeyframeGate {
 }
 
 /** A full-screen "reconnecting" overlay; returns the callback for `onReconnecting`. */
-export function overlay(doc: Document = document): (show: boolean, text?: string) => void {
+export function reconnectOverlay(doc: Document = document): (show: boolean, text?: string) => void {
   const el = doc.createElement("div");
   el.textContent = "Reconnecting…";
   el.setAttribute("role", "status");

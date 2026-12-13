@@ -7,7 +7,8 @@ import type { PageEnv } from "./main.ts";
 import { attachKeyboard, keyMenu, lockOnFullscreen, type KeyboardLock } from "./keyboard.ts";
 import { PointerTracker, attachPointer, decodeCursor, drawCursor, type CursorCtx, type CursorShape } from "./pointer.ts";
 import { CHANNEL_CLIPBOARD, createClipboard, skipForClipboard, type ClipboardEnv } from "./clipboard.ts";
-import { createOverlay, createResizer } from "./stats.ts";
+import { createResizer } from "./resize.ts";
+import { createStatsOverlay } from "./stats.ts";
 import type { Toolbar } from "./toolbar.ts";
 import { createLockHint } from "./lock_hint.ts";
 
@@ -70,7 +71,7 @@ export function inputMounted(env: InputEnv) {
     };
     canvas.style.cursor = "none";
 
-    const overlay = createOverlay(doc);
+    const overlay = createStatsOverlay(doc);
     const refresh = () => overlay.update(page.stats(), page.transport?.(), page.audioLines?.());
     app.append(layer, overlay.el);
     // Fullscreen, then the key menu, in the toolbar. The menu's own box goes (`display: contents`), so its

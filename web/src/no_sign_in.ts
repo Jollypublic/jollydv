@@ -1,5 +1,5 @@
-// jdv browser client, spine spike: canvas, codec probe, WebSocket, WebCodecs
-// VideoDecoder, paint, and a frame_ack per decoded frame. No auth or sessions in the spike.
+// jdv browser client, no-sign-in page: canvas, codec probe, WebSocket, WebCodecs
+// VideoDecoder, paint, and a frame_ack per decoded frame. No sign-in and no sessions on this page.
 import {
   TYPE_FRAME_ACK, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeCodecs,
   type Codec,
@@ -7,7 +7,7 @@ import {
 import { codecList } from "./connection.ts";
 import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
 
-/** The spike's codec: the first probed one, or `?codec=`'s if probed; undefined if none. */
+/** The page's codec: the first probed one, or `?codec=`'s if probed; undefined if none. */
 export const pickCodec = (probed: readonly Codec[], search: string): Codec | undefined => codecList(probed, search)[0];
 
 export const wsUrl = (host: string, codec: Codec): string =>

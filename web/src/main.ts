@@ -12,7 +12,7 @@ import {
   TYPE_FRAME_ACK, decodeAudio, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeAudio,
   probeCodecs, type Codec, type ConsoleState,
 } from "./proto.ts";
-import { KeyframeGate, Reconnector, overlay, type ReconnectOptions } from "./reconnect.ts";
+import { KeyframeGate, Reconnector, reconnectOverlay, type ReconnectOptions } from "./reconnect.ts";
 import {
   Connection, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken, signInForm, type Options,
 } from "./connection.ts";
@@ -435,7 +435,7 @@ export async function mount(env: MountEnv): Promise<void> {
     };
   };
   const connect = (token: string) => (rec = new Reconnector({
-    storage: env.storage, token, onReconnecting: overlay(doc),
+    storage: env.storage, token, onReconnecting: reconnectOverlay(doc),
     onGaveUp: (state, notice) => end(state === "superseded" ? "superseded"
       : notice === "disconnected: expired" ? "expired" : notice.replace(/^disconnected: /, "")),
     create: step,
