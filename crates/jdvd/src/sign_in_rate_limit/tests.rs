@@ -767,3 +767,100 @@ fn fifteen_quiet_minutes_forget_the_count() {
         0
     );
 }
+
+// The maps' bounds (protocol §3 step 1, "Bounds"), by their numbers, through the limiter's own calls alone.
+
+/// Source `own` of network `net`: an IPv4 address of a /24 in the private range 10/8, or with `six` a /64 of a /48
+/// of 2001:db8::/32.
+fn of_net(six: bool, net: u16, own: u8) -> Source {
+    match six {
+        false => IpAddr::V4(Ipv4Addr::from(
+            0x0a00_0000 | u32::from(net) << 8 | u32::from(own),
+        )),
+        true => IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, net, own.into(), 0, 0, 0, 1)),
+    }
+    .into()
+}
+
+/// One count against `src` in the sign-in attempts' map (`kind` `None`) or a connection kind's; whether it passed.
+fn counted(rl: &mut Limiter, kind: Option<Conn>, src: Source, now: Instant) -> bool {
+    match kind {
+        Some(kind) => rl.check_conn(kind, src, false, now).is_ok(),
+        None => match rl.check_login("u", src, false, now) {
+            Login::Proceed(t) => {
+                rl.finish(t, Outcome::Success, now);
+                true
+            }
+            Login::Refused { .. } => false,
+            l @ Login::Delay(..) => panic!("{l:?}"),
+        },
+    }
+}
+
+/// `src` gets exactly `n` counts at `now`, and the next is refused.
+fn exactly(rl: &mut Limiter, kind: Option<Conn>, src: Source, n: usize, now: Instant) {
+    for i in 0..n {
+        assert!(counted(rl, kind, src, now), "{src:?} {i}");
+    }
+    assert!(!counted(rl, kind, src, now), "{src:?} {n}");
+}
+
+/// Each per-source map, in each family: 1024 own keys, then 256 network keys, then no count at all, and no key
+/// leaves before its minute has run out.
+#[test]
+fn each_source_map_holds_1024_own_keys_then_256_network_keys() {
+    for (kind, cap) in [(None, 30), (Some(Conn::WsUpgrade), 60)] {
+        for six in [false, true] {
+            let (at, mut rl) = (clock(), Limiter::default());
+            let rl = &mut rl;
+            for net in 0..1023 {
+                assert!(counted(rl, kind, of_net(six, net, 0), at(0)));
+            }
+            // The 1024th own key: its count is its own.
+            exactly(rl, kind, of_net(six, 1023, 0), cap, at(0));
+            // The own keys are spent: two sources of a new network share its key.
+            for _ in 0..cap / 2 {
+                assert!(counted(rl, kind, of_net(six, 2000, 0), at(0)));
+            }
+            exactly(rl, kind, of_net(six, 2000, 1), cap - cap / 2, at(0));
+            // The 1024th's neighbour counts under their network's key, not under the 1024th's own.
+            exactly(rl, kind, of_net(six, 1023, 1), cap, at(0));
+            for net in 3000..3253 {
+                assert!(counted(rl, kind, of_net(six, net, 0), at(0)));
+            }
+            // The 256th network key.
+            exactly(rl, kind, of_net(six, 3253, 0), cap, at(0));
+            // Past it a new network's source isn't counted, and no key was evicted for it.
+            for _ in 0..1000 {
+                assert!(counted(rl, kind, of_net(six, 4000, 0), at(0)));
+            }
+            assert!(!counted(rl, kind, of_net(six, 1023, 0), at(59)));
+            // Its minute run out, every key leaves: the new network's source is counted again.
+            exactly(rl, kind, of_net(six, 4000, 0), cap, at(60));
+        }
+    }
+}
+
+/// The per-user map holds 1024 names; the 1025th counts under its bucket, which the names past the bound share, and
+/// a name in a spent bucket is delayed, never refused.
+#[test]
+fn the_user_map_holds_1024_names_then_names_share_buckets() {
+    let (at, mut rl) = (clock(), Limiter::default());
+    fill_names(&mut rl, 1023, at(0));
+    let t = ticket(rl.check_login("held", v4(1), false, at(0)));
+    rl.finish(t, Outcome::Success, at(0));
+    fail(&mut rl, "past", v4(2), at(0));
+    // Forty failures a bucket, on average: every bucket is past the per-user rule's five.
+    for i in 0..10_240 {
+        fail(&mut rl, &format!("n{i}"), v6_nth48(i), at(1));
+    }
+    // From a trusted source, which the global rule doesn't delay.
+    assert!(matches!(
+        rl.check_login("held", v4(3), true, at(1)),
+        Login::Proceed(_)
+    ));
+    assert!(matches!(
+        rl.check_login("past", v4(4), true, at(1)),
+        Login::Delay(..)
+    ));
+}

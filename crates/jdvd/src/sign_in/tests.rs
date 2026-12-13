@@ -526,7 +526,13 @@ async fn a_success_under_a_spelling_spends_nothing_of_the_account() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_spent_accounts_spelling_answers_on_the_same_step_as_an_unknown_name() {
-    let (r, _) = router_on(false, SlowPam);
+    // A router whose key puts `nouid` outside carol's bucket: the two share one about once in 4,096.
+    let r = loop {
+        let (r, _) = router_on(false, SlowPam);
+        if r.budget.index("nouid") != r.budget.index("carol") {
+            break r;
+        }
+    };
     let tries = (1..=10).map(|from| login(&r, "carol", "x", from));
     futures_util::future::join_all(tries).await;
     assert_eq!(login(&r, "carol", "x", 11).await.status(), 429);
@@ -765,4 +771,189 @@ async fn global_300_failures_then_delayed_never_refused() {
     let t = T::now();
     assert_eq!(login(&r, "alice", "pw", 1000).await.status(), 200);
     assert!(t.elapsed() >= Duration::from_secs(2));
+}
+
+// The failure budget's bounds (protocol §3 step 1, "On a Linux host"), by their numbers, through `/login` alone.
+
+/// The `Retry-After` of a 429, in whole seconds.
+fn retry_after(res: &Resp) -> u64 {
+    assert_eq!(res.status(), 429);
+    res.headers()[RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// `n` failed untrusted attempts as `user`, from sources `from..`, each reaching PAM; then the time of the last one's
+/// failure, a step before its answer.
+#[cfg(unix)]
+async fn failures(r: &Router, user: &str, n: u16, from: u16) -> T {
+    for i in 0..n {
+        assert_eq!(
+            login(r, user, "x", from + i).await.status(),
+            401,
+            "{user} {i}"
+        );
+    }
+    T::now() - PAD
+}
+
+/// A bucket allows 10 failures, then refuses until 60 minutes after its last one, the wait rounded up.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn ten_failures_spend_a_bucket_until_an_hour_after_the_last() {
+    let (r, pam) = router_with(false);
+    let last = failures(&r, "ghost", 10, 1).await;
+    assert_eq!(pam.take().len(), 10);
+    // A step after the last failure the wait is 3599.7 s.
+    assert_eq!(retry_after(&login(&r, "ghost", "x", 11).await), 3600);
+    tokio::time::sleep_until(last + Duration::from_secs(3600) - Duration::from_millis(1)).await;
+    assert_eq!(retry_after(&login(&r, "ghost", "x", 12).await), 1);
+    assert_eq!(pam.calls(), 0, "a refusal reaches no PAM call");
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert_eq!(login(&r, "ghost", "x", 13).await.status(), 401);
+    assert_eq!(pam.take(), ["ghost"]);
+}
+
+/// The count clears only after a whole hour with no failure: a failure late in the hour keeps the earlier ones.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_late_failure_keeps_the_earlier_ones_counted() {
+    let r = router();
+    let ninth = failures(&r, "ghost", 9, 1).await;
+    tokio::time::sleep_until(ninth + Duration::from_secs(59 * 60)).await;
+    let last = failures(&r, "ghost", 1, 10).await;
+    // The first nine are over an hour old here: only a count that clears as a whole still holds them.
+    tokio::time::sleep_until(last + Duration::from_secs(59 * 60)).await;
+    assert_eq!(retry_after(&login(&r, "ghost", "x", 11).await), 60);
+    tokio::time::sleep_until(last + Duration::from_secs(3600)).await;
+    assert_eq!(login(&r, "ghost", "x", 12).await.status(), 401);
+}
+
+/// Fails every attempt, each held until the gate opens, or for 5 s of the real clock at most.
+#[derive(Default)]
+struct GatedPam(
+    Mutex<bool>,
+    std::sync::Condvar,
+    std::sync::atomic::AtomicUsize,
+);
+#[cfg(unix)]
+impl PamBackend for GatedPam {
+    fn authenticate(&self, _: &str, _: &[u8]) -> Result<(), AuthError> {
+        self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let open = lock(&self.0);
+        drop(
+            self.1
+                .wait_timeout_while(open, Duration::from_secs(5), |open| !*open),
+        );
+        Err(AuthError::Denied)
+    }
+}
+
+/// Ten attempts in flight: their reservations are counted before any PAM call ends, and the eleventh, refused by
+/// reservations alone, waits 1 s.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn ten_reservations_fill_a_bucket_and_the_next_waits_one_second() {
+    let (r, pam) = router_on(false, GatedPam::default());
+    let held = futures_util::future::join_all((1..=10).map(|from| login(&r, "zed", "x", from)));
+    let eleventh = async {
+        // The ten have taken their reservations, and wait on PAM.
+        tokio::task::yield_now().await;
+        let res = login(&r, "zed", "x", 11).await;
+        *lock(&pam.0) = true;
+        pam.1.notify_all();
+        res
+    };
+    let (held, res) = tokio::join!(held, eleventh);
+    assert_eq!(retry_after(&res), 1);
+    assert!(held.iter().all(|r| r.status() == 401));
+    assert_eq!(pam.2.load(std::sync::atomic::Ordering::SeqCst), 10);
+}
+
+/// An attempt dropped before PAM answers is a failure, dated at its check.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_dropped_attempt_is_a_failure_dated_at_its_check() {
+    let (r, pam) = router_with(false);
+    failures(&r, "ghost", 5, 1).await;
+    // From the fifth failure in a minute the per-user rule holds each attempt 2 s: each is dropped after 1 s.
+    let mut checked = T::now();
+    for from in 6..=10 {
+        checked = T::now();
+        let held = tokio::time::timeout(Duration::from_secs(1), login(&r, "ghost", "x", from));
+        assert!(held.await.is_err());
+    }
+    assert_eq!(pam.take().len(), 5);
+    let wait = checked + Duration::from_secs(3600) - T::now();
+    assert_eq!(
+        retry_after(&login(&r, "ghost", "x", 11).await),
+        wait.as_secs()
+    );
+    assert_eq!(pam.calls(), 0);
+}
+
+/// 4,096 buckets, a name's picked by the table's keyed hash: a name past them shares a spent name's bucket, and its
+/// 429 without a PAM call, and a name of another bucket still reaches PAM.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn names_share_4096_buckets() {
+    let (r, pam) = router_with(false);
+    let names: Vec<String> = (0..100_000).map(|i| format!("n{i}")).collect();
+    let buckets: std::collections::HashSet<usize> =
+        names.iter().map(|n| r.budget.index(n)).collect();
+    assert_eq!(buckets.len(), 4096);
+    assert!(buckets.iter().all(|&b| b < 4096));
+    let of = |n: &String| r.budget.index(n);
+    let twin = names[1..].iter().find(|&n| of(n) == of(&names[0])).unwrap();
+    let other = names[1..].iter().find(|&n| of(n) != of(&names[0])).unwrap();
+    failures(&r, &names[0], 10, 1).await;
+    pam.take();
+    assert_eq!(login(&r, twin, "x", 11).await.status(), 429);
+    assert_eq!(pam.calls(), 0);
+    assert_eq!(login(&r, other, "x", 12).await.status(), 401);
+}
+
+/// A refused attempt as `ghost` from source `from`, and the budget-spent lines it logged.
+#[cfg(unix)]
+async fn refused_lines(r: &Router, from: u16) -> Vec<String> {
+    crate::log::capture::start();
+    retry_after(&login(r, "ghost", "x", from).await);
+    let lines = crate::log::capture::take();
+    let spent = lines
+        .into_iter()
+        .filter(|l| l.contains("sign-in budget spent"));
+    spent.collect()
+}
+
+/// A spent bucket's refusals are logged once a window: the first one, then, an hour after it, the next, with the
+/// bucket's refusals since its last line, this one included.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_spent_buckets_refusals_are_logged_once_an_hour() {
+    let (r, _) = router_with(false);
+    failures(&r, "ghost", 10, 1).await;
+    let first = refused_lines(&r, 11).await;
+    assert!(
+        first.len() == 1 && first[0].contains(" refused=1 "),
+        "{first:?}"
+    );
+    tokio::time::advance(Duration::from_secs(30 * 60)).await;
+    for from in 12..=14 {
+        assert_eq!(
+            refused_lines(&r, from).await,
+            Vec::<String>::new(),
+            "{from}"
+        );
+    }
+    // The failures clear an hour after the last one; ten more spend the bucket again, past the hour since the line.
+    tokio::time::advance(Duration::from_secs(31 * 60)).await;
+    failures(&r, "ghost", 10, 15).await;
+    let next = refused_lines(&r, 25).await;
+    assert!(
+        next.len() == 1 && next[0].contains(" refused=4 "),
+        "{next:?}"
+    );
+    assert_eq!(refused_lines(&r, 26).await, Vec::<String>::new());
 }

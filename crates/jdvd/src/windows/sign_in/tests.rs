@@ -498,6 +498,99 @@ async fn a_domain_prefixed_name_gets_the_stricter_budget() {
     fail(&fx, r"WIN-HOST\alice", 4).await;
 }
 
+// The failure budget's bounds (protocol §3 step 1, "On a Windows host"), by their numbers.
+
+/// A name's count clears only after a whole window with no failure: a failure late in the window keeps the earlier
+/// one counted.
+#[tokio::test(start_paused = true)]
+async fn a_late_failure_keeps_the_earlier_one_counted() {
+    let fx = spending([Err(5)]);
+    fail(&fx, "alice", 1).await;
+    tokio::time::advance(MIN * 14).await;
+    fail(&fx, "alice", 1).await;
+    let last = T::now() - PAD;
+    // The first failure is over 15 minutes old here: only a count that clears as a whole still holds it.
+    tokio::time::sleep_until(last + Duration::from_secs(899)).await;
+    assert_eq!(spent(&login(&fx, "alice", "x").await), "1");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(login(&fx, "alice", "x").await.0, S::UNAUTHORIZED);
+}
+
+/// A sign-in dropped before Windows answers is a failure, dated at its check.
+#[tokio::test(start_paused = true)]
+async fn a_dropped_sign_in_is_a_failure_dated_at_its_check() {
+    let fx = fx_with(
+        [Err(LOGON_FAILURE)],
+        Ok(host_domain()),
+        [Err(5)],
+        (7, MIN * 15),
+    );
+    fail(&fx, "alice", 5).await;
+    // From the fifth failure in a minute the per-user rule holds each attempt 2 s: each is dropped after 1 s.
+    let mut checked = T::now();
+    for _ in 0..2 {
+        checked = T::now();
+        let held = tokio::time::timeout(Duration::from_secs(1), login(&fx, "alice", "x"));
+        assert!(held.await.is_err());
+    }
+    assert_eq!(fx.fake.calls(), 5);
+    let wait = checked + MIN * 15 - T::now();
+    assert_eq!(
+        spent(&login(&fx, "alice", "x").await),
+        wait.as_secs().to_string()
+    );
+    assert_eq!(fx.fake.calls(), 5);
+}
+
+/// The table holds 1,024 names: a new name past them is refused for the longest window, without a call, until a
+/// name's count is a whole window old and leaves it.
+#[tokio::test(start_paused = true)]
+async fn the_table_holds_1024_names() {
+    let mut fx = spending([Err(5)]);
+    fx.router.trusted = crate::trusted_source::Trusted::parse([FROM]).unwrap();
+    fail(&fx, "u0", 1).await;
+    let first = T::now() - PAD;
+    for i in 1..1024 {
+        fail(&fx, &format!("u{i}"), 1).await;
+    }
+    assert_eq!(fx.fake.calls(), 1024);
+    assert_eq!(spent(&login(&fx, "new", "x").await), "900");
+    assert_eq!(fx.fake.calls(), 1024);
+    // The first name's failure is 15 minutes old: it leaves, and the new name takes its place.
+    tokio::time::sleep_until(first + MIN * 15).await;
+    assert_eq!(login(&fx, "new", "x").await.0, S::UNAUTHORIZED);
+}
+
+/// A name whose sign-in is still at the Windows check keeps its place in a full table, though it has no failure:
+/// a new name is refused for the whole window, and the held sign-in's failure counts when it settles.
+#[tokio::test(start_paused = true)]
+async fn a_name_at_the_check_keeps_its_place_in_a_full_table() {
+    let mut fx = spending([Err(5)]);
+    fx.router.trusted = crate::trusted_source::Trusted::parse([FROM]).unwrap();
+    let fake = FakeLogon::new([Err(LOGON_FAILURE)]);
+    let gate = Arc::new(GatedLogon(Mutex::new(true), Default::default(), fake));
+    let (domain, policy) = (fx.domain.clone(), fx.policy.clone());
+    fx.signin = Signin::new(gate.clone(), domain, policy, "WIN-HOST".into(), FIXED);
+    for i in 0..1023 {
+        fail(&fx, &format!("u{i}"), 1).await;
+    }
+    *lock(&gate.0) = false;
+    let new = async {
+        tokio::task::yield_now().await;
+        let res = login(&fx, "new", "x").await;
+        *lock(&gate.0) = true;
+        gate.1.notify_all();
+        res
+    };
+    let (held, new) = tokio::join!(login(&fx, "held", "x"), new);
+    assert_eq!(spent(&new), "900");
+    assert_eq!(held.0, S::UNAUTHORIZED);
+    // Its failure counted: one more of the fixed two, then the budget is spent.
+    fail(&fx, "held", 1).await;
+    spent(&login(&fx, "held", "x").await);
+    assert_eq!(gate.2.calls(), 1025);
+}
+
 // Every attach re-checks the account by the SID in the token's record.
 
 /// Account 1001's record, of the locality `local`.
