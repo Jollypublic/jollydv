@@ -86,8 +86,10 @@ pub fn is_input(m: &Message) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::io::msg;
     use jdv_proto::input::{Touch, TouchPhase};
-    use jdv_proto::local_channel::{self, LocalDirection};
+    use jdv_proto::local_channel::message_type::PAUSE;
+    use jdv_proto::message_type::{KEY, POINTER_BUTTON, POINTER_MOVE, TOUCH, WHEEL};
 
     #[derive(Default)]
     struct Fake {
@@ -112,16 +114,6 @@ mod tests {
         }
     }
 
-    fn msg(name: &str, body: Vec<u8>) -> Message {
-        let ty = local_channel::table(LocalDirection::JdvdToAgent)
-            .iter()
-            .find(|t| t.name == name);
-        Message {
-            ty: ty.unwrap(),
-            body,
-        }
-    }
-
     fn run(m: Message) -> Vec<String> {
         let mut f = Fake::default();
         dispatch(&mut f, &m);
@@ -136,14 +128,14 @@ mod tests {
             mods: 0,
             code: "KeyA",
         };
-        assert_eq!(run(msg("key", key.encode().unwrap())), ["key KeyA true"]);
+        assert_eq!(run(msg(KEY, key.encode().unwrap())), ["key KeyA true"]);
         let mv = PointerMove {
             monitor_id: 0,
             x: 10,
             y: -3,
         };
         assert_eq!(
-            run(msg("pointer_move", mv.encode().unwrap())),
+            run(msg(POINTER_MOVE, mv.encode().unwrap())),
             ["motion 10 -3"]
         );
         let b = PointerButton {
@@ -153,7 +145,7 @@ mod tests {
             x: 5,
             y: 6,
         };
-        let got = run(msg("pointer_button", b.encode().unwrap()));
+        let got = run(msg(POINTER_BUTTON, b.encode().unwrap()));
         assert_eq!(got, ["motion 5 6", "button 2 false"]);
         let w = Wheel {
             monitor_id: 0,
@@ -161,10 +153,7 @@ mod tests {
             dy: -240,
             mode: WheelMode::Line,
         };
-        assert_eq!(
-            run(msg("wheel", w.encode().unwrap())),
-            ["wheel 1 -240 Line"]
-        );
+        assert_eq!(run(msg(WHEEL, w.encode().unwrap())), ["wheel 1 -240 Line"]);
     }
 
     #[test]
@@ -176,16 +165,16 @@ mod tests {
             x: 1,
             y: 2,
         };
-        assert!(run(msg("touch", t.encode().unwrap())).is_empty());
-        assert!(run(msg("key", vec![1, 2, 3])).is_empty());
-        assert!(run(msg("wheel", vec![])).is_empty());
+        assert!(run(msg(TOUCH, t.encode().unwrap())).is_empty());
+        assert!(run(msg(KEY, vec![1, 2, 3])).is_empty());
+        assert!(run(msg(WHEEL, vec![])).is_empty());
         let k = Key {
             monitor_id: 0,
             pressed: true,
             mods: 0,
             code: "Bogus",
         };
-        assert_eq!(run(msg("key", k.encode().unwrap())), ["key Bogus true"]);
+        assert_eq!(run(msg(KEY, k.encode().unwrap())), ["key Bogus true"]);
     }
 
     #[test]
@@ -195,13 +184,13 @@ mod tests {
             x: i32::MAX,
             y: i32::MIN,
         };
-        let got = run(msg("pointer_move", mv.encode().unwrap()));
+        let got = run(msg(POINTER_MOVE, mv.encode().unwrap()));
         assert_eq!(got, ["motion 32767 -32768"]);
     }
 
     #[test]
     fn only_channel_3_is_input() {
-        assert!(is_input(&msg("touch", vec![])));
-        assert!(!is_input(&msg("pause", vec![])));
+        assert!(is_input(&msg(TOUCH, vec![])));
+        assert!(!is_input(&msg(PAUSE, vec![])));
     }
 }

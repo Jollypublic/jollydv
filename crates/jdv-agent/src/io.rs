@@ -137,6 +137,13 @@ pub fn write_local<W: Write>(w: &mut W, id: u16, body: &[u8]) -> Result<(), IoEr
     Ok(())
 }
 
+/// A jdvd → agent message of type `id` with `body`, for tests: its row of the table.
+#[cfg(test)]
+pub(crate) fn msg(id: u16, body: Vec<u8>) -> Message {
+    let ty = jdv_proto::testing::local_type(LocalDirection::JdvdToAgent, id);
+    Message { ty, body }
+}
+
 #[cfg(unix)]
 pub use crate::linux::platform::monotonic_us;
 #[cfg(windows)]

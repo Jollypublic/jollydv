@@ -1,9 +1,10 @@
 use super::*;
 use crate::Packet;
+use crate::io::msg;
 use crate::linux::resize::{Geometry, ResizeError};
 use jdv_capture::DamageRect;
 use jdv_proto::header::{HEADER_LEN, Header};
-use jdv_proto::local_channel::{self, Ack, LocalDirection};
+use jdv_proto::local_channel::Ack;
 use jdv_proto::media::VideoFrame;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -225,15 +226,6 @@ fn written(a: &mut TestAgent) -> Vec<(u16, Vec<u8>)> {
     got
 }
 
-fn msg(id: u16, body: Vec<u8>) -> Message {
-    let ty = local_channel::table(LocalDirection::JdvdToAgent)
-        .iter()
-        .find(|t| t.id == id);
-    Message {
-        ty: ty.unwrap(),
-        body,
-    }
-}
 fn start(epoch: u64, codec: Codec) -> Message {
     start_with(epoch, codec, 20_000_000, 30)
 }
@@ -2457,15 +2449,12 @@ mod audio {
         a.drain_audio(40).unwrap();
         let mut want = vec![];
         for b in &bodies {
-            let length = b.len() as u32;
-            let h = Header {
-                channel: 7,
-                message_type: 0x0600,
-                flags: 0,
-                length,
-            };
-            want.extend(h.encode());
-            want.extend(b);
+            want.extend(jdv_proto::encode_message(
+                jdv_proto::channel::AUDIO,
+                jdv_proto::message_type::AUDIO,
+                0,
+                b,
+            ));
         }
         assert_eq!(a.out, want);
     }

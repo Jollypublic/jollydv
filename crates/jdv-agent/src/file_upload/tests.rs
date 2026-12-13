@@ -1,18 +1,8 @@
 use super::*;
-use jdv_proto::local_channel::{self, LocalDirection};
+use crate::io::msg;
 use rustix::io::Errno;
 use std::cell::Cell;
 use std::path::PathBuf;
-
-fn msg(id: u16, body: Vec<u8>) -> Message {
-    let ty = local_channel::table(LocalDirection::JdvdToAgent)
-        .iter()
-        .find(|t| t.id == id);
-    Message {
-        ty: ty.unwrap(),
-        body,
-    }
-}
 
 fn offer(id: u64, name: &str, size: u64) -> Message {
     let name = name.into();

@@ -241,17 +241,7 @@ fn run(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use jdv_proto::local_channel::{self, LocalDirection};
-
-    fn msg(id: u16, body: Vec<u8>) -> Message {
-        let ty = local_channel::table(LocalDirection::JdvdToAgent)
-            .iter()
-            .find(|t| t.id == id);
-        Message {
-            ty: ty.unwrap(),
-            body,
-        }
-    }
+    use crate::io::msg;
     pub(crate) fn offer(id: u64, size: u64) -> Message {
         let mime = vec!["text/html".into(), TEXT.into()];
         msg(CLIPBOARD_OFFER, ClipOffer { id, mime, size }.encode())

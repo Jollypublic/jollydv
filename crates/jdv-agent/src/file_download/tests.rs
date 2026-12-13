@@ -1,4 +1,5 @@
 use super::*;
+use crate::io::msg;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -134,16 +135,6 @@ fn seventy_files_give_sixty_four_live_offers() {
 
 const C: u64 = CHUNK as u64;
 
-fn msg(id: u16, body: Vec<u8>) -> Message {
-    use jdv_proto::local_channel::{self, LocalDirection};
-    let ty = local_channel::table(LocalDirection::JdvdToAgent)
-        .iter()
-        .find(|t| t.id == id);
-    Message {
-        ty: ty.unwrap(),
-        body,
-    }
-}
 fn accept(id: u64, offset: u64) -> Message {
     let offset = Some(offset);
     msg(FILE_ACCEPT, FileAccept { id, offset }.encode())

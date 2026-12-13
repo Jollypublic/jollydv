@@ -8,7 +8,8 @@ use std::process::{Command, Stdio};
 #[cfg(unix)]
 use {
     jdv_proto::header::{HEADER_LEN, Header},
-    jdv_proto::local_channel::{Codec, LayoutReport, Ready},
+    jdv_proto::local_channel::{Codec, LayoutReport, Ready, message_type::SHUTDOWN},
+    jdv_proto::{channel, encode_message},
     std::io::{BufRead, BufReader, Read, Write},
     std::os::fd::{AsRawFd, OwnedFd},
     std::os::unix::net::UnixStream,
@@ -252,13 +253,8 @@ fn real_binary_sends_ready_then_layout_report() {
     assert_eq!((fd(1), fd(2)), (our_pipe.clone(), our_pipe));
 
     // shutdown: the agent exits 0 within 2 s, though its reader is still blocked on the socket.
-    let shutdown = Header {
-        channel: 0,
-        message_type: 0x7F03,
-        flags: 0,
-        length: 0,
-    };
-    jdvd.write_all(&shutdown.encode()).unwrap();
+    let shutdown = encode_message(channel::CONTROL, SHUTDOWN, 0, &[]);
+    jdvd.write_all(&shutdown).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while child.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "no exit within 2 s of shutdown");
