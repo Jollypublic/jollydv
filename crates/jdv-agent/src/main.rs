@@ -52,11 +52,11 @@ use windows::source as win_source;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use jdv_capture::{Frame, Rect};
+use jdv_capture::{CapturedFrame, DamageRect};
 use jdv_codec::h264::H264Encoder;
 #[cfg(not(windows))]
 use jdv_codec::vp9::{Vp9Encoder, Vp9Frame as Packet};
-use jdv_proto::local::{Ack, Backpressure, Codec, KeyframeRequest};
+use jdv_proto::local_channel::{Ack, Backpressure, Codec, LocalKeyframeRequest};
 use jdv_proto::media::{Region, VideoFrame};
 
 use bitrate_control::BitrateController;
@@ -270,7 +270,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
                     }
                 })
                 .is_ok(),
-            "keyframe_request" => KeyframeRequest::decode(&m.body)
+            "keyframe_request" => LocalKeyframeRequest::decode(&m.body)
                 .map(|_| {
                     self.counts.kreq += 1;
                     self.ctl.on_keyframe_request();
@@ -338,7 +338,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
     }
 
     /// One tick. Always drains the frame's damage; encodes only when there is something to send.
-    fn step(&mut self, f: &Frame, now_us: u64) -> Result<Vec<Sent>, String> {
+    fn step(&mut self, f: &CapturedFrame, now_us: u64) -> Result<Vec<Sent>, String> {
         self.carried
             .extend(f.damage.iter().map(|r| region(r.x, r.y, r.w, r.h)));
         if self.carried.len() > MAX_REGIONS {
@@ -454,7 +454,7 @@ fn parse_args(args: &[String]) -> Result<&str, String> {
 
 /// `f` cropped to the even size at or below its own, dropping a trailing odd column or row and
 /// clipping its damage to match, since both encoders refuse odd dimensions (#336 item 3).
-fn crop_even(f: Frame) -> Frame {
+fn crop_even(f: CapturedFrame) -> CapturedFrame {
     let (w, h) = (f.width & !1, f.height & !1);
     if (w, h) == (f.width, f.height) {
         return f;
@@ -471,14 +471,14 @@ fn crop_even(f: Frame) -> Frame {
         .damage
         .iter()
         .filter(|r| r.x < w && r.y < h)
-        .map(|r| Rect {
+        .map(|r| DamageRect {
             w: r.w.min(w - r.x),
             h: r.h.min(h - r.y),
             ..*r
         })
         .filter(|r| r.w > 0 && r.h > 0)
         .collect();
-    Frame {
+    CapturedFrame {
         width: w,
         height: h,
         bgra,

@@ -230,7 +230,7 @@ fn fake(lag: usize) -> Pipeline<Fake> {
     .unwrap()
 }
 /// A `w`×`h` frame whose pixel at (x, y) holds its own coordinates, so a moved pixel shows.
-fn coded(w: u16, h: u16, damage: Vec<Rect>) -> Frame {
+fn coded(w: u16, h: u16, damage: Vec<DamageRect>) -> CapturedFrame {
     let px = |x: u16, y: u16| {
         [
             (x & 0xff) as u8,
@@ -242,7 +242,7 @@ fn coded(w: u16, h: u16, damage: Vec<Rect>) -> Frame {
     let bgra = (0..h)
         .flat_map(|y| (0..w).flat_map(move |x| px(x, y)))
         .collect();
-    Frame {
+    CapturedFrame {
         width: w,
         height: h,
         bgra,
@@ -263,7 +263,7 @@ fn crop_even_drops_the_odd_column_and_row_and_keeps_every_other_pixel() {
 
 #[test]
 fn crop_even_clips_damage_to_the_new_size_and_drops_damage_outside_it() {
-    let r = |x, y, w, h| Rect { x, y, w, h };
+    let r = |x, y, w, h| DamageRect { x, y, w, h };
     let damage = vec![
         r(0, 0, 1023, 767), // the whole screen
         r(1000, 10, 23, 5), // reaches the last column
@@ -284,7 +284,7 @@ fn crop_even_clips_damage_to_the_new_size_and_drops_damage_outside_it() {
 
 #[test]
 fn crop_even_returns_an_even_frame_unchanged() {
-    let damage = vec![Rect {
+    let damage = vec![DamageRect {
         x: 0,
         y: 0,
         w: 1024,
@@ -297,15 +297,15 @@ fn crop_even_returns_an_even_frame_unchanged() {
     assert_eq!(c.damage, damage);
 }
 
-fn frame(damage: &[Rect]) -> Frame {
-    Frame {
+fn frame(damage: &[DamageRect]) -> CapturedFrame {
+    CapturedFrame {
         width: 64,
         height: 32,
         bgra: vec![0; 64 * 32 * 4],
         damage: damage.to_vec(),
     }
 }
-const R: Rect = Rect {
+const R: DamageRect = DamageRect {
     x: 1,
     y: 2,
     w: 3,
@@ -329,7 +329,7 @@ fn lagging_encoder_is_flushed_on_a_static_screen() {
 }
 
 /// Cuts the rate at t = 1 s; returns the frames sent by that step.
-fn cut_step(p: &mut Pipeline<Fake>, damage: &[Rect]) -> Vec<Sent> {
+fn cut_step(p: &mut Pipeline<Fake>, damage: &[DamageRect]) -> Vec<Sent> {
     p.rate.on_backpressure(true);
     p.step(&frame(&[]), 0).unwrap();
     p.rate.on_backpressure(false);

@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 use std::time::Duration;
 
 use jdv_proto::control::{Bstr, ClipData, ClipOffer, ClipRequest, Control};
+use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER, CLIPBOARD_REQUEST};
 
 use crate::io::Message;
 #[cfg(unix)]
@@ -16,9 +17,9 @@ use crate::linux::clipboard_owner::Owner;
 /// Largest clipboard text, in bytes (spec/protocol.md §4.1).
 pub const MAX_TEXT: usize = 16 * 1024 * 1024;
 pub const TEXT: &str = "text/plain;charset=utf-8";
-pub const CLIP_OFFER: u16 = 0x0400;
-pub const CLIP_REQUEST: u16 = 0x0401;
-pub const CLIP_DATA: u16 = 0x0402;
+// The type numbers' old names, for the files under `windows/` that still use them.
+#[cfg(any(windows, test))]
+pub use jdv_proto::message_type::{CLIPBOARD_DATA as CLIP_DATA, CLIPBOARD_OFFER as CLIP_OFFER};
 /// Bytes of `data` in one `clip_data` (protocol §4's CDDL).
 const CHUNK: usize = 32768;
 /// Depth of each channel to and from agent_loop.rs.
@@ -65,7 +66,7 @@ impl Clip {
         let (id, size) = (self.last_id, text.len() as u64);
         let mime = vec![TEXT.into()];
         self.out
-            .push_back((CLIP_OFFER, ClipOffer { id, mime, size }.encode()));
+            .push_back((CLIPBOARD_OFFER, ClipOffer { id, mime, size }.encode()));
         (self.local, self.serving) = (Some((id, text.into_bytes())), None);
     }
 
@@ -73,16 +74,16 @@ impl Clip {
     pub fn on_jdvd(&mut self, m: &Message) -> Option<Vec<u8>> {
         self.marked = None;
         match m.ty.id {
-            CLIP_OFFER => {
+            CLIPBOARD_OFFER => {
                 let o = ClipOffer::decode(&m.body).ok().filter(|o| o.id % 2 == 1)?;
                 self.remote = None; // a new offer replaces the previous one, text or not
                 if o.mime.iter().any(|t| t == TEXT) && o.size <= MAX_TEXT as u64 {
                     let (id, mime) = (o.id, TEXT.into());
                     self.remote = Some((id, o.size, Vec::new()));
-                    (self.out).push_back((CLIP_REQUEST, ClipRequest { id, mime }.encode()));
+                    (self.out).push_back((CLIPBOARD_REQUEST, ClipRequest { id, mime }.encode()));
                 }
             }
-            CLIP_REQUEST => {
+            CLIPBOARD_REQUEST => {
                 let r = ClipRequest::decode(&m.body).ok()?;
                 // One transfer in flight: a request while its data is being sent is ignored.
                 let live = self.local.as_ref().is_some_and(|l| l.0 == r.id);
@@ -90,7 +91,7 @@ impl Clip {
                     self.serving = Some(0);
                 }
             }
-            CLIP_DATA => {
+            CLIPBOARD_DATA => {
                 let d = ClipData::decode(&m.body).ok()?;
                 self.marked = (d.paste == Some(true)).then_some(d.id);
                 // Data for another offer is dropped; the live transfer goes on.
@@ -126,7 +127,7 @@ impl Clip {
     #[cfg(any(windows, test))]
     pub(crate) fn refuse(&mut self, m: Option<&Message>) -> Option<Pasted> {
         (self.remote, self.serving) = (None, None);
-        let m = m.filter(|m| m.ty.id == CLIP_DATA)?;
+        let m = m.filter(|m| m.ty.id == CLIPBOARD_DATA)?;
         let d = ClipData::decode(&m.body).ok()?;
         (d.paste == Some(true)).then_some(Pasted {
             id: d.id,
@@ -149,7 +150,7 @@ impl Clip {
         let end = text.len().min(at + CHUNK);
         let last = end == text.len();
         self.serving = (!last).then_some(end);
-        Some((CLIP_DATA, chunk(*id, at as u64, last, &text[at..end])))
+        Some((CLIPBOARD_DATA, chunk(*id, at as u64, last, &text[at..end])))
     }
 
     /// Hands messages to `tx` until it is full; false once agent_loop.rs has gone.
@@ -240,10 +241,12 @@ fn run(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use jdv_proto::local::{self, Dir};
+    use jdv_proto::local_channel::{self, LocalDirection};
 
     fn msg(id: u16, body: Vec<u8>) -> Message {
-        let ty = local::table(Dir::JdvdToAgent).iter().find(|t| t.id == id);
+        let ty = local_channel::table(LocalDirection::JdvdToAgent)
+            .iter()
+            .find(|t| t.id == id);
         Message {
             ty: ty.unwrap(),
             body,
@@ -251,14 +254,14 @@ pub(crate) mod tests {
     }
     pub(crate) fn offer(id: u64, size: u64) -> Message {
         let mime = vec!["text/html".into(), TEXT.into()];
-        msg(CLIP_OFFER, ClipOffer { id, mime, size }.encode())
+        msg(CLIPBOARD_OFFER, ClipOffer { id, mime, size }.encode())
     }
     pub(crate) fn request(id: u64) -> Message {
         let mime = TEXT.into();
-        msg(CLIP_REQUEST, ClipRequest { id, mime }.encode())
+        msg(CLIPBOARD_REQUEST, ClipRequest { id, mime }.encode())
     }
     pub(crate) fn data(id: u64, offset: u64, last: bool, d: &[u8]) -> Message {
-        msg(CLIP_DATA, chunk(id, offset, last, d))
+        msg(CLIPBOARD_DATA, chunk(id, offset, last, d))
     }
     /// A `clip_data` marked `paste` (ADR-004 Amendment 1).
     pub(crate) fn marked(id: u64, offset: u64, last: bool, d: &[u8]) -> Message {
@@ -270,7 +273,7 @@ pub(crate) mod tests {
             data,
             paste,
         };
-        msg(CLIP_DATA, d.encode())
+        msg(CLIPBOARD_DATA, d.encode())
     }
     fn drain(c: &mut Clip) -> Vec<Out> {
         std::iter::from_fn(|| c.next_out()).collect()
@@ -293,7 +296,12 @@ pub(crate) mod tests {
         let mut got = Vec::new();
         for (i, (ty, b)) in chunks.iter().enumerate() {
             let d = ClipData::decode(b).unwrap();
-            let want = (CLIP_DATA, o.id, got.len() as u64, i == chunks.len() - 1);
+            let want = (
+                CLIPBOARD_DATA,
+                o.id,
+                got.len() as u64,
+                i == chunks.len() - 1,
+            );
             assert_eq!((*ty, d.id, d.offset, d.last), want);
             got.extend(d.data.0);
         }

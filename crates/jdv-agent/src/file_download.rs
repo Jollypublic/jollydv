@@ -11,10 +11,10 @@ use jdv_proto::control::{Bstr, Control};
 use jdv_proto::file::{
     self, CHUNK, FileAccept, FileCancel, FileChunk, FileDone, FileOffer, MAX_OFFERS, WINDOW,
 };
+use jdv_proto::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
 use sha2::{Digest, Sha256};
 
 use crate::clipboard_bridge::Out;
-use crate::file_upload::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
 use crate::io::Message;
 use crate::linux::file_store::{Listed, ReadError, Storage};
 

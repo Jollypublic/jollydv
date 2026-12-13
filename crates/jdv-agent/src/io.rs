@@ -1,16 +1,16 @@
-//! Agent I/O over the local channel, framed on `jdv_proto::local`'s closed tables: the local
+//! Agent I/O over the local channel, framed on `jdv_proto::local_channel`'s closed tables: the local
 //! socket's reader thread, its writer and the monotonic clock (spec/local-channel.md §2, §3). No `unsafe`.
 
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
-use jdv_proto::frame::{FLAG_CBOR, FrameError, HEADER_LEN, Header};
-use jdv_proto::local::{self, Dir, LocalType};
+use jdv_proto::header::{FLAG_CBOR, FrameError, HEADER_LEN, Header};
+use jdv_proto::local_channel::{self, LocalDirection, LocalType};
+use jdv_proto::message_type;
 
 /// Depth of the local channel reader's queue.
 pub const INBOX_DEPTH: usize = 256;
-const TYPE_VIDEO_FRAME: u16 = 0x0100;
 
 /// One message from jdvd: its row of the jdvd → agent table, body not yet decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +75,8 @@ pub fn read_message<R: Read>(r: &mut R) -> Result<Option<Message>, IoError> {
         _ => return Err(IoError::PartialHeader),
     }
     let header = Header::decode(&hb).map_err(IoError::Malformed)?;
-    let ty = local::validate_header(Dir::JdvdToAgent, &header).map_err(IoError::Malformed)?;
+    let ty = local_channel::validate_header(LocalDirection::JdvdToAgent, &header)
+        .map_err(IoError::Malformed)?;
     // Within the row's limit, so at most a clipboard body.
     let mut body = vec![0u8; header.length as usize];
     if read_full(r, &mut body)? != body.len() {
@@ -111,13 +112,15 @@ pub fn spawn_reader<R: Read + Send + 'static>(
 
 /// Writes one `video_frame` (channel 1, 8 MiB limit).
 pub fn write_video_frame<W: Write>(w: &mut W, body: &[u8]) -> Result<(), IoError> {
-    write_local(w, TYPE_VIDEO_FRAME, body)
+    write_local(w, message_type::VIDEO_FRAME, body)
 }
 
 /// Writes one agent → jdvd message of type `id`, with the channel, flags and body limit of its
 /// row; a type outside that table is refused. Header then body, so the body is not copied.
 pub fn write_local<W: Write>(w: &mut W, id: u16, body: &[u8]) -> Result<(), IoError> {
-    let ty = local::table(Dir::AgentToJdvd).iter().find(|t| t.id == id);
+    let ty = local_channel::table(LocalDirection::AgentToJdvd)
+        .iter()
+        .find(|t| t.id == id);
     let ty = ty.ok_or(IoError::Malformed(FrameError::WrongChannelOrDir))?;
     if body.len() > ty.limit as usize {
         return Err(IoError::TooLarge);
@@ -142,8 +145,8 @@ pub use crate::windows::platform::monotonic_us;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jdv_proto::local::{Ack, Backpressure, Codec, KeyframeRequest, LayoutReport, Ready};
-    use jdv_proto::local::{Start, Started};
+    use jdv_proto::local_channel::{Ack, Backpressure, Codec, LayoutReport, LocalKeyframeRequest};
+    use jdv_proto::local_channel::{Ready, Start, Started};
     use std::io::Cursor;
 
     fn hex(s: &str) -> Vec<u8> {
@@ -191,8 +194,8 @@ mod tests {
         }
         let b = read(FROM_JDVD[0].1).body;
         assert_eq!(Backpressure::decode(&b), Ok(Backpressure::Full));
-        let k = KeyframeRequest::decode(&read(FROM_JDVD[3].1).body);
-        assert_eq!(k, Ok(KeyframeRequest { monitor_id: 2 }));
+        let k = LocalKeyframeRequest::decode(&read(FROM_JDVD[3].1).body);
+        assert_eq!(k, Ok(LocalKeyframeRequest { monitor_id: 2 }));
         let a = Ack::decode(&read(ACK).body).unwrap();
         let got = (a.frame_seq, a.client_decoded_us, a.jdvd_recv_us);
         assert_eq!(got, (1, 2, 3));
@@ -270,7 +273,9 @@ mod tests {
             (1, 0x0100, 0, 2)
         );
         assert_eq!(
-            local::validate_header(Dir::AgentToJdvd, &h).unwrap().name,
+            local_channel::validate_header(LocalDirection::AgentToJdvd, &h)
+                .unwrap()
+                .name,
             "video_frame"
         );
         assert_eq!(&out[HEADER_LEN..], &[5, 6]);

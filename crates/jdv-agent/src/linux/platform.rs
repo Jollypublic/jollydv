@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::time::Duration;
 
-use jdv_capture::Frame;
+use jdv_capture::CapturedFrame;
 use jdv_capture::x11::X11Capture;
 use jdv_proto::input::WheelMode;
 
@@ -25,7 +25,7 @@ pub fn monotonic_us() -> u64 {
 }
 
 impl CaptureSource for X11Capture {
-    fn capture(&mut self) -> Result<Frame, String> {
+    fn capture(&mut self) -> Result<CapturedFrame, String> {
         X11Capture::capture(self).map_err(|e| e.to_string())
     }
     fn pause(&mut self) -> Result<(), String> {
@@ -65,7 +65,7 @@ struct Capturer {
 }
 
 impl CaptureSource for Capturer {
-    fn capture(&mut self) -> Result<Frame, String> {
+    fn capture(&mut self) -> Result<CapturedFrame, String> {
         let f = crop_even(CaptureSource::capture(&mut self.cap)?);
         self.size.set((f.width.into(), f.height.into()));
         Ok(f)

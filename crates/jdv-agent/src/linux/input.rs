@@ -78,16 +78,16 @@ pub fn dispatch<I: Injector + ?Sized>(inj: &mut I, m: &Message) {
     }
 }
 
-/// Is this one of jdvd's input messages (channel 3)?
+/// Is this one of jdvd's input messages (the input channel)?
 pub fn is_input(m: &Message) -> bool {
-    m.ty.channel == 3
+    m.ty.channel == jdv_proto::channel::INPUT
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use jdv_proto::input::{Touch, TouchPhase};
-    use jdv_proto::local::{self, Dir};
+    use jdv_proto::local_channel::{self, LocalDirection};
 
     #[derive(Default)]
     struct Fake {
@@ -113,7 +113,7 @@ mod tests {
     }
 
     fn msg(name: &str, body: Vec<u8>) -> Message {
-        let ty = local::table(Dir::JdvdToAgent)
+        let ty = local_channel::table(LocalDirection::JdvdToAgent)
             .iter()
             .find(|t| t.name == name);
         Message {

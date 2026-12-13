@@ -1,8 +1,8 @@
 use super::*;
-use crate::file_upload::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
 use jdv_proto::control::{Bstr, Control};
 use jdv_proto::file::{ACK_EVERY, FileAccept, FileCancel, FileChunk, FileOffer};
-use jdv_proto::local::{self, Dir};
+use jdv_proto::local_channel::{self, LocalDirection};
+use jdv_proto::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
 use std::sync::atomic::AtomicU64;
 #[cfg(unix)]
 use {
@@ -85,7 +85,7 @@ fn start(l: &Link, epoch: u64) {
 }
 
 fn jdvd(l: &Link, id: u16, body: Vec<u8>) {
-    let t = local::table(Dir::JdvdToAgent);
+    let t = local_channel::table(LocalDirection::JdvdToAgent);
     let ty = t.iter().find(|t| t.id == id).unwrap();
     l.tx.send(Cmd::Jdvd(Message { ty, body })).unwrap();
 }

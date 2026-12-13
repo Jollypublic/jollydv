@@ -7,8 +7,8 @@
 use std::process::{Command, Stdio};
 #[cfg(unix)]
 use {
-    jdv_proto::frame::{HEADER_LEN, Header},
-    jdv_proto::local::{Codec, LayoutReport, Ready},
+    jdv_proto::header::{HEADER_LEN, Header},
+    jdv_proto::local_channel::{Codec, LayoutReport, Ready},
     std::io::{BufRead, BufReader, Read, Write},
     std::os::fd::{AsRawFd, OwnedFd},
     std::os::unix::net::UnixStream,

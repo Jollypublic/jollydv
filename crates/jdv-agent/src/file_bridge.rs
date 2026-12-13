@@ -11,10 +11,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync
 use std::time::Duration;
 
 use jdv_proto::file;
+use jdv_proto::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE};
 
 use crate::clipboard_bridge::Out;
 use crate::file_download::DownloadSender;
-use crate::file_upload::{FILE_DONE, UploadReceiver};
+use crate::file_upload::UploadReceiver;
 use crate::io::Message;
 use crate::linux::file_store::Storage;
 
@@ -275,7 +276,6 @@ impl Limiter {
 
 /// A chunk, or one of the bridge's acks: a `file_accept` with an offset past 0.
 fn exempt((ty, body): &Out) -> bool {
-    use crate::file_upload::{FILE_ACCEPT, FILE_CHUNK};
     use jdv_proto::control::Control;
     let ack = || file::FileAccept::decode(body).is_ok_and(|a| a.offset.unwrap_or(0) > 0);
     *ty == FILE_CHUNK || (*ty == FILE_ACCEPT && ack())

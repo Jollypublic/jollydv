@@ -1,9 +1,9 @@
 use super::*;
 use crate::Packet;
 use crate::linux::resize::{Geometry, ResizeError};
-use jdv_capture::Rect;
-use jdv_proto::frame::{HEADER_LEN, Header};
-use jdv_proto::local::{self, Ack, Dir};
+use jdv_capture::DamageRect;
+use jdv_proto::header::{HEADER_LEN, Header};
+use jdv_proto::local_channel::{self, Ack, LocalDirection};
 use jdv_proto::media::VideoFrame;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -49,7 +49,7 @@ struct Script {
     /// Seeded noise in all four bytes of each pixel: tiles that do not compress.
     random: bool,
     /// Changes elsewhere: each rectangle is damaged at the first capture from its time.
-    once: Vec<(u64, Rect)>,
+    once: Vec<(u64, DamageRect)>,
 }
 impl Script {
     /// The 4x4 rectangle at (0, 0) changed.
@@ -64,7 +64,7 @@ impl Script {
     }
 }
 impl CaptureSource for Script {
-    fn capture(&mut self) -> Result<Frame, String> {
+    fn capture(&mut self) -> Result<CapturedFrame, String> {
         if self.captures >= self.limit {
             return Err("script ended".into());
         }
@@ -77,7 +77,7 @@ impl CaptureSource for Script {
         self.at.push(now);
         self.now.set(now + self.cost_us);
         let (width, height) = self.size.get();
-        let rect = Rect {
+        let rect = DamageRect {
             x: 0,
             y: 0,
             w: 4,
@@ -100,7 +100,7 @@ impl CaptureSource for Script {
                 *b = (s >> 24) as u8;
             }
         }
-        Ok(Frame {
+        Ok(CapturedFrame {
             width,
             height,
             bgra,
@@ -226,7 +226,9 @@ fn written(a: &mut TestAgent) -> Vec<(u16, Vec<u8>)> {
 }
 
 fn msg(id: u16, body: Vec<u8>) -> Message {
-    let ty = local::table(Dir::JdvdToAgent).iter().find(|t| t.id == id);
+    let ty = local_channel::table(LocalDirection::JdvdToAgent)
+        .iter()
+        .find(|t| t.id == id);
     Message {
         ty: ty.unwrap(),
         body,
@@ -465,7 +467,7 @@ fn flat_damage_after_the_keyframes_ack_is_one_tile_and_no_video() {
     a.tick(30).unwrap();
     let got = written(&mut a);
     let ids: Vec<u16> = got.iter().map(|g| g.0).collect();
-    assert_eq!(ids, [TYPE_TILE], "one tile, no video_frame");
+    assert_eq!(ids, [TILE], "one tile, no video_frame");
     let t = Tile::decode(&got[0].1).unwrap();
     assert_eq!((t.frame_seq, t.monitor_id, t.encoding), (0, 0, 1));
     assert_eq!((t.x, t.y, t.w, t.h), (0, 0, 64, 32));
@@ -599,12 +601,12 @@ fn a_seconds_counts_are_what_the_agent_did_and_a_quiet_second_has_no_line() {
     a.housekeep(t0 + 1_800_000).unwrap(); // its screen refined
     let got = written(&mut a);
     let ids: Vec<u16> = got.iter().map(|g| g.0).collect();
-    assert_eq!(ids, [0x0100, TYPE_TILE, TYPE_TILE, TYPE_TILE]);
+    assert_eq!(ids, [0x0100, TILE, TILE, TILE]);
     let bytes = |ty| -> u64 {
         let of_ty = got.iter().filter(|g| g.0 == ty);
         of_ty.map(|g| g.1.len() as u64).sum()
     };
-    let (video_bytes, tile_bytes) = (bytes(0x0100), bytes(TYPE_TILE));
+    let (video_bytes, tile_bytes) = (bytes(0x0100), bytes(TILE));
     let want = bitrate_control::Counts {
         since_us: Some(t0 + 1_100_000),
         frames: 1,
@@ -704,9 +706,10 @@ fn until(a: &mut TestAgent, done: impl Fn(&(u16, Vec<u8>)) -> bool) -> Vec<(u16,
 #[cfg(unix)]
 #[test]
 fn clipboard_both_ways_through_x() {
-    use crate::clipboard_bridge::{CLIP_DATA, CLIP_OFFER, CLIP_REQUEST, TEXT, spawn, tests::*};
+    use crate::clipboard_bridge::{TEXT, spawn, tests::*};
     use crate::linux::clipboard::{Reader, tests::*};
     use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control};
+    use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER, CLIPBOARD_REQUEST};
     let Some((_xvfb, name)) = start_xvfb() else {
         return;
     };
@@ -716,7 +719,7 @@ fn clipboard_both_ways_through_x() {
     // A copy in X becomes an offer; a request gets data equal to the text, in order.
     let text = "copied ✓".repeat(10_000);
     let _x_app = own(&name, text.clone().into_bytes(), false, false);
-    let got = until(&mut a, |g| g.0 == CLIP_OFFER);
+    let got = until(&mut a, |g| g.0 == CLIPBOARD_OFFER);
     let o = ClipOffer::decode(&got.last().unwrap().1).unwrap();
     assert_eq!((o.id % 2, o.size), (0, 100_000));
     assert_eq!(o.mime, [TEXT]);
@@ -724,7 +727,10 @@ fn clipboard_both_ways_through_x() {
     let mut copied = Vec::new();
     for (ty, b) in until(&mut a, |g| ClipData::decode(&g.1).is_ok_and(|d| d.last)) {
         let d = ClipData::decode(&b).unwrap();
-        assert_eq!((ty, d.id, d.offset), (CLIP_DATA, o.id, copied.len() as u64));
+        assert_eq!(
+            (ty, d.id, d.offset),
+            (CLIPBOARD_DATA, o.id, copied.len() as u64)
+        );
         copied.extend(d.data.0);
     }
     assert_eq!(copied, text.as_bytes());
@@ -737,7 +743,7 @@ fn clipboard_both_ways_through_x() {
         let last = (i + 1) * 32768 >= pasted.len();
         a.handle(&data(1, (i * 32768) as u64, last, c), 0).unwrap();
     }
-    let got = until(&mut a, |g| g.0 == CLIP_REQUEST);
+    let got = until(&mut a, |g| g.0 == CLIPBOARD_REQUEST);
     let r = ClipRequest::decode(&got[0].1).unwrap();
     assert_eq!((r.id, r.mime.as_str()), (1, TEXT));
     assert_eq!(x_app.next(Duration::from_secs(5)).unwrap(), Some(pasted));
@@ -1165,10 +1171,7 @@ fn on_a_static_screen_a_cursor_change_is_sent_within_a_period() {
         (at..=at + 33_333).contains(&s),
         "changed at {at}, sent at {s}"
     );
-    let cursors = written(&mut t.a)
-        .iter()
-        .filter(|g| g.0 == TYPE_CURSOR)
-        .count();
+    let cursors = written(&mut t.a).iter().filter(|g| g.0 == CURSOR).count();
     assert_eq!(cursors, 1);
     assert_eq!(t.a.src.at, [0], "no capture for the cursor");
 }
@@ -1258,7 +1261,7 @@ fn tile_rows(got: &[(u16, Vec<u8>)]) -> Vec<(u64, u64, u16, u16, u16, u16)> {
         (t.tile_seq, t.frame_seq, t.x, t.y, t.w, t.h)
     };
     got.iter()
-        .filter(|g| g.0 == TYPE_TILE)
+        .filter(|g| g.0 == TILE)
         .map(|g| row(&g.1))
         .collect()
 }
@@ -1338,9 +1341,7 @@ fn floor_tiles(end: u64) -> Vec<((u16, u16, u16, u16), usize)> {
         ((t.x, t.y, t.w, t.h), b.len())
     };
     let got = written(&mut t.a).into_iter();
-    got.filter(|g| g.0 == TYPE_TILE)
-        .map(|g| tile(g.1))
-        .collect()
+    got.filter(|g| g.0 == TILE).map(|g| tile(g.1)).collect()
 }
 
 /// At the 250 kbit/s floor a keyframe's refinement takes no more than the
@@ -1407,7 +1408,7 @@ fn a_change_is_refined_while_other_video_is_always_in_flight() {
     let mut t = damaged(0, None, script);
     t.a.src.size.set((640, 128));
     t.a.src.noisy = true;
-    let b = Rect {
+    let b = DamageRect {
         x: 300,
         y: 70,
         w: 8,
@@ -1493,7 +1494,7 @@ fn tiles_off_writes_no_tile() {
         (200_000, tile_dropped(&seq0)),
     ];
     let (got, _) = run_until(2_000_000, (64, 32), false, vec![100_000], script);
-    assert!(got.iter().all(|g| g.0 != TYPE_TILE));
+    assert!(got.iter().all(|g| g.0 != TILE));
     assert_eq!(got.iter().filter(|g| g.0 == 0x0100).count(), 2);
 }
 
@@ -1768,17 +1769,17 @@ fn an_unmarked_chunk_holds_nothing() {
 mod files {
     use super::*;
     use crate::file_bridge::{Link, Tagged};
-    use crate::file_upload::{FILE_CANCEL, FILE_OFFER};
     use crate::linux::file_store::Storage;
     use jdv_proto::file::{FileCancel, FileOffer};
+    use jdv_proto::message_type::{FILE_CANCEL, FILE_OFFER};
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc::sync_channel;
     #[cfg(unix)]
     use {
-        crate::file_upload::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE},
         jdv_proto::control::Bstr,
         jdv_proto::file::{CHUNK, FileAccept, FileChunk, FileDone},
+        jdv_proto::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE},
         sha2::{Digest, Sha256},
         std::path::PathBuf,
     };
@@ -1928,7 +1929,7 @@ mod files {
         quiet(&mut a);
         a.handle(&start(1, Codec::Vp9), 10).unwrap();
         let first = written(&mut a);
-        assert_eq!(first[0].0, TYPE_STARTED);
+        assert_eq!(first[0].0, STARTED);
         let got = until(&mut a, FILE_OFFER);
         assert_eq!(FileOffer::decode(&got[0].1).unwrap().name, "a.txt");
     }
