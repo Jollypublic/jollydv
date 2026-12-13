@@ -37,8 +37,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Client for WsTransport<
     }
 }
 
-// The old name, kept for the agent relay's files, the lifecycle and the Windows agent launch's tests.
-pub use jdv_proto::message_type::CLOCK_SYNC as TYPE_CLOCK;
 const PERIOD: Duration = Duration::from_secs(1);
 /// Silence after which the connection is dead.
 const TIMEOUT: Duration = Duration::from_secs(10);
