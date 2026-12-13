@@ -43,10 +43,34 @@ const fn e(id: u16, name: &'static str, channel: u8, cbor: bool, limit: u32) -> 
     }
 }
 
-/// `backpressure` keeps the spike's one-byte body.
-pub const BACKPRESSURE: u16 = 0x7F00;
-/// `keyframe_request`: `monitor_id` u16.
-pub const KEYFRAME_REQUEST: u16 = 0x7F04;
+/// The local channel's version, that the agent's `ready` carries in `proto` (§3). jdvd refuses an agent whose
+/// version differs.
+pub const PROTOCOL_VERSION: u64 = 1;
+
+/// The local channel's own message type numbers (§3), named as spec/local-channel.md names the type and used by
+/// path (`local_channel::message_type::START`). The client types it also carries are [`crate::message_type`]'s.
+pub mod message_type {
+    pub const BACKPRESSURE: u16 = 0x7F00;
+    pub const START: u16 = 0x7F01;
+    pub const PAUSE: u16 = 0x7F02;
+    pub const SHUTDOWN: u16 = 0x7F03;
+    pub const LOCAL_KEYFRAME_REQUEST: u16 = 0x7F04;
+    pub const RELAYED_FRAME_ACK: u16 = 0x7F05;
+    pub const TILE_DROPPED: u16 = 0x7F06;
+    pub const READY: u16 = 0x7F07;
+    pub const STARTED: u16 = 0x7F08;
+    pub const CLIENT_ALIVE: u16 = 0x7F0A;
+    pub const AUDIO_ON: u16 = 0x7F0B;
+    pub const LOCK: u16 = 0x7F0C;
+    pub const LAYOUT_REPORT: u16 = 0x7F10;
+    pub const CAPTURE_STATE: u16 = 0x7F11;
+    pub const AUDIO_STATE: u16 = 0x7F12;
+    pub const INPUT_DESKTOP: u16 = 0x7F13;
+    pub const LOCK_RESULT: u16 = 0x7F14;
+}
+
+// The old names of two of them, kept for their users.
+pub use message_type::{BACKPRESSURE, LOCAL_KEYFRAME_REQUEST as KEYFRAME_REQUEST};
 
 /// jdvd → agent (§3).
 pub const JDVD_TO_AGENT: &[LocalType] = &[

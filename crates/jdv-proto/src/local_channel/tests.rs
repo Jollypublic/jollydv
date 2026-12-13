@@ -159,7 +159,7 @@ fn wrong_direction_is_refused() {
 
 #[test]
 fn length_must_match_payload() {
-    let mut m = encode_message(KEYFRAME_REQUEST, 0, false, &[1, 0]);
+    let mut m = encode_message(message_type::LOCAL_KEYFRAME_REQUEST, 0, false, &[1, 0]);
     m.push(0);
     assert_eq!(
         validate_message(Dir::JdvdToAgent, &m),
@@ -749,4 +749,47 @@ proptest! {
             prop_assert!(msg.len() - HEADER_LEN <= t.limit as usize);
         }
     }
+}
+
+#[test]
+fn each_local_constant_is_its_table_row_and_every_row_has_one() {
+    use Dir::{AgentToJdvd as A, JdvdToAgent as J};
+    use message_type::*;
+    // Each constant, its number as spec/local-channel.md §3 writes it, the direction whose table has it, and the
+    // name its row has on the wire.
+    let rows = [
+        (BACKPRESSURE, 0x7F00, J, "backpressure"),
+        (START, 0x7F01, J, "start"),
+        (PAUSE, 0x7F02, J, "pause"),
+        (SHUTDOWN, 0x7F03, J, "shutdown"),
+        (LOCAL_KEYFRAME_REQUEST, 0x7F04, J, "keyframe_request"),
+        (RELAYED_FRAME_ACK, 0x7F05, J, "ack"),
+        (TILE_DROPPED, 0x7F06, J, "tile_dropped"),
+        (READY, 0x7F07, A, "ready"),
+        (STARTED, 0x7F08, A, "started"),
+        (CLIENT_ALIVE, 0x7F0A, J, "client_alive"),
+        (AUDIO_ON, 0x7F0B, J, "audio_on"),
+        (LOCK, 0x7F0C, J, "lock"),
+        (LAYOUT_REPORT, 0x7F10, A, "layout_report"),
+        (CAPTURE_STATE, 0x7F11, A, "capture_state"),
+        (AUDIO_STATE, 0x7F12, A, "audio_state"),
+        (INPUT_DESKTOP, 0x7F13, A, "input_desktop"),
+        (LOCK_RESULT, 0x7F14, A, "lock_result"),
+    ];
+    for (constant, number, dir, name) in rows {
+        assert_eq!(constant, number, "{name}");
+        let row = table(dir).iter().find(|t| t.id == constant);
+        assert_eq!(row.map(|t| t.name), Some(name));
+    }
+    for dir in [J, A] {
+        for row in table(dir) {
+            let local = rows.iter().any(|r| r.0 == row.id && r.2 == dir);
+            // A client type the local channel carries is the registry's, with its constant there.
+            let client =
+                crate::registry::type_info(row.id).is_some_and(|t| t.channel == row.channel);
+            assert!(local != client, "{} has no constant, or two", row.name);
+        }
+    }
+    assert_eq!(PROTOCOL_VERSION, 1);
+    assert_eq!(crate::PROTOCOL_VERSION, 1);
 }

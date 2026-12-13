@@ -1,4 +1,5 @@
-//! Wire protocol (versioned), shared by server and tests
+//! JollyDV's wire protocol (spec/protocol.md) and local channel (spec/local-channel.md): the message header, the type
+//! registry, the type and channel numbers, and the bodies, shared by jdvd, the agent and the tests.
 #![forbid(unsafe_code)]
 
 pub mod audio;
@@ -29,6 +30,9 @@ pub mod sign_in_body;
 pub mod stream;
 pub mod testing;
 pub mod tiles;
+
+/// The client protocol's version, that `hello` and `welcome` carry in `proto` (spec/protocol.md §3).
+pub const PROTOCOL_VERSION: u64 = 1;
 
 // The modules' old paths, kept for their users.
 pub use control_socket as ctl;

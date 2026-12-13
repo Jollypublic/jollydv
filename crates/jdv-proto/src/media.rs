@@ -1,8 +1,8 @@
-//! Fixed binary bodies for `video_frame` and `frame_ack` (spec/protocol.md §5), plus the spike's
-//! local-only `keyframe_request` and `backpressure` bodies. Little endian.
+//! Fixed binary bodies for `video_frame` and `frame_ack` (spec/protocol.md §5), plus the local channel's
+//! `local_keyframe_request` and `backpressure` bodies (spec/local-channel.md §3). Little endian.
 
-/// Message type of the local-only `backpressure` message.
-pub const TYPE_BACKPRESSURE: u16 = 0x7F00;
+// The old name of the local `backpressure` type, kept for its users.
+pub use crate::local_channel::message_type::BACKPRESSURE as TYPE_BACKPRESSURE;
 
 /// Why a body was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,7 +180,7 @@ impl FrameAck {
     }
 }
 
-/// Local-only `keyframe_request` body (type 0x7F04): the monitor as a u16.
+/// Local-only `local_keyframe_request` body (type 0x7F04): the monitor as a u16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyframeRequest {
     pub monitor_id: u16,
@@ -201,7 +201,7 @@ impl KeyframeRequest {
     }
 }
 
-/// Local-only `backpressure` body (type [`TYPE_BACKPRESSURE`]): a u8 queue state.
+/// Local-only `backpressure` body (type 0x7F00): a u8 queue state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backpressure {
     Drained = 0,

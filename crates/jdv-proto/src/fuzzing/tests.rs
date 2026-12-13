@@ -164,7 +164,7 @@ fn smoke_seed(case: &str, name: &str) -> String {
 #[test]
 fn file_relay_reaches_the_window_and_a_full_ack() {
     use crate::file::{CHUNK, WINDOW};
-    use crate::file_relay::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
+    use crate::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
     let id = 1;
     let offer = FileOffer {
         id,
@@ -228,7 +228,8 @@ fn file_relay_reaches_the_window_and_a_full_ack() {
 #[test]
 fn file_relay_runs_an_upload_to_done() {
     use crate::control::Bstr;
-    use crate::file_relay::{DONE, FILE_ACCEPT, FILE_CHUNK, FILE_DONE, FILE_OFFER};
+    use crate::file_relay::DONE;
+    use crate::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_DONE, FILE_OFFER};
     let sha256 = Bstr(vec![7; 32]);
     let (id, name) = (1, "a.txt".to_string());
     let offer = FileOffer {
@@ -380,7 +381,7 @@ fn done_body(id: u64, name: Option<&str>) -> Vec<u8> {
 
 #[test]
 fn relay_policy_allows_a_forwarded_upload() {
-    use crate::file_relay::{FILE_DONE, FILE_OFFER};
+    use crate::message_type::{FILE_DONE, FILE_OFFER};
     let sent = [
         Action::ToAgent(FILE_OFFER, offer_body(1, "a.txt", 1)),
         Action::ToAgent(FILE_DONE, done_body(1, None)),
@@ -393,7 +394,7 @@ fn relay_policy_allows_a_forwarded_upload() {
 #[test]
 fn relay_policy_refuses_a_body_that_doesnt_decode() {
     use crate::file::CHUNK;
-    use crate::file_relay::FILE_CHUNK;
+    use crate::message_type::FILE_CHUNK;
     let data = crate::control::Bstr(vec![0; CHUNK + 1]);
     let big = FileChunk {
         id: 1,
@@ -408,7 +409,7 @@ fn relay_policy_refuses_a_body_that_doesnt_decode() {
 
 #[test]
 fn relay_policy_refuses_an_offer_with_a_name_check_refuses() {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let sent = [Action::ToAgent(FILE_OFFER, offer_body(1, "../a", 1))];
     assert_eq!(relay_policy(true, &sent), Err(OFFER_NAME));
 }
@@ -416,7 +417,7 @@ fn relay_policy_refuses_an_offer_with_a_name_check_refuses() {
 #[test]
 fn relay_policy_refuses_an_offer_over_max_file() {
     use crate::file::MAX_FILE;
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let sent = [Action::ToClient(
         FILE_OFFER,
         offer_body(2, "a", MAX_FILE + 1),
@@ -426,42 +427,42 @@ fn relay_policy_refuses_an_offer_over_max_file() {
 
 #[test]
 fn relay_policy_refuses_an_even_offer_to_the_agent() {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let sent = [Action::ToAgent(FILE_OFFER, offer_body(2, "a", 1))];
     assert_eq!(relay_policy(true, &sent), Err(AGENT_OFFER_EVEN));
 }
 
 #[test]
 fn relay_policy_refuses_an_odd_offer_to_the_client() {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let sent = [Action::ToClient(FILE_OFFER, offer_body(1, "a", 1))];
     assert_eq!(relay_policy(true, &sent), Err(CLIENT_OFFER_ODD));
 }
 
 #[test]
 fn relay_policy_refuses_a_named_done_to_the_agent() {
-    use crate::file_relay::FILE_DONE;
+    use crate::message_type::FILE_DONE;
     let sent = [Action::ToAgent(FILE_DONE, done_body(1, Some("a")))];
     assert_eq!(relay_policy(true, &sent), Err(AGENT_DONE_NAME));
 }
 
 #[test]
 fn relay_policy_refuses_a_named_even_done_to_the_client() {
-    use crate::file_relay::FILE_DONE;
+    use crate::message_type::FILE_DONE;
     let sent = [Action::ToClient(FILE_DONE, done_body(2, Some("a")))];
     assert_eq!(relay_policy(true, &sent), Err(CLIENT_DONE_EVEN));
 }
 
 #[test]
 fn relay_policy_refuses_a_done_to_the_client_with_a_name_check_refuses() {
-    use crate::file_relay::FILE_DONE;
+    use crate::message_type::FILE_DONE;
     let sent = [Action::ToClient(FILE_DONE, done_body(1, Some("a/b")))];
     assert_eq!(relay_policy(true, &sent), Err(CLIENT_DONE_NAME));
 }
 
 #[test]
 fn relay_policy_refuses_all_but_cancel_to_the_client_with_transfers_off() {
-    use crate::file_relay::{FILE_ACCEPT, FILE_CANCEL};
+    use crate::message_type::{FILE_ACCEPT, FILE_CANCEL};
     let cancel = FileCancel {
         id: 1,
         reason: "denied".into(),
@@ -481,7 +482,7 @@ fn relay_policy_refuses_all_but_cancel_to_the_client_with_transfers_off() {
 }
 
 fn cancel_to(to_client: bool, id: u64, reason: &str) -> Action {
-    use crate::file_relay::FILE_CANCEL;
+    use crate::message_type::FILE_CANCEL;
     let reason = reason.into();
     let b = FileCancel { id, reason }.encode();
     if to_client {
@@ -493,7 +494,7 @@ fn cancel_to(to_client: bool, id: u64, reason: &str) -> Action {
 
 #[test]
 fn sequence_refuses_another_cancel_shape() {
-    use crate::file_relay::{FILE_CANCEL, FILE_OFFER};
+    use crate::message_type::{FILE_CANCEL, FILE_OFFER};
     let mut s = Sequence::default();
     let offer = [Action::ToAgent(FILE_OFFER, offer_body(1, "a", 1))];
     assert_eq!(s.op(Origin::Client(FILE_OFFER), &offer), Ok(()));
@@ -515,7 +516,7 @@ fn sequence_refuses_another_cancel_shape() {
 
 #[test]
 fn sequence_refuses_a_cancel_naming_nothing() {
-    use crate::file_relay::{FILE_CANCEL, FILE_DONE, FILE_OFFER};
+    use crate::message_type::{FILE_CANCEL, FILE_DONE, FILE_OFFER};
     let mut s = Sequence::default();
     let both = [cancel_to(true, 2, "busy"), cancel_to(false, 2, "busy")];
     assert_eq!(s.op(Origin::Tick, &both), Err(CANCEL_NOTHING));
@@ -590,7 +591,7 @@ fn chunk_body(id: u64) -> Vec<u8> {
 
 /// The upload 1, accepted, and the download of the live offer 2, in flight.
 fn both_in_flight() -> Sequence {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let mut s = Sequence::default();
     let ops = [
         (true, FILE_OFFER, offer_body(1, "a", 1)),
@@ -606,7 +607,7 @@ fn both_in_flight() -> Sequence {
 
 #[test]
 fn sequence_refuses_an_offer_to_the_agent_while_an_upload_is_live() {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let mut s = Sequence::default();
     assert_eq!(fwd(&mut s, true, FILE_OFFER, offer_body(1, "a", 1)), Ok(()));
     // Pending, then in flight.
@@ -618,7 +619,7 @@ fn sequence_refuses_an_offer_to_the_agent_while_an_upload_is_live() {
 
 #[test]
 fn sequence_refuses_an_offer_to_the_client_for_a_live_id() {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let mut s = Sequence::default();
     let offer = || offer_body(2, "a", 1);
     assert_eq!(fwd(&mut s, false, FILE_OFFER, offer()), Ok(()));
@@ -630,7 +631,7 @@ fn sequence_refuses_an_offer_to_the_client_for_a_live_id() {
 
 #[test]
 fn sequence_refuses_a_message_for_no_transfer() {
-    use crate::file_relay::{FILE_DONE, FILE_OFFER};
+    use crate::message_type::{FILE_DONE, FILE_OFFER};
     let mut s = Sequence::default();
     let none = [
         (false, FILE_ACCEPT, accept_body(1)),
@@ -691,7 +692,7 @@ fn sequence_refuses_a_chunk_or_accept_the_wrong_way() {
 
 #[test]
 fn sequence_refuses_a_chunk_or_done_before_the_accept() {
-    use crate::file_relay::{FILE_DONE, FILE_OFFER};
+    use crate::message_type::{FILE_DONE, FILE_OFFER};
     let mut s = Sequence::default();
     assert_eq!(fwd(&mut s, true, FILE_OFFER, offer_body(1, "a", 1)), Ok(()));
     let chunk = fwd(&mut s, true, FILE_CHUNK, chunk_body(1));
@@ -702,7 +703,7 @@ fn sequence_refuses_a_chunk_or_done_before_the_accept() {
 
 #[test]
 fn sequence_passes_a_second_upload_and_a_live_offer_downloaded_twice() {
-    use crate::file_relay::{FILE_DONE, FILE_OFFER};
+    use crate::message_type::{FILE_DONE, FILE_OFFER};
     let mut s = Sequence::default();
     let upload = [
         (true, FILE_OFFER, offer_body(1, "a", 1)),
@@ -741,7 +742,7 @@ fn chunk_at(id: u64, offset: u64, len: usize) -> Vec<u8> {
 
 /// The upload 1 of `size` bytes, offered and accepted.
 fn accepted_upload(size: u64) -> Sequence {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let mut s = Sequence::default();
     let offer = offer_body(1, "a", size);
     assert_eq!(fwd(&mut s, true, FILE_OFFER, offer), Ok(()));
@@ -751,7 +752,7 @@ fn accepted_upload(size: u64) -> Sequence {
 
 #[test]
 fn sequence_refuses_a_first_accept_with_an_offset() {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     let mut s = Sequence::default();
     assert_eq!(fwd(&mut s, true, FILE_OFFER, offer_body(1, "a", 9)), Ok(()));
     let accept = fwd(&mut s, false, FILE_ACCEPT, ack_body(1, 1));
@@ -815,7 +816,7 @@ fn sequence_refuses_a_chunk_past_the_window() {
 
 #[test]
 fn sequence_refuses_an_ack_that_doesnt_advance_or_passes_the_bytes_sent() {
-    use crate::file_relay::FILE_OFFER;
+    use crate::message_type::FILE_OFFER;
     // A download: the client's acks go to the agent.
     let mut s = Sequence::default();
     let size = 2 * CHUNK as u64;
@@ -837,7 +838,7 @@ fn sequence_refuses_an_ack_that_doesnt_advance_or_passes_the_bytes_sent() {
 
 #[test]
 fn sequence_refuses_a_file_done_before_size_or_twice() {
-    use crate::file_relay::FILE_DONE;
+    use crate::message_type::FILE_DONE;
     let mut s = accepted_upload(1);
     let done = |s: &mut Sequence| fwd(s, true, FILE_DONE, done_body(1, None));
     assert_eq!(done(&mut s), Err(DONE_EARLY));
@@ -848,7 +849,7 @@ fn sequence_refuses_a_file_done_before_size_or_twice() {
 
 #[test]
 fn sequence_refuses_a_receipt_before_the_senders_file_done() {
-    use crate::file_relay::FILE_DONE;
+    use crate::message_type::FILE_DONE;
     let mut s = accepted_upload(1);
     assert_eq!(fwd(&mut s, true, FILE_CHUNK, chunk_at(1, 0, 1)), Ok(()));
     let receipt = fwd(&mut s, false, FILE_DONE, done_body(1, Some("a")));
@@ -857,7 +858,7 @@ fn sequence_refuses_a_receipt_before_the_senders_file_done() {
 
 #[test]
 fn sequence_passes_a_0_byte_upload() {
-    use crate::file_relay::FILE_DONE;
+    use crate::message_type::FILE_DONE;
     let mut s = accepted_upload(0);
     assert_eq!(fwd(&mut s, true, FILE_DONE, done_body(1, None)), Ok(()));
     let receipt = fwd(&mut s, false, FILE_DONE, done_body(1, Some("a")));
@@ -868,7 +869,7 @@ fn sequence_passes_a_0_byte_upload() {
 fn relay_ops_holds_the_sequence_over_every_cancel_shape() {
     use crate::file::{BAD_NAME, BUSY, CANCELLED, DENIED, EXISTS, MAX_FILE};
     use crate::file::{SEQUENCE, TIMEOUT, TOO_LARGE};
-    use crate::file_relay::{FILE_CANCEL, FILE_OFFER};
+    use crate::message_type::{FILE_CANCEL, FILE_OFFER};
     let run = |on: u8, ops: &[&[Vec<u8>]]| relay_ops(&[vec![on], ops.concat().concat()].concat());
     let accept = |id| FileAccept { id, offset: None }.encode();
     let cancel = |id, r: &str| {

@@ -12,12 +12,13 @@ use crate::control::{
 use crate::ctl::{Request, Response};
 use crate::file::CHUNK;
 use crate::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer};
-use crate::file_relay::{Action, FILE_ACCEPT, FILE_CHUNK, FileRelay};
+use crate::file_relay::{Action, FileRelay};
 use crate::frame::{
     Dir as FrameDir, FrameError, HEADER_LEN, Header, LOCAL_TYPES, MAX_EXTENSION_BODY, TypeDir,
     max_body,
 };
 use crate::local::{Dir, table, validate_message};
+use crate::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_OFFER};
 use crate::stream::{PRE_AUTH_BYTES, StreamFramer, StreamMode};
 
 /// agent → jdvd: a message accepted by `validate_message` is in the table and within its limit.
@@ -286,7 +287,7 @@ const OFF: &str = "with transfers off, sent other than file_cancel to the client
 fn relay_policy(enabled: bool, actions: &[Action]) -> Result<(), &'static str> {
     use crate::file::MAX_FILE;
     use crate::file_name::check;
-    use crate::file_relay::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
+    use crate::message_type::{FILE_CANCEL, FILE_DONE};
     let refuse = |bad: bool, why| if bad { Err(why) } else { Ok(()) };
     for a in actions {
         let (to_agent, ty, b) = match a {
@@ -352,7 +353,7 @@ enum Origin {
 
 /// The id of a sent body that [`relay_policy`] passed.
 fn sent_id(ty: u16, b: &[u8]) -> Option<u64> {
-    use crate::file_relay::{FILE_CANCEL, FILE_DONE, FILE_OFFER};
+    use crate::message_type::{FILE_CANCEL, FILE_DONE};
     match ty {
         FILE_OFFER => FileOffer::decode(b).ok().map(|m| m.id),
         FILE_ACCEPT => FileAccept::decode(b).ok().map(|m| m.id),
@@ -405,7 +406,7 @@ impl Flow {
     /// Returns whether it was the receipt.
     fn progress(&mut self, ty: u16, sender_done: bool, b: &[u8]) -> Result<bool, &'static str> {
         use crate::file::WINDOW;
-        use crate::file_relay::FILE_DONE;
+        use crate::message_type::FILE_DONE;
         let refuse = |bad: bool, why| if bad { Err(why) } else { Ok(()) };
         match ty {
             FILE_ACCEPT => {
@@ -449,7 +450,7 @@ impl Sequence {
     /// One op's actions, after [`relay_policy`]: its cancels against what was live before it, then
     /// what it forwarded.
     fn op(&mut self, origin: Origin, actions: &[Action]) -> Result<(), &'static str> {
-        use crate::file_relay::FILE_CANCEL;
+        use crate::message_type::FILE_CANCEL;
         let sent = actions.iter().filter_map(|a| match a {
             Action::ToAgent(t, b) => Some((true, *t, sent_id(*t, b)?, b.as_slice())),
             Action::ToClient(t, b) => Some((false, *t, sent_id(*t, b)?, b.as_slice())),
@@ -486,7 +487,7 @@ impl Sequence {
         id: u64,
         b: &[u8],
     ) -> Result<(), &'static str> {
-        use crate::file_relay::{FILE_CANCEL, FILE_DONE, FILE_OFFER};
+        use crate::message_type::{FILE_CANCEL, FILE_DONE};
         let refuse = |bad: bool, why| if bad { Err(why) } else { Ok(()) };
         let size = || FileOffer::decode(b).map(|o| o.size).map_err(|_| UNDECODED);
         match (to_agent, ty) {
@@ -531,7 +532,6 @@ impl Sequence {
 
     /// The cancels of one op for `id`, `n` to the client and to the agent.
     fn cancel(&mut self, origin: Origin, id: u64, n: (u32, u32)) -> Result<(), &'static str> {
-        use crate::file_relay::FILE_OFFER;
         let upload = self.upload.as_ref().is_some_and(|f| f.id == id);
         let transfer = upload || self.download.as_ref().is_some_and(|f| f.id == id);
         let live = self.offers.contains_key(&id);
@@ -581,7 +581,7 @@ fn relay_ops(data: &[u8]) -> Vec<Action> {
         };
         data = &rest[len + 1..];
         let upload = ty.is_multiple_of(2);
-        let ty = 0x0500 + u16::from(*ty % 6);
+        let ty = FILE_OFFER + u16::from(*ty % 6);
         let origin = match op % 7 {
             0 => Origin::Client(ty),
             1 | 2 => Origin::Agent(ty),

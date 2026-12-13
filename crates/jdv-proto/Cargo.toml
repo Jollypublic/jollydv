@@ -1,6 +1,6 @@
 [package]
 name = "jdv-proto"
-description = "Wire protocol (versioned), shared by server and tests"
+description = "JollyDV's wire protocol and local channel: the message header, the type registry and the bodies"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
