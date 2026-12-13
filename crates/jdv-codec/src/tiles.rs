@@ -2,7 +2,8 @@
 //! of each tile. Thresholds are compiled-in defaults.
 
 /// Tile edge length in pixels.
-pub const TILE: u32 = 64;
+pub const TILE_EDGE_PX: u32 = 64;
+pub use TILE_EDGE_PX as TILE;
 /// A tile with at most this many distinct colours is flat or text.
 pub const FLAT_MAX_COLOURS: usize = 16;
 /// A tile with more distinct colours than this is photographic.
@@ -14,11 +15,22 @@ pub const EDGE_PERCENT: usize = 20;
 
 /// A pixel rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rect {
+pub struct PixelRect {
     pub x: u32,
     pub y: u32,
     pub w: u32,
     pub h: u32,
+}
+pub use PixelRect as Rect;
+
+impl PixelRect {
+    /// Whether the two rectangles share at least one pixel; touching edges do not.
+    pub fn intersects(&self, other: &PixelRect) -> bool {
+        self.x < other.x + other.w
+            && other.x < self.x + self.w
+            && self.y < other.y + other.h
+            && other.y < self.y + self.h
+    }
 }
 
 /// Tile class.
@@ -37,9 +49,9 @@ impl TileClass {
 
 /// The distinct tiles (clipped to the frame) touched by the damage rectangles,
 /// in row-major order. Each tile rect is at most 64×64.
-pub fn tiles_for_damage(damage: &[Rect], width: u32, height: u32) -> Vec<Rect> {
-    let cols = width.div_ceil(TILE) as usize;
-    let rows = height.div_ceil(TILE) as usize;
+pub fn tiles_for_damage(damage: &[PixelRect], width: u32, height: u32) -> Vec<PixelRect> {
+    let cols = width.div_ceil(TILE_EDGE_PX) as usize;
+    let rows = height.div_ceil(TILE_EDGE_PX) as usize;
     let mut hit = vec![false; cols * rows];
     for r in damage {
         if r.w == 0 || r.h == 0 || r.x >= width || r.y >= height {
@@ -47,8 +59,8 @@ pub fn tiles_for_damage(damage: &[Rect], width: u32, height: u32) -> Vec<Rect> {
         }
         let x1 = r.x.saturating_add(r.w).min(width);
         let y1 = r.y.saturating_add(r.h).min(height);
-        for ty in (r.y / TILE)..y1.div_ceil(TILE) {
-            for tx in (r.x / TILE)..x1.div_ceil(TILE) {
+        for ty in (r.y / TILE_EDGE_PX)..y1.div_ceil(TILE_EDGE_PX) {
+            for tx in (r.x / TILE_EDGE_PX)..x1.div_ceil(TILE_EDGE_PX) {
                 hit[ty as usize * cols + tx as usize] = true;
             }
         }
@@ -57,11 +69,11 @@ pub fn tiles_for_damage(damage: &[Rect], width: u32, height: u32) -> Vec<Rect> {
     for (i, h) in hit.iter().enumerate() {
         if *h {
             let (tx, ty) = ((i % cols) as u32, (i / cols) as u32);
-            out.push(Rect {
-                x: tx * TILE,
-                y: ty * TILE,
-                w: TILE.min(width - tx * TILE),
-                h: TILE.min(height - ty * TILE),
+            out.push(PixelRect {
+                x: tx * TILE_EDGE_PX,
+                y: ty * TILE_EDGE_PX,
+                w: TILE_EDGE_PX.min(width - tx * TILE_EDGE_PX),
+                h: TILE_EDGE_PX.min(height - ty * TILE_EDGE_PX),
             });
         }
     }
@@ -69,7 +81,7 @@ pub fn tiles_for_damage(damage: &[Rect], width: u32, height: u32) -> Vec<Rect> {
 }
 
 /// Classify one tile of a BGRA frame (`stride` in bytes). The tile must lie inside `frame`.
-pub fn classify(frame: &[u8], stride: usize, t: Rect) -> TileClass {
+pub fn classify(frame: &[u8], stride: usize, t: PixelRect) -> TileClass {
     let (w, h) = (t.w as usize, t.h as usize);
     let px = |x: usize, y: usize| -> [u8; 4] {
         let o = (t.y as usize + y) * stride + (t.x as usize + x) * 4;
@@ -129,8 +141,8 @@ pub fn classify_damage(
     stride: usize,
     width: u32,
     height: u32,
-    damage: &[Rect],
-) -> Vec<(Rect, TileClass)> {
+    damage: &[PixelRect],
+) -> Vec<(PixelRect, TileClass)> {
     tiles_for_damage(damage, width, height)
         .into_iter()
         .map(|t| (t, classify(frame, stride, t)))
@@ -140,8 +152,9 @@ pub fn classify_damage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
-    const FULL: Rect = Rect {
+    const FULL: PixelRect = PixelRect {
         x: 0,
         y: 0,
         w: 64,
@@ -159,9 +172,45 @@ mod tests {
         v
     }
 
+    /// The agent's tile router's overlap test before `PixelRect::intersects` took its place, copied as it was.
+    fn overlaps(a: &PixelRect, b: &PixelRect) -> bool {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+
+    /// Small coordinates, so that touching and overlapping edges come up often.
+    fn any_rect() -> impl Strategy<Value = PixelRect> {
+        (0u32..96, 0u32..96, 0u32..48, 0u32..48).prop_map(|(x, y, w, h)| PixelRect { x, y, w, h })
+    }
+
+    proptest! {
+        #[test]
+        fn intersects_answers_as_the_old_overlap_test(a in any_rect(), b in any_rect()) {
+            prop_assert_eq!(a.intersects(&b), overlaps(&a, &b));
+        }
+    }
+
+    #[test]
+    fn touching_edges_do_not_intersect() {
+        let a = PixelRect {
+            x: 0,
+            y: 0,
+            w: 64,
+            h: 64,
+        };
+        assert!(!a.intersects(&PixelRect { x: 64, ..a }));
+        assert!(!a.intersects(&PixelRect { y: 64, ..a }));
+        assert!(a.intersects(&PixelRect {
+            x: 63,
+            y: 63,
+            w: 1,
+            h: 1
+        }));
+        assert!(!a.intersects(&PixelRect { w: 0, ..a }));
+    }
+
     #[test]
     fn grid_covers_and_clips_damage() {
-        let d = [Rect {
+        let d = [PixelRect {
             x: 60,
             y: 60,
             w: 10,
@@ -171,7 +220,7 @@ mod tests {
         assert_eq!(t.len(), 4);
         assert_eq!(
             t[3],
-            Rect {
+            PixelRect {
                 x: 64,
                 y: 64,
                 w: 36,
@@ -180,19 +229,19 @@ mod tests {
         );
         // overlapping rects do not duplicate tiles; out-of-frame ignored
         let d = [
-            Rect {
+            PixelRect {
                 x: 0,
                 y: 0,
                 w: 10,
                 h: 10,
             },
-            Rect {
+            PixelRect {
                 x: 5,
                 y: 5,
                 w: 10,
                 h: 10,
             },
-            Rect {
+            PixelRect {
                 x: 500,
                 y: 0,
                 w: 5,
@@ -265,13 +314,13 @@ mod tests {
     }
 
     /// A noisy 1080p frame (a worst-ish case) and one damage rectangle covering it.
-    fn noisy_1080p() -> (Vec<u8>, [Rect; 1]) {
+    fn noisy_1080p() -> (Vec<u8>, [PixelRect; 1]) {
         let (w, h) = (1920usize, 1080usize);
         let mut frame = vec![0u8; w * h * 4];
         for (i, b) in frame.iter_mut().enumerate() {
             *b = (i.wrapping_mul(2654435761) >> 13) as u8;
         }
-        let damage = [Rect {
+        let damage = [PixelRect {
             x: 0,
             y: 0,
             w: w as u32,

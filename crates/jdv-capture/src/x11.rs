@@ -12,7 +12,7 @@ use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
 use x11rb::rust_connection::RustConnection;
 
-pub use crate::{Frame, Rect};
+pub use crate::{CapturedFrame, DamageRect, Frame, Rect};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -24,7 +24,7 @@ trait DamageConn {
     fn destroy(&self, id: damage::Damage) -> Result<()>;
     fn subtract(&self, id: damage::Damage) -> Result<()>;
     /// Drain queued events, returning the rectangles reported for damage object `id`.
-    fn poll_rects(&self, id: damage::Damage) -> Result<Vec<Rect>>;
+    fn poll_rects(&self, id: damage::Damage) -> Result<Vec<DamageRect>>;
 }
 
 impl DamageConn for RustConnection {
@@ -47,13 +47,13 @@ impl DamageConn for RustConnection {
         self.damage_subtract(id, x11rb::NONE, x11rb::NONE)?;
         Ok(())
     }
-    fn poll_rects(&self, id: damage::Damage) -> Result<Vec<Rect>> {
+    fn poll_rects(&self, id: damage::Damage) -> Result<Vec<DamageRect>> {
         let mut out = Vec::new();
         while let Some(ev) = self.poll_for_event()? {
             if let Event::DamageNotify(d) = ev
                 && d.damage == id
             {
-                out.push(Rect {
+                out.push(DamageRect {
                     x: d.area.x.max(0) as u16,
                     y: d.area.y.max(0) as u16,
                     w: d.area.width,
@@ -69,14 +69,14 @@ impl DamageConn for RustConnection {
 struct DamageTracker {
     id: Option<damage::Damage>,
     root: u32,
-    full: Rect,
+    full: DamageRect,
     force_full: bool,
     /// Rectangles read by `wait_damage` and not yet handed out by `take`.
-    kept: Vec<Rect>,
+    kept: Vec<DamageRect>,
 }
 
 impl DamageTracker {
-    fn start(conn: &impl DamageConn, root: u32, full: Rect) -> Result<Self> {
+    fn start(conn: &impl DamageConn, root: u32, full: DamageRect) -> Result<Self> {
         let mut t = Self {
             id: None,
             root,
@@ -120,7 +120,7 @@ impl DamageTracker {
 
     /// Damage since the last call: the whole screen once after start or resume, and while
     /// paused, when no events are read.
-    fn take(&mut self, conn: &impl DamageConn) -> Result<Vec<Rect>> {
+    fn take(&mut self, conn: &impl DamageConn) -> Result<Vec<DamageRect>> {
         let Some(id) = self.id else {
             return Ok(vec![self.full]);
         };
@@ -231,7 +231,7 @@ impl X11Capture {
             return Err(e);
         }
 
-        let full = Rect {
+        let full = DamageRect {
             x: 0,
             y: 0,
             w: width,
@@ -303,7 +303,7 @@ impl X11Capture {
 
     /// Grab the screen now. Does not block waiting for changes; `damage` lists what changed since
     /// the previous call (clipped to the screen, possibly overlapping).
-    pub fn capture(&mut self) -> Result<Frame> {
+    pub fn capture(&mut self) -> Result<CapturedFrame> {
         let damage = self.damage.take(&self.conn)?;
         self.conn
             .shm_get_image(
@@ -326,7 +326,7 @@ impl X11Capture {
             .0
             .iter_mut()
             .for_each(|p| p[3] = 255);
-        Ok(Frame {
+        Ok(CapturedFrame {
             width: self.width,
             height: self.height,
             bgra,

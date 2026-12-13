@@ -1,7 +1,7 @@
 //! Lossless tile encoder (zstd over raw BGRA, protocol §5 encoding 1) and the idle-refinement
 //! scheduler.
 
-use crate::tiles::Rect;
+use crate::tiles::PixelRect;
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind};
 use std::time::Duration;
@@ -59,18 +59,18 @@ impl RefineScheduler {
     }
 
     /// Record that these tiles changed at `now` (also used to re-queue a dropped tile).
-    pub fn changed(&mut self, now: Duration, tiles: &[Rect]) {
+    pub fn changed(&mut self, now: Duration, tiles: &[PixelRect]) {
         for t in tiles {
             self.last_change.insert((t.x, t.y, t.w, t.h), now);
         }
     }
 
     /// Tiles whose last change is at least 500 ms old. Each is returned once, then forgotten.
-    pub fn due(&mut self, now: Duration) -> Vec<Rect> {
+    pub fn due(&mut self, now: Duration) -> Vec<PixelRect> {
         let mut out = Vec::new();
         self.last_change.retain(|&(x, y, w, h), &mut at| {
             if now.saturating_sub(at) >= REFINE_AFTER {
-                out.push(Rect { x, y, w, h });
+                out.push(PixelRect { x, y, w, h });
                 false
             } else {
                 true
@@ -85,8 +85,8 @@ impl RefineScheduler {
 mod tests {
     use super::*;
 
-    fn r(x: u32) -> Rect {
-        Rect {
+    fn r(x: u32) -> PixelRect {
+        PixelRect {
             x,
             y: 0,
             w: 64,
