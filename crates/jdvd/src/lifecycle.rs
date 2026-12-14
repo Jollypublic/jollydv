@@ -288,7 +288,8 @@ pub(crate) async fn flush(ch: &tokio::sync::Mutex<AgentChannel>) {
 pub(crate) const TICK: Duration = Duration::from_secs(1);
 /// How long an ended session's channel is kept for its `shutdown` (the kill deadline, §1).
 const FLUSH: Duration = Duration::from_secs(5);
-/// How long an attach waits after an agent EOF for the platform's end.
+/// How long an attach waits after an agent EOF for the platform's end. The Linux session worker's own
+/// wait after the agent's exit (`AGENT_WAIT`, 1 s) must end well inside it.
 const EOF_WAIT: Duration = Duration::from_secs(2);
 
 /// Session `id`'s watcher (spec/local-channel.md §1–§2), started when the create registers

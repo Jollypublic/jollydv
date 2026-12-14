@@ -14,7 +14,7 @@ fn main() {} // Linux only
 mod linux {
     use jdv_platform_linux::pam_session::{PamError, PamSession};
     use jdv_platform_linux::session::{LaunchSpec, Login, Session};
-    use jdv_platform_linux::session_worker::{Action, Child, Event, GRACE, Machine};
+    use jdv_platform_linux::session_worker::{Action, Child, Event, Machine};
     use jdv_platform_linux::{logind, session_worker_args as checks, spawn::SpawnSpec};
     use std::ffi::{c_int, c_short, c_ulong};
     use std::fmt::Display;
@@ -122,7 +122,7 @@ mod linux {
             for a in self.m.on(e) {
                 match a {
                     Action::Write(line) => warn(id, "status", writeln!(self.status, "{line}")),
-                    Action::StartGrace => self.grace = Some(Instant::now() + GRACE),
+                    Action::StartGrace(d) => self.grace = Some(Instant::now() + d),
                     // Drop kills and reaps the agent, the desktop and Xorg; with no cgroup nothing else can fail.
                     Action::Stop => drop(self.session.take()),
                     Action::ClosePam => {
@@ -193,7 +193,7 @@ mod linux {
             Err(e) => return st.fail("launch", e, Event::LaunchFailed),
         };
         st.session = Some(s);
-        // The signalfd first, so a signal and a child's exit in one round give `signal`.
+        // The signalfd first, so a signal and a child's exit in one round give `signal`; fd 0 is read last.
         let p = &pids;
         let raw: [&dyn AsRawFd; 5] = [&signals, &control, &p.xorg, &p.desktop, &p.agent];
         let mut fds = raw.map(|f| PollFd(f.as_raw_fd(), 1, 0)); // POLLIN
@@ -212,17 +212,21 @@ mod linux {
             while ready[0] && signals.read(&mut buf).is_ok_and(|n| n > 0) {
                 events.push(Event::Signal);
             }
-            // Nothing is ever written to fd 0: EOF, or a read error, is the end.
-            if ready[1] && !matches!(control.read(&mut buf), Ok(1..)) {
-                fds[1].0 = -1;
-                events.push(Event::ControlEof);
-            }
             for (i, child) in [(2, Child::Xorg), (3, Child::Desktop), (4, Child::Agent)] {
                 if ready[i] {
                     fds[i].0 = -1; // an exited child's pidfd stays readable
                     events.push(Event::Exited(child));
                 }
             }
+            // Nothing is ever written to fd 0: EOF, or a read error, is the end. After the pidfds, as jdvd closes fd 0
+            // when it sees the agent's EOF: the agent's exit in the same round starts the agent's wait.
+            if ready[1] && !matches!(control.read(&mut buf), Ok(1..)) {
+                fds[1].0 = -1;
+                events.push(Event::ControlEof);
+            }
+            // Checked before the round's events are fed: if the agent's wait runs out in the round the desktop
+            // exits in, the desktop's grace that starts then ends at once, which is harmless, as the agent's
+            // channel is already closed.
             if st.grace.is_some_and(|end| Instant::now() >= end) {
                 events.push(Event::GraceOver);
             }
