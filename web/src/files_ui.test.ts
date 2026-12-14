@@ -104,8 +104,8 @@ test("each reason has its fixed string, and the stored name is shown", () => {
   assert.equal(outcomeText({ id: 1, bytes: 5, state: "done", name: "a (1).txt" }), "saved as a (1).txt");
 });
 
-test("quota with retry_s reads minutes rounded up; space_floor has its own words", () => {
-  const q = (retry_s?: number) => outcomeText({ id: 1, bytes: 0, state: "failed", reason: "quota", retry_s });
+test("quota with retry_after_s reads minutes rounded up; space_floor has its own words", () => {
+  const q = (retry_after_s?: number) => outcomeText({ id: 1, bytes: 0, state: "failed", reason: "quota", retry_after_s });
   assert.equal(q(754), "refused: hourly limit reached, try again in 13 min");
   assert.equal(q(1), "refused: hourly limit reached, try again in 1 min");
   assert.equal(q(3600), "refused: hourly limit reached, try again in 60 min");

@@ -21,7 +21,7 @@ fn auth_ok() -> AuthOk {
     AuthOk {
         user: "alice".into(),
         role: Role::Owner,
-        expires_ms: 3_600_000,
+        expires_in_ms: 3_600_000,
     }
 }
 

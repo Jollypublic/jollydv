@@ -83,7 +83,7 @@ pub struct AuthOk {
     /// Granted role.
     pub role: Role,
     /// Relative expiry in milliseconds.
-    pub expires_ms: u64,
+    pub expires_in_ms: u64,
 }
 impl Control for AuthOk {}
 

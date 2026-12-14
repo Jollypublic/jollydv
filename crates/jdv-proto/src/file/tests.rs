@@ -8,7 +8,7 @@ fn retry_of(b: &[u8]) -> Option<u64> {
         panic!("not a map")
     };
     m.into_iter()
-        .find(|(k, _)| k.as_text() == Some("retry_s"))
+        .find(|(k, _)| k.as_text() == Some("retry_after_s"))
         .map(|(_, v)| u64::try_from(v.as_integer().unwrap()).unwrap())
 }
 

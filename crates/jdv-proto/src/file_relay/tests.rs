@@ -683,8 +683,8 @@ fn agent_gets(id: u64, r: &str) -> Action {
 }
 
 /// jdvd's `quota` cancel to the client, with its retry time.
-fn client_quota(id: u64, retry_s: u64) -> Action {
-    Action::ToClient(FILE_CANCEL, quota_cancel(id, retry_s))
+fn client_quota(id: u64, retry_after_s: u64) -> Action {
+    Action::ToClient(FILE_CANCEL, quota_cancel(id, retry_after_s))
 }
 
 fn record(a: &Action) -> &Record {
@@ -1378,7 +1378,7 @@ fn fold(n: u64) -> Action {
 /// A client offer `o` refused `reason`: the cancel (a `quota` one with its retry time) and a Record
 /// when `recorded`, else the cancel alone, past a last "reached" line, which is skipped.
 fn refused_at(r: &mut FileRelay, o: &FileOffer, reason: &str, now: Instant, recorded: bool) {
-    let retry_s = r.quota.retry_s(now, o.size);
+    let retry_after_s = r.quota.retry_after_s(now, o.size);
     let mut out = cl(r, FILE_OFFER, o, now);
     if out
         .last()
@@ -1387,7 +1387,7 @@ fn refused_at(r: &mut FileRelay, o: &FileOffer, reason: &str, now: Instant, reco
         out.pop();
     }
     if reason == QUOTA {
-        assert_eq!(out[0], client_quota(o.id, retry_s));
+        assert_eq!(out[0], client_quota(o.id, retry_after_s));
     } else {
         assert_eq!(out[0], client_gets(o.id, reason));
     }
@@ -1568,15 +1568,15 @@ fn relay_full_quota_refuses_a_valid_offer_with_nothing_to_the_agent() {
 }
 
 /// The "reached" line of session `s1`, user `alice`, full by count at the default limits.
-fn reached(held_bytes: u64, retry_s: u64) -> Action {
+fn reached(held_bytes: u64, retry_after_s: u64) -> Action {
     Action::Summary(format!(
         "file quota session=s1 user=\"alice\" reached held=1000 held_bytes={held_bytes} \
-         limit=1000 limit_bytes=17179869184 retry_s={retry_s}"
+         limit=1000 limit_bytes=17179869184 retry_after_s={retry_after_s}"
     ))
 }
 
 #[test]
-fn relay_offer_ten_minutes_into_a_full_quota_gets_retry_s_and_one_reached_line() {
+fn relay_offer_ten_minutes_into_a_full_quota_gets_retry_after_s_and_one_reached_line() {
     // Full at t0, so the first entry leaves at t0 + 3600 s.
     let t0 = Instant::now();
     let mut r = quota_relay(QUOTA_TRANSFERS, 0, t0);
@@ -1601,7 +1601,7 @@ fn relay_reached_line_escapes_the_user_as_the_record_does() {
     assert!(record(&out[1]).to_string().contains(user));
     let line = format!(
         "file quota session=s1 {user} reached held=1000 held_bytes=1000 limit=1000 \
-         limit_bytes=17179869184 retry_s=3600"
+         limit_bytes=17179869184 retry_after_s=3600"
     );
     assert_eq!(out[2..], [Action::Summary(line)]);
 }
@@ -1628,7 +1628,7 @@ fn relay_30_quota_refusals_in_a_minute_give_one_reached_line_beside_the_fold() {
 }
 
 #[test]
-fn relay_refused_accept_carries_retry_s_to_the_client_only() {
+fn relay_refused_accept_carries_retry_after_s_to_the_client_only() {
     let t0 = Instant::now();
     let mut r = quota_relay(QUOTA_TRANSFERS, 0, t0);
     offered(&mut r, DL, at(t0, 600));
@@ -1655,13 +1655,13 @@ fn relay_quota_of_3_transfers_refuses_the_4th_valid_offer() {
     assert_eq!(out[0], client_quota(7, 3591));
     assert!(!out.iter().any(|a| matches!(a, Action::ToAgent(..))));
     let line = "file quota session=s1 user=\"alice\" reached held=3 held_bytes=3 limit=3 \
-                limit_bytes=2147483648 retry_s=3591";
+                limit_bytes=2147483648 retry_after_s=3591";
     assert_eq!(out[2..], [Action::Summary(line.into())]);
 }
 
 #[test]
-fn relay_agents_cancel_with_retry_s_reaches_the_client_without_it() {
-    // No peer's `retry_s` is forwarded; re-encoding drops it.
+fn relay_agents_cancel_with_retry_after_s_reaches_the_client_without_it() {
+    // No peer's `retry_after_s` is forwarded; re-encoding drops it.
     let t0 = Instant::now();
     let mut r = relay();
     cl(&mut r, FILE_OFFER, &offer(ID, "a.txt", 1), t0);

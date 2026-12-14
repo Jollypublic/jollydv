@@ -1,7 +1,7 @@
 {
-  "cbor_b64": "o2R1c2VyZWFsaWNlZHJvbGVlb3duZXJqZXhwaXJlc19tcxoANu6A",
+  "cbor_b64": "o2R1c2VyZWFsaWNlZHJvbGVlb3duZXJtZXhwaXJlc19pbl9tcxoANu6A",
   "value": {
-    "expires_ms": 3600000,
+    "expires_in_ms": 3600000,
     "role": "owner",
     "user": "alice"
   }

@@ -206,7 +206,7 @@ pub async fn authenticate<C: Client>(
     let body = AuthOk {
         user,
         role: Role::Owner,
-        expires_ms: EXPIRES_MS,
+        expires_in_ms: EXPIRES_MS,
     }
     .encode();
     if ws.send(control(message_type::AUTH_OK, &body)).is_err() {
@@ -368,7 +368,7 @@ mod tests {
             AuthOk {
                 user: "alice".into(),
                 role: Role::Owner,
-                expires_ms: EXPIRES_MS
+                expires_in_ms: EXPIRES_MS
             }
         );
     }

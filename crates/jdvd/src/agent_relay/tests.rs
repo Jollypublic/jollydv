@@ -2663,7 +2663,7 @@ fn hold(ch: &mut AgentChannel, n: usize) {
 
 /// One attach: the client's valid offer `id` gets `file_cancel` `quota`; the agent hears nothing.
 /// The cancel is read by its id and reason, not its bytes, which may carry more (a
-/// `retry_s`).
+/// `retry_after_s`).
 async fn refused_quota(ch: &mut AgentChannel, agent: &mut DuplexStream, id: u64) {
     let (mut server, mut client) = authed_pair().await;
     during(ch, &mut server, async {
@@ -3080,7 +3080,7 @@ async fn the_configured_quota_holds_across_attaches_over_both_session_types() {
             csend(&client, FILE_OFFER, &fo(id, "report.txt", 1).encode());
             let (ty, body) = to_client(&mut client).await.expect("a file_cancel");
             assert_eq!(ty, FILE_CANCEL);
-            // jdvd's own quota cancel for `id`, its `retry_s` in range.
+            // jdvd's own quota cancel for `id`, its `retry_after_s` in range.
             let ok = (1..=3600).any(|r| body == quota_cancel(id, r));
             assert!(ok, "{id}: {body:?}");
         }

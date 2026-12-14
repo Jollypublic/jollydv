@@ -150,7 +150,11 @@ async fn token_in_body_after_padding_then_30_a_minute_per_source() {
         assert!(t.elapsed() >= PAD && !res.headers().contains_key("set-cookie"));
         let body = String::from_utf8(res.into_body()).unwrap();
         let token = body.strip_prefix(r#"{"token":""#).unwrap();
-        assert_eq!(token.find(r#"","expires_ms":1800000}"#), Some(43), "{body}");
+        assert_eq!(
+            token.find(r#"","expires_in_ms":1800000}"#),
+            Some(43),
+            "{body}"
+        );
     }
     let res = login(&r, "alice", "pw", 1).await;
     assert_eq!(res.status(), 429);

@@ -50,7 +50,7 @@ export const encodeCancel = (c: { id: number; reason: string }) => msg(MESSAGE_T
 /** A file the server offers for download. */
 export interface Offer { id: number; name: string; size: number }
 /** A transfer as the test hook reports it. */
-export interface TransferState { id: number; bytes: number; state: string; reason?: string; name?: string; retry_s?: number; dir?: "up" | "down" }
+export interface TransferState { id: number; bytes: number; state: string; reason?: string; name?: string; retry_after_s?: number; dir?: "up" | "down" }
 
 /** Chunk size, window past the last ack (§4.4) and the part-Blob size (the chunk buffers' cap). */
 export const CHUNK = 32768;
@@ -240,18 +240,18 @@ export function createFiles(opts: FilesOptions = {}) {
 
   const onCancel = (b: Record<string, unknown>) => {
     const reason = typeof b.reason === "string" && REASONS.has(b.reason) ? b.reason : "cancelled";
-    const r = b.retry_s;
+    const r = b.retry_after_s;
     const retry = reason === "quota" && typeof r === "number" && Number.isInteger(r) && r >= 1 && r <= 3600 ? r : undefined;
     if (up && b.id === up.t.id) {
       const t = up.t;
       failUpload(up, reason, false);
-      if (retry !== undefined) t.retry_s = retry;
+      if (retry !== undefined) t.retry_after_s = retry;
       return;
     }
     const d = [active, ...queue].find((x) => x?.offer.id === b.id);
     if (d) {
       end(d, reason, false);
-      if (retry !== undefined) d.t.retry_s = retry;
+      if (retry !== undefined) d.t.retry_after_s = retry;
     } else offers = offers.filter((o) => o.id !== b.id);
   };
 

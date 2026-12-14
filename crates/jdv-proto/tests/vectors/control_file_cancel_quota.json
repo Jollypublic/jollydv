@@ -1,8 +1,8 @@
 {
-  "cbor_b64": "o2JpZANmcmVhc29uZXF1b3RhZ3JldHJ5X3MZAvI=",
+  "cbor_b64": "o2JpZANmcmVhc29uZXF1b3RhbXJldHJ5X2FmdGVyX3MZAvI=",
   "value": {
     "id": 3,
     "reason": "quota",
-    "retry_s": 754
+    "retry_after_s": 754
   }
 }

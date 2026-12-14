@@ -64,7 +64,7 @@ class Ws {
   /** Drives the session to `active`: auth, welcome with `codec` (and `more`), layout. */
   up(codec = "vp9", more: { [k: string]: Value } = {}) {
     this.onopen!();
-    this.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
+    this.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
     this.cbor(T.welcome, { protocol_version: 2, codecs: [codec], default_codec: codec, extensions: {}, ...more });
     this.cbor(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   }
@@ -119,7 +119,7 @@ class FakeWt {
   async up() {
     this.open();
     await flush();
-    this.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
+    this.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
     this.cbor(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
     this.cbor(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
     await flush();
@@ -415,7 +415,7 @@ test("a Sign out with bytes buffered also revokes on one new socket, and shows S
   assert.deepEqual([r.sockets[0].sent.at(-1), r.sockets.length, r.reloads()], [T.bye, 2, 0]);
   const ws = r.sockets[1];
   ws.onopen!();
-  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
+  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
   await flush();
   assert.equal(r.reloads(), 1);
 });
@@ -437,7 +437,7 @@ test("signing out while a reconnect is pending stops it and revokes on one new s
   const r = await pending(t);
   const ws = r.sockets[1];
   ws.onopen!();
-  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
+  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
   assert.deepEqual([ws.sent, ws.closed], [[1, T.bye], true]); // auth, then bye logout: no hello
   await flush();
   assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["logout", 1]);
@@ -488,7 +488,7 @@ test("a Sign out clicked while a reconnect attempt is connecting stops it and re
   assert.equal(r.sockets.length, 3); // one new socket for the revoke
   const ws = r.sockets[2];
   ws.onopen!();
-  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
+  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
   assert.deepEqual([ws.sent, ws.closed], [[1, T.bye], true]);
   await flush();
   assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["logout", 1]);

@@ -38,7 +38,7 @@ const listed =(lines: string[]) => lines.filter((l) => !l.startsWith("credential
 
 // file-quota needs a jdvd started with `--file-quota-transfers 3`, so only
 // `--only file-quota` runs it. The fake's Files hook stores the first $FAKE_PW_QUOTA (3) uploads and refuses the
-// rest `quota` with `retry_s` $FAKE_PW_RETRY_S (3600), each row reading its outcome as the page's does.
+// rest `quota` with `retry_after_s` $FAKE_PW_RETRY_S (3600), each row reading its outcome as the page's does.
 test("--dry-run lists file-quota apart, never among the suite's tests", () => {
   const r = suite(["--dry-run"]);
   assert.equal(r.status, 0, r.stderr);
@@ -68,7 +68,7 @@ test("--only file-quota starts only it, in Chrome, and passes when the fourth up
   up.forEach((u, i) => assert.match(u, new RegExp(`^jdv-quota-\\d+-${i + 1}\\.bin 1024$`)));
 });
 
-test("file-quota passes with retry_s 3540 (59 min)", () => {
+test("file-quota passes with retry_after_s 3540 (59 min)", () => {
   const r = suite(["--only", "file-quota"], { FAKE_PW_RETRY_S: "3540" });
   assert.deepEqual(r.lines, ["PASS file-quota chrome"]);
 });
@@ -76,7 +76,7 @@ test("file-quota passes with retry_s 3540 (59 min)", () => {
 test("file-quota fails when the retry time is under 59 min", () => {
   const r = suite(["--only", "file-quota"], { FAKE_PW_RETRY_S: "3539" });
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.lines[0], /^FAIL file-quota chrome: .*retry_s 3539/);
+  assert.match(r.lines[0], /^FAIL file-quota chrome: .*retry_after_s 3539/);
 });
 
 test("file-quota fails when the fourth upload is stored", () => {

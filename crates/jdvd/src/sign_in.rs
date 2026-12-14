@@ -388,7 +388,7 @@ pub(crate) fn token_reply(t: &[u8; 32]) -> Resp {
     // The token's copies are zeroized; the body, built in one allocation so that no grown
     // copy is freed unzeroed, is zeroized by server.rs's `Wiped` once hyper lets go of it.
     let token = Zeroizing::new(BASE64URL_NOPAD.encode(&t[..]));
-    let tail = format!("\",\"expires_ms\":{EXPIRES_MS}}}");
+    let tail = format!("\",\"expires_in_ms\":{EXPIRES_MS}}}");
     let head = b"{\"token\":\"";
     let mut body = Vec::with_capacity(head.len() + token.len() + tail.len());
     body.extend_from_slice(head);

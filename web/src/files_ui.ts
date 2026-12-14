@@ -57,7 +57,7 @@ export const formatSize = (n: number) =>
 export function outcomeText(t: TransferState): string {
   if (t.state === "failed") {
     const w = reasonText(t.reason);
-    return t.reason === "quota" && t.retry_s !== undefined ? `${w}, try again in ${Math.ceil(t.retry_s / 60)} min` : w;
+    return t.reason === "quota" && t.retry_after_s !== undefined ? `${w}, try again in ${Math.ceil(t.retry_after_s / 60)} min` : w;
   }
   if (t.state === "done") return t.name ? `${t.dir === "up" ? "stored" : "saved"} as ${t.name}` : "done";
   if (t.state === "finishing") return "finishing";

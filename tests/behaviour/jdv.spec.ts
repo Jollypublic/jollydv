@@ -444,7 +444,7 @@ async function run(name: Name, browserName: string, pw: typeof import("playwrigh
   } else if (name === "file-quota") {
     // jdvd runs with `--file-quota-transfers 3`.
     const { browser, page } = await open(pw, kind, c);
-    type T = { name?: string; state: string; reason?: string; retry_s?: number };
+    type T = { name?: string; state: string; reason?: string; retry_after_s?: number };
     type Seen = { files: { transfers: T[] } | null; rows: string[] };
     const look = () => page.evaluate((): Seen => ({
       files: (window as unknown as { __jdvFiles?: Seen["files"] }).__jdvFiles ?? null,
@@ -476,8 +476,8 @@ async function run(name: Name, browserName: string, pw: typeof import("playwrigh
           continue;
         }
         if (t.state !== "failed" || t.reason !== "quota") throw new Error(`file-quota: ${file} ${outcome(t)}, wanted failed quota`);
-        const r = t.retry_s;
-        if (!Number.isInteger(r) || r! < 3540 || r! > 3600) throw new Error(`file-quota: retry_s ${r}, wanted 3540 to 3600`);
+        const r = t.retry_after_s;
+        if (!Number.isInteger(r) || r! < 3540 || r! > 3600) throw new Error(`file-quota: retry_after_s ${r}, wanted 3540 to 3600`);
         const row = rows.find((x) => x.startsWith(`${file}: `)) ?? "";
         if (!/refused: hourly limit reached, try again in (59|60) min/.test(row)) {
           throw new Error(`file-quota: the row reads "${row}"`);
