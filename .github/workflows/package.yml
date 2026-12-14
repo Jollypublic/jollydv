@@ -11,6 +11,7 @@ on:
       - "crates/jdv-platform-linux/deb/**"
       - "crates/jdv-platform-linux/data/**"
       - ".github/workflows/package.yml"
+      - ".github/actions/**" # the composite actions it runs
   push:
     branches: [develop, main]
     paths:
@@ -19,6 +20,7 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - ".github/workflows/package.yml"
+      - ".github/actions/**"
   workflow_dispatch:
 
 # One run per PR commit: a new commit on a PR cancels that PR's older run, as in ci.yml (only the head commit's runs
@@ -103,10 +105,12 @@ jobs:
           echo "::notice::the upgrade test from a release starts from $tag"
           echo "present=true" >> "$GITHUB_OUTPUT"
       - name: Build dependencies (as ci.yml) and lintian
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libvpx-dev libclang-dev pkg-config lintian libpulse-dev cmake
+        uses: ./.github/actions/build-dependencies
+        with:
+          extra-packages: lintian
       # the pinned toolchain, as ci.yml's
-      - name: Run dtolnay/rust-toolchain@1.99.1
-        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      - name: pinned toolchain
+        uses: ./.github/actions/pinned-toolchain
       # As ci.yml's: only a push to main saves; a pull request restores and never saves; keyed on the toolchain and
       # Cargo.lock by rust-cache, under an ISO-week prefix so a new week starts cold.
       - name: cache week (ISO)
