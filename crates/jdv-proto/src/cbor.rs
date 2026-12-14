@@ -15,8 +15,6 @@ pub const MAX_DEPTH: usize = 4;
 pub const MAX_ITEMS: usize = 256;
 /// Maximum text string length in bytes.
 pub const MAX_TEXT_BYTES: usize = 4096;
-// The old name, kept for its users.
-pub use self::MAX_TEXT_BYTES as MAX_TEXT;
 
 /// Why a body was rejected by the profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

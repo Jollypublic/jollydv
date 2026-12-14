@@ -78,14 +78,14 @@ impl Locker for FakeLocker {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32Locker, Win32Locker as Win32};
+pub use win32::Win32Locker;
 
 #[cfg(windows)]
 mod win32 {
     use windows::Win32::System::Shutdown::LockWorkStation;
 
     use super::{Locker, reply};
-    use crate::datadir;
+    use crate::data_dir;
 
     /// The seam as the Win32 call [`LockWorkStation`].
     ///
@@ -97,7 +97,7 @@ mod win32 {
         fn request(&self) -> (bool, u32) {
             // SAFETY: the call takes no argument; on a zero return the binding reads GetLastError at once.
             let called = unsafe { LockWorkStation() };
-            reply(called.map_err(|e| datadir::code(&e)))
+            reply(called.map_err(|e| data_dir::code(&e)))
         }
     }
 }

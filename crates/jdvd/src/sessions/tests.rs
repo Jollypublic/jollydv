@@ -3,7 +3,10 @@
 use super::SelectError as E;
 use super::*;
 use crate::agent_relay::tests::{msg as agent_msg, report};
-use jdv_proto::local_channel::{Ready, message_type::READY};
+use jdv_proto::local_channel::{
+    Ready,
+    message_type::{PAUSE, READY, SHUTDOWN},
+};
 use jdv_proto::media::Codec;
 use jdv_transport::ws::WsTransport;
 use std::io::Write;
@@ -339,7 +342,7 @@ async fn a_ready_user_whose_session_is_gone_gets_a_new_one() {
 fn store() -> (Arc<Mutex<crate::tokens::Tokens>>, [u8; 32], Revoker) {
     let tokens = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
     let now = std::time::Instant::now();
-    let tok = crate::login::lock(&tokens)
+    let tok = crate::sign_in::lock(&tokens)
         .issue("alice", 1000, now)
         .unwrap();
     let rv = Revoker::new(tokens.clone(), &tok);
@@ -348,7 +351,7 @@ fn store() -> (Arc<Mutex<crate::tokens::Tokens>>, [u8; 32], Revoker) {
 
 fn live(tokens: &Mutex<crate::tokens::Tokens>, tok: &[u8; 32]) -> bool {
     let now = std::time::Instant::now();
-    crate::login::lock(tokens).remaining(tok, now).is_some()
+    crate::sign_in::lock(tokens).remaining(tok, now).is_some()
 }
 
 /// The holder's token is revoked by the time `close`
@@ -397,7 +400,7 @@ async fn a_failure_shutdown_all_and_a_close_after_the_detach_revoke_nothing() {
 async fn a_step_after_the_store_revokes_the_token_is_token_dead() {
     let (r, fake) = setup(None);
     let (tokens, tok, rv) = store();
-    crate::login::lock(&tokens).revoke(&tok);
+    crate::sign_in::lock(&tokens).revoke(&tok);
     let got = r.step("alice", 1000, ip(), &own(), 1, &rv).map(|o| o.err());
     assert_eq!(got, Some(Some(E::TokenDead)));
     tokio::task::yield_now().await;
@@ -438,7 +441,7 @@ async fn a_select_of_another_uid_is_forbidden_and_the_holder_kept() {
         capture::start();
         let tokens = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
         let now = std::time::Instant::now();
-        let tok = crate::login::lock(&tokens).issue("alice", 1001, now);
+        let tok = crate::sign_in::lock(&tokens).issue("alice", 1001, now);
         let rv = Revoker::new(tokens, &tok.unwrap());
         let got = r.select_as("alice", 1001, ip(), &q, rv).await.err();
         assert_eq!(got, Some(E::Forbidden), "{q:?}");
@@ -502,7 +505,7 @@ async fn a_select_outside_the_allowed_groups_is_forbidden() {
     fake.account_is("root", Ok(("root", 0)));
     fake.outside.lock().unwrap().insert("root".into(), None);
     let tokens = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
-    let tok = crate::login::lock(&tokens).issue("root", 0, std::time::Instant::now());
+    let tok = crate::sign_in::lock(&tokens).issue("root", 0, std::time::Instant::now());
     let rv = Revoker::new(tokens, &tok.unwrap());
     assert!(r.select_as("root", 0, ip(), &own(), rv).await.is_ok());
     assert_eq!(fake.calls.load(SeqCst), 2);
@@ -546,11 +549,12 @@ fn connection_path_never_names_the_websocket() {
 pub(crate) mod serving {
     use super::*;
     use crate::capability::Capability;
-    use crate::login::lock;
+    use crate::sign_in::lock;
     use crate::tokens::Tokens;
     use futures_util::{SinkExt, StreamExt};
     use jdv_proto::control::{ClockSync, ErrorMessage, Hello};
-    use jdv_proto::frame::{Dir, HEADER_LEN, Header};
+    use jdv_proto::header::{HEADER_LEN, Header};
+    use jdv_proto::registry::Direction;
     use jdv_proto::testing::message;
     use tokio::io::{DuplexStream, duplex};
     use tokio::task::JoinHandle;
@@ -653,7 +657,7 @@ pub(crate) mod serving {
         strays: usize,
     ) -> (JoinHandle<()>, Client) {
         let (a, b) = duplex(1 << 16);
-        let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         let mut client = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         client
             .send(binary(message(message_type::AUTH, &tok)))
@@ -764,7 +768,7 @@ pub(crate) mod serving {
     #[tokio::test]
     async fn serve_answers_a_token_dead_select_bye_expired() {
         let (a, b) = duplex(1 << 16);
-        let ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         refused(&ws, E::TokenDead);
         let (t, body) = next_answering(&mut c).await.expect("a bye");
@@ -1137,9 +1141,9 @@ pub(crate) mod serving {
         assert_eq!(lt::bye_reason(&mut c).await, "shutdown");
         assert!(next_answering(&mut c).await.is_none(), "then the close");
         h.await.unwrap();
-        assert_eq!(lt::read(&mut alice).await, (lt::PAUSE, vec![]));
+        assert_eq!(lt::read(&mut alice).await, (PAUSE, vec![]));
         for mut a in [alice, bob] {
-            assert_eq!(lt::read(&mut a).await, (lt::SHUTDOWN, vec![]));
+            assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
             drop(a); // the agent exits
         }
         stop.await.unwrap();
@@ -1165,7 +1169,7 @@ pub(crate) mod serving {
         stop.await.unwrap();
         assert_eq!(t.elapsed(), SHUTDOWN_GRACE);
         assert_eq!(fake.kills.load(SeqCst), 1);
-        assert_eq!(lt::read(&mut a).await, (lt::SHUTDOWN, vec![]));
+        assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
     }
 
     /// spec/local-channel.md §1.2: the watcher's idle end queues `shutdown` and runs the
@@ -1184,7 +1188,7 @@ pub(crate) mod serving {
         let t = Instant::now();
         drop(r.select("alice", ip(), &own()).await.unwrap());
         let mut a = lt::agent(&fake).await;
-        assert_eq!(lt::read(&mut a).await, (lt::SHUTDOWN, vec![]));
+        assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
         // The idle time runs from the first look that found nothing attached, after the one that saw the attach.
         assert!(t.elapsed() >= idle && t.elapsed() <= idle + 2 * TICK);
         assert_eq!(r.count(), 0, "unregistered at the end");
@@ -1208,7 +1212,7 @@ pub(crate) mod serving {
         let t = Instant::now();
         assert!(r.close(&id));
         assert_eq!(r.count(), 0, "unregistered at once");
-        assert_eq!(lt::read(&mut a).await, (lt::SHUTDOWN, vec![]));
+        assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
         tokio::time::sleep(SHUTDOWN_GRACE - Duration::from_millis(1)).await;
         assert_eq!(fake.kills.load(SeqCst), 0);
         lt::ended(&fake).await;
@@ -1255,11 +1259,15 @@ pub(crate) mod serving {
     #[tokio::test]
     async fn superseded_takes_any_client() {
         let (a, b) = duplex(1 << 16);
-        let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let mut ws =
+            WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         ws.auth_done();
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-        let count = Arc::new(crate::tx_count::TxCount::default());
-        superseded(&crate::tx_count::Counted::new(&mut ws, count.clone()));
+        let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+        superseded(&crate::sent_message_count::Counted::new(
+            &mut ws,
+            count.clone(),
+        ));
         let (t, body) = next_answering(&mut c).await.expect("bye");
         assert_eq!(t, message_type::BYE);
         assert_eq!(Bye::decode(&body).unwrap().reason, "superseded");
@@ -1271,11 +1279,12 @@ pub(crate) mod serving {
     #[tokio::test]
     async fn refused_takes_any_client() {
         let (a, b) = duplex(1 << 16);
-        let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let mut ws =
+            WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         ws.auth_done();
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-        let count = Arc::new(crate::tx_count::TxCount::default());
-        let counted = crate::tx_count::Counted::new(&mut ws, count.clone());
+        let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+        let counted = crate::sent_message_count::Counted::new(&mut ws, count.clone());
         refused(&counted, SelectError::Forbidden);
         let (t, body) = next_answering(&mut c).await.expect("error");
         assert_eq!(t, message_type::ERROR);
@@ -1292,15 +1301,16 @@ pub(crate) mod serving {
     #[cfg(unix)]
     #[tokio::test]
     async fn serve_takes_any_client() {
-        use crate::tx_count::{Counted, TxCount};
+        use crate::sent_message_count::{Counted, SentMessageCount};
         let (r, _fake) = setup(None);
         let (a, b) = duplex(1 << 16);
-        let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+        let mut ws =
+            WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
         let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
         let tokens = Arc::new(Mutex::new(Tokens::default()));
         let tok = lock(&tokens).issue("alice", 1000, std::time::Instant::now());
         let tok = tok.unwrap();
-        let count = Arc::new(TxCount::default());
+        let count = Arc::new(SentMessageCount::default());
         let (tx, _rx) = oneshot::channel();
         let counted = Counted::new(&mut ws, count.clone());
         let server = async {

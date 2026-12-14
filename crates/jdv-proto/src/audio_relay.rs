@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::audio::Audio;
 use crate::control::AudioStat;
 use crate::line_throttle::LineThrottle;
-use crate::local::AudioState;
+use crate::local_channel::AudioState;
 use crate::rate_window::RateWindow;
 
 /// The agent's `audio` messages a second; past it, dropped and counted.
@@ -30,9 +30,6 @@ pub enum StateVerdict {
     Forward(AudioState),
 }
 
-// The old name, kept for its users.
-pub use self::StateVerdict as StateOutcome;
-
 /// One second in the monotonic clock's microseconds, as the tests count time.
 #[cfg(test)]
 const SECOND_US: u64 = 1_000_000;
@@ -51,9 +48,6 @@ pub enum AudioVerdict {
     /// as it came.
     Forward(Vec<u8>),
 }
-
-// The old name, kept for its users.
-pub use self::AudioVerdict as Outcome;
 
 /// One session's audio relay: the host's switch, what the agent can, the epoch, the attached
 /// client's wish and the agent's packets.

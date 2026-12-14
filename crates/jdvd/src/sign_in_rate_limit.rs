@@ -75,9 +75,6 @@ pub enum SourceKey {
     V6([u8; 8]),
 }
 
-/// `server.rs`'s name for [`SourceKey`].
-pub use self::SourceKey as Source;
-
 impl From<IpAddr> for SourceKey {
     fn from(ip: IpAddr) -> Self {
         match ip.to_canonical() {

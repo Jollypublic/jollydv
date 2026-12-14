@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
-use crate::login::lock;
+use crate::sign_in::lock;
 use crate::trusted_source::Trusted;
 
 /// The most connections held in all, with no trusted set.
@@ -33,10 +33,6 @@ pub enum SourceNet {
     V4([u8; 4]),
     V6([u8; 6]),
 }
-
-/// `wt_server`'s tests' name for [`SourceNet`].
-#[cfg(all(test, feature = "webtransport"))]
-pub use self::SourceNet as Source;
 
 impl From<IpAddr> for SourceNet {
     fn from(ip: IpAddr) -> Self {
@@ -72,9 +68,6 @@ pub struct ConnectionLimits {
     /// Built with a trusted set that isn't empty: the table holds [`TOTAL_TRUSTED`].
     wide: bool,
 }
-
-/// `server.rs`'s name for [`ConnectionLimits`].
-pub use self::ConnectionLimits as Limits;
 
 impl ConnectionLimits {
     /// A table for a server with these trusted sources.

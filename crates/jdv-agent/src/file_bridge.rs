@@ -224,8 +224,8 @@ const HELD: usize = 2 * DEPTH;
 
 /// What agent_loop.rs writes from the bridge (protocol §1.1): at most `PER_SECOND` messages a
 /// second other than chunks and acks (`file_accept`s with an offset past 0), in order; the rest
-/// wait for the next second. Chunks are bounded by the window and acks by one per `ACK_EVERY`
-/// stored, so neither is ever held, nor queued behind a held message.
+/// wait for the next second. Chunks are bounded by the window and acks by one per
+/// `ACK_EVERY_BYTES` stored, so neither is ever held, nor queued behind a held message.
 pub struct HeldMessages {
     /// The messages counted in the current second, against `PER_SECOND`.
     window: RateWindow<u64>,

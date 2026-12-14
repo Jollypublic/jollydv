@@ -23,7 +23,7 @@ use crate::auth::Authed;
 use crate::handshake::{Negotiated, is_logout, log_out, refuse};
 use crate::liveness::Client;
 use crate::sessions::{Attached, End, Ending, Exited, Gone, Platform, Registry, Tick, superseded};
-use crate::win_supervise::Leaving;
+use crate::windows::supervise::Leaving;
 
 /// jdvd's lifecycle flags, filled from main.rs's flags; `idle_timeout` is `watch`'s.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,9 +161,9 @@ async fn attach_one<C: Client>(
         return refuse(&ws, ErrorCode::Unsupported, CloseReason::Normal);
     }
     ch.start(codec, cfg.max_bitrate_bps, cfg.max_fps).await;
-    let user = crate::login::user_field(&n.user);
+    let user = crate::sign_in::user_field(&n.user);
     let (from, transport) = (n.peer, ws.transport());
-    log::info!(target: crate::login::AUDIT, "attach from={from} user={user} transport={transport}");
+    log::info!(target: crate::sign_in::AUDIT, "attach from={from} user={user} transport={transport}");
     // `attach` is cancel-safe, so a supersede may drop it mid-relay. The expiry is polled first,
     // so nothing more is relayed once the token is dead.
     let mut ended = false;
@@ -271,8 +271,11 @@ fn dead_or_gone<C: Client>(
 /// Revokes `authed`'s token for `why` (`logout` or `ended`) and logs it.
 pub(crate) fn revoke(authed: &Authed, peer: IpAddr, why: &str) {
     authed.revoke();
-    let (from, user) = (peer.to_canonical(), crate::login::user_field(&authed.user));
-    log::info!(target: crate::login::AUDIT, "token revoked from={from} why={why} user={user}");
+    let (from, user) = (
+        peer.to_canonical(),
+        crate::sign_in::user_field(&authed.user),
+    );
+    log::info!(target: crate::sign_in::AUDIT, "token revoked from={from} why={why} user={user}");
 }
 
 /// Waits until everything queued to the agent has been written, at most `FLUSH`.

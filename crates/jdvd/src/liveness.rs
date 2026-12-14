@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use jdv_proto::control::{ClockSync, Control, DecodeError};
-use jdv_proto::frame::FLAG_CBOR;
+use jdv_proto::header::FLAG_CBOR;
 use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::queues::Make;
 use jdv_transport::ws::WsTransport;
@@ -25,7 +25,7 @@ impl<S> SendStamped for WsTransport<S> {
 }
 
 /// A client connection as jdvd's connection code takes it, whatever carries it. No
-/// `'static` bound: [`crate::tx_count::Counted`] borrows its client.
+/// `'static` bound: [`crate::sent_message_count::Counted`] borrows its client.
 pub(crate) trait Client: ServerConnection + SendStamped + Send {
     /// The transport's name for audit lines: `websocket` or `webtransport`.
     fn transport(&self) -> &'static str;
@@ -201,7 +201,7 @@ impl AlivePacer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jdv_proto::frame::{HEADER_LEN, Header};
+    use jdv_proto::header::{HEADER_LEN, Header};
 
     fn parse(frame: &[u8]) -> ClockSync {
         let h = Header::decode(frame).unwrap();
@@ -245,14 +245,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn t1_is_stamped_when_the_clock_is_written() {
         use futures_util::StreamExt;
-        use jdv_proto::frame::Dir;
         use jdv_proto::media::{Codec, VideoFrame};
+        use jdv_proto::registry::Direction;
         use jdv_transport::Transport;
         use tokio_tungstenite::WebSocketStream;
         use tokio_tungstenite::tungstenite::{Message, protocol::Role};
 
         let (a, b) = tokio::io::duplex(64 * 1024);
-        let ws = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+        let ws = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
         ws.auth_done();
         let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
         let origin = Instant::now();

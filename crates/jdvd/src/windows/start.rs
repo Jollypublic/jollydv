@@ -17,7 +17,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use crate::server::{self, Unsupported};
-    use crate::win_service::{EXIT_WEB_DIR, exit_code};
+    use crate::windows::service::{EXIT_WEB_DIR, exit_code};
 
     /// S-1-5-18, SYSTEM.
     const SYSTEM: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];

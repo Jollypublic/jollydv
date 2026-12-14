@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use jdv_proto::frame::FLAG_CBOR;
+use jdv_proto::header::FLAG_CBOR;
 use jdv_proto::local_channel::{Ack, Backpressure, Start, Started, message_type as local};
 use jdv_proto::media::{Codec, FrameAck, VideoFrame};
 use jdv_proto::{channel, encode_message, message_type};
@@ -216,7 +216,7 @@ pub async fn relay<T: Transport>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jdv_proto::frame::{HEADER_LEN, Header};
+    use jdv_proto::header::{HEADER_LEN, Header};
     use jdv_proto::local_channel::{
         LayoutReport, LocalDirection, Ready, ReportedMonitor, validate_message,
     };

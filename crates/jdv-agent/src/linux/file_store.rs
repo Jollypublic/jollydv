@@ -11,7 +11,7 @@ use std::io;
 use std::path::Path;
 #[cfg(unix)]
 use {
-    jdv_proto::file::MAX_FILE,
+    jdv_proto::file::MAX_FILE_BYTES,
     jdv_proto::file_name,
     rustix::fs::{
         AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, fstatvfs, fsync, linkat, mkdirat, openat,
@@ -278,7 +278,8 @@ impl Storage {
                 continue;
             };
             let size = st.st_size as u64;
-            if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile || size > MAX_FILE {
+            if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile || size > MAX_FILE_BYTES
+            {
                 continue;
             }
             out.push(Listed {

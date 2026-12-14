@@ -5,7 +5,7 @@
 //! unknown ones. jdvd checks a header (channel/type pair, flags, length) before it reads or
 //! allocates a body.
 
-use crate::frame::{FLAG_CBOR, Header, HeaderError};
+use crate::header::{FLAG_CBOR, Header, HeaderError};
 
 /// Body limit of every local-only type except `layout_report` and `start` (§2).
 pub const LOCAL_LIMIT: u32 = 64;
@@ -68,12 +68,6 @@ pub mod message_type {
     pub const INPUT_DESKTOP: u16 = 0x7F13;
     pub const LOCK_RESULT: u16 = 0x7F14;
 }
-
-// The old names, kept for their users.
-pub use self::{
-    LocalDirection as Dir, LocalKeyframeRequest as KeyframeRequest, ReportedMonitor as Monitor,
-};
-pub use message_type::{BACKPRESSURE, LOCAL_KEYFRAME_REQUEST as KEYFRAME_REQUEST};
 
 /// jdvd → agent (§3).
 pub const JDVD_TO_AGENT: &[LocalType] = &[
@@ -179,8 +173,6 @@ pub fn encode_message(id: u16, channel: u8, cbor: bool, body: &[u8]) -> Vec<u8> 
 
 use crate::closed_map::{ClosedMapError, Fields, V, encode as encode_map, field, t};
 pub use crate::control::AudioCodec;
-// The old name of the error, kept for its users.
-pub use crate::closed_map::ClosedMapError as CtlError;
 use crate::media::Reader;
 pub use crate::media::{BodyError, Codec};
 

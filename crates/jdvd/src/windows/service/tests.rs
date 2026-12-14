@@ -302,7 +302,7 @@ fn the_outcome_survives_a_dispatcher_that_returns_at_stopped() {
 /// and each try reporting start-pending again, so that its checkpoint rises.
 #[test]
 fn under_the_scm_a_port_held_for_ever_fails_the_start() {
-    use crate::win_platform::{Retry, bind_retrying};
+    use crate::windows::agent_launch::{Retry, bind_retrying};
     use std::sync::Mutex;
     let fake = Arc::new(FakeService::new([]));
     let (reporter, waits) = (fake.clone(), Arc::new(Mutex::new(Vec::new())));

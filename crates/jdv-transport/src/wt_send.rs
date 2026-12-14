@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use jdv_proto::frame::Header;
+use jdv_proto::header::Header;
 use wtransport::{Connection, SendStream};
 
 use crate::shared::{Shared, WriteMsg, write_loop};
@@ -81,7 +81,7 @@ pub(crate) mod tests {
     use crate::wt::tests::{LONG, Live, WAIT, auth, live, next, next_msg};
     use crate::{CloseReason, ServerConnection, Transport, TransportError};
     use jdv_proto::encode_message;
-    use jdv_proto::frame::{FrameError, HEADER_LEN};
+    use jdv_proto::header::{HEADER_LEN, HeaderError};
     use jdv_proto::testing::message;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::time::Duration;
@@ -291,7 +291,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn clients_audio_is_refused_before_and_after_auth() {
-        let wrong = Err(TransportError::Header(FrameError::WrongChannelOrDir));
+        let wrong = Err(TransportError::Header(HeaderError::WrongChannelOrDir));
         let mut l = live(&audio(1)).await;
         assert_eq!(next(&mut l.t).await, wrong, "before auth_done");
         assert_eq!(l.t.close_reason(), None, "open for the one reply");

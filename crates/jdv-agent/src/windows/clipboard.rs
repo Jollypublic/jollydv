@@ -15,7 +15,7 @@ use jdv_platform_win::clipboard::{ClipError, Clipboard};
 use jdv_platform_win::clipboard_gate::{At, Gate, Update};
 use jdv_platform_win::clipboard_text::{from_clipboard, to_clipboard};
 use jdv_platform_win::desktop::Desktop;
-use jdv_platform_win::desktops::kind_of;
+use jdv_platform_win::followed_desktops::kind_of;
 use jdv_platform_win::lock_plan::LockState;
 use jdv_platform_win::sas_plan::Kind;
 use jdv_platform_win::session_state::SessionState;

@@ -28,9 +28,6 @@ pub struct CapturedFrame {
     pub damage: Vec<DamageRect>,
 }
 
-pub use CapturedFrame as Frame;
-pub use DamageRect as Rect;
-
 #[cfg(test)]
 mod tests {
     use super::{CapturedFrame, DamageRect};

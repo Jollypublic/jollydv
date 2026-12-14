@@ -3,7 +3,6 @@
 
 /// Tile edge length in pixels.
 pub const TILE_EDGE_PX: u32 = 64;
-pub use TILE_EDGE_PX as TILE;
 /// A tile with at most this many distinct colours is flat or text.
 pub const FLAT_MAX_COLOURS: usize = 16;
 /// A tile with more distinct colours than this is photographic.
@@ -21,7 +20,6 @@ pub struct PixelRect {
     pub w: u32,
     pub h: u32,
 }
-pub use PixelRect as Rect;
 
 impl PixelRect {
     /// Whether the two rectangles share at least one pixel; touching edges do not.

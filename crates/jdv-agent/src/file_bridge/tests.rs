@@ -1,7 +1,7 @@
 use super::*;
 use crate::io::msg;
 use jdv_proto::control::{Bstr, Control};
-use jdv_proto::file::{ACK_EVERY, FileAccept, FileCancel, FileChunk, FileOffer};
+use jdv_proto::file::{ACK_EVERY_BYTES, FileAccept, FileCancel, FileChunk, FileOffer};
 use jdv_proto::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_OFFER};
 use std::sync::atomic::AtomicU64;
 #[cfg(unix)]
@@ -372,7 +372,7 @@ fn the_101st_other_message_in_a_second_waits_for_the_next() {
 fn chunks_and_acks_pass_at_any_rate() {
     let mut l = Lim::new();
     assert_eq!(l.drain(0, (0..100).map(an_offer)), offers(0..100));
-    let fast = (0..500).flat_map(|n| [a_chunk(2), an_ack(1, (n + 1) * ACK_EVERY)]);
+    let fast = (0..500).flat_map(|n| [a_chunk(2), an_ack(1, (n + 1) * ACK_EVERY_BYTES)]);
     let got = l.drain(1, fast);
     assert_eq!(got.len(), 1000);
     assert!(
@@ -388,7 +388,7 @@ fn a_fast_uploads_acks_are_not_held_back_by_64_offers() {
     assert_eq!(l.drain(0, (100..164).map(an_offer)).len(), 64);
     let mut acked = 0;
     for id in (0..64).map(|n| 2 * n) {
-        acked += ACK_EVERY;
+        acked += ACK_EVERY_BYTES;
         let got = l.drain(id + 1, [an_offer(id), an_ack(1, acked)]);
         // The ack is written in the same drain as it reaches the limiter, held offers or not.
         assert_eq!(got.last(), Some(&(FILE_ACCEPT, 1)), "ack {acked}");

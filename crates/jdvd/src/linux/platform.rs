@@ -25,8 +25,6 @@ use crate::sessions::{Created, End, Exited, Platform};
 /// The sign-in check: an account's password, through PAM.
 pub use jdv_platform_linux::pam::Pam as SignInBackend;
 
-pub use SignInBackend as Pam;
-
 /// jdvd's end of a session's local channel, as a create hands it back.
 pub type AgentEnd = std::os::unix::net::UnixStream;
 
@@ -96,8 +94,8 @@ pub struct LinuxPlatform {
     worker: PathBuf,
     allow_root: bool,
     launch: Launch,
-    /// The allow-list, as the sign-in's (`crate::login::allow_list`).
-    allowed: crate::login::Allowed,
+    /// The allow-list, as the sign-in's (`crate::sign_in::allow_list`).
+    allowed: crate::sign_in::Allowed,
     /// Random per jdvd process: the registry's ids restart at `s1` after a restart, while a session
     /// killed with jdvd (`systemctl stop`, a crash) leaves `/run/jdv/<id>`, which `SessionFiles` creates
     /// with `O_EXCL`; so `/run/jdv/s1` made every first create after a restart fail (seen on a real host).
@@ -112,7 +110,7 @@ impl LinuxPlatform {
         layout: String,
         worker: PathBuf,
         allow_root: bool,
-        allowed: crate::login::Allowed,
+        allowed: crate::sign_in::Allowed,
     ) -> Self {
         let mut p = Self::with_launch(rt, layout, Box::new(launch));
         (p.worker, p.allow_root, p.allowed) = (worker, allow_root, allowed);
@@ -165,8 +163,8 @@ impl Platform for LinuxPlatform {
     ) -> io::Result<Created> {
         // The allow-list again, as at the attach: a refused account, or a failed lookup, launches nothing.
         if uid != 0 && !(self.allowed)(user, uid).unwrap_or(false) {
-            let (from, name) = (rhost.to_canonical(), crate::login::user_field(user));
-            log::warn!(target: crate::login::AUDIT,
+            let (from, name) = (rhost.to_canonical(), crate::sign_in::user_field(user));
+            log::warn!(target: crate::sign_in::AUDIT,
                 "launch refused from={from} reason=group uid={uid} user={name}");
             let why = format!("{user} is not allowed to sign in (group or uid)");
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));

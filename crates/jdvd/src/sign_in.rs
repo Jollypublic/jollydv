@@ -12,15 +12,15 @@ use http::StatusCode as S;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderName, ORIGIN, RETRY_AFTER};
 use http::{HeaderMap, HeaderValue, Method, Request, Response};
 // The body parser lives in jdv-proto so that a fuzz target can reach it.
-use jdv_proto::login::parse_creds;
+use jdv_proto::sign_in_body::parse_creds;
 use zeroize::{Zeroize, Zeroizing};
 
-// `crate::login::account_of` is the platform's lookup.
+// `crate::sign_in::account_of` is the platform's lookup.
 #[cfg(unix)]
 use crate::failure_budget::FailureBudget;
 #[cfg(unix)]
 use crate::failure_budget::hashed_buckets::{HashedBuckets, Refusal};
-use crate::platform::Pam;
+use crate::platform::SignInBackend;
 #[cfg(unix)]
 pub use crate::platform::account_of;
 use crate::sign_in_rate_limit::{Login, Outcome, SignInRateLimit, Ticket};
@@ -137,7 +137,7 @@ pub fn allow_list(groups: Option<Vec<String>>) -> Allowed {
 
 /// The limiter is shared with the connection limits of the listener.
 pub struct Router {
-    pub pam: Pam,
+    pub pam: SignInBackend,
     pub limiter: Arc<Mutex<SignInRateLimit>>,
     pub tokens: Arc<Mutex<Tokens>>,
     /// `--trusted-source`: the addresses exempt from the per-source limits.
@@ -194,7 +194,7 @@ impl Router {
         };
         // A Windows host checks a Windows account.
         #[cfg(windows)]
-        return crate::win_login::login(self, self.pam.signin(), user, password, peer).await;
+        return crate::windows::sign_in::login(self, self.pam.signin(), user, password, peer).await;
         #[cfg(unix)]
         self.pam_login(user, password, peer).await
     }
@@ -224,7 +224,7 @@ impl Router {
                 return refused;
             }
         };
-        // `Pam::authenticate` releases PAM's lock before it returns, so the padding is outside it.
+        // `SignInBackend::authenticate` releases PAM's lock before it returns, so the padding is outside it.
         // The ticket is finished on the blocking thread, so a dropped connection still counts.
         let started = tokio::time::Instant::now();
         let (pam, name, allow_root, account_of) = (

@@ -3,16 +3,17 @@ use crate::agent_relay::tests::{frame, read_msg, ready, report};
 use crate::sessions::tests::serving::{self, Client, next_answering, select, start_as};
 use crate::sessions::tests::{ip, own};
 use crate::sessions::{Attached, End, Gone};
-use crate::tiles::tests::{tile, tmsg};
+use crate::tile_relay::tests::{tile, tmsg};
 use futures_util::SinkExt;
 use jdv_platform_win::console_tracker::RETRY_US;
 use jdv_platform_win::leave::GRACE;
 use jdv_platform_win::membership::Recheck;
 use jdv_platform_win::supervisor::{FAIL_AFTER, FIRST_DELAY};
-use jdv_proto::control::{Bye, Codec, Control, ErrorCode, ErrorMessage};
+use jdv_proto::control::{Bye, Control, ErrorCode, ErrorMessage};
 use jdv_proto::header::FLAG_CBOR;
 use jdv_proto::local_channel::Start;
 use jdv_proto::local_channel::message_type::{CLIENT_ALIVE, PAUSE, SHUTDOWN, START};
+use jdv_proto::media::Codec;
 use jdv_proto::message_type;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -334,7 +335,7 @@ async fn an_exit_with_no_console_waits_and_is_not_a_failure() {
 /// A new connection of alice's, its select sent.
 async fn connect(r: &Reg) -> Client {
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-    let tok = crate::login::lock(&tokens).issue("alice", 1000, std::time::Instant::now());
+    let tok = crate::sign_in::lock(&tokens).issue("alice", 1000, std::time::Instant::now());
     let (_, mut c) = start_as(r.clone(), Codec::Vp9, tokens, tok.unwrap(), 0).await;
     c.send(select("owner")).await.unwrap();
     c

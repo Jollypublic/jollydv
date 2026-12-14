@@ -336,17 +336,25 @@ fn audio_relay_forwards_a_valid_run_within_the_rate() {
     );
     let out = audio_ops(&run);
     assert_eq!(out.len(), 103);
-    assert_eq!(out[0], Outcome::Forward(audio_body(1, FLAG_FIRST)));
-    assert!(out[1..100].iter().all(|o| matches!(o, Outcome::Forward(_))));
+    assert_eq!(out[0], AudioVerdict::Forward(audio_body(1, FLAG_FIRST)));
+    assert!(
+        out[1..100]
+            .iter()
+            .all(|o| matches!(o, AudioVerdict::Forward(_)))
+    );
     // The 101st in the second; the next second; paused.
-    assert_eq!(out[100], Outcome::Drop);
-    assert!(matches!(out[101], Outcome::Forward(_)), "{:?}", out[101]);
-    assert_eq!(out[102], Outcome::Drop);
+    assert_eq!(out[100], AudioVerdict::Drop);
+    assert!(
+        matches!(out[101], AudioVerdict::Forward(_)),
+        "{:?}",
+        out[101]
+    );
+    assert_eq!(out[102], AudioVerdict::Drop);
     // The switch off, the agent still able: nothing forwards.
     let off = [&[2][..], &run[1..]].concat();
     let out = audio_ops(&off);
     assert_eq!(out.len(), 103);
-    assert!(!out.iter().any(|o| matches!(o, Outcome::Forward(_))));
+    assert!(!out.iter().any(|o| matches!(o, AudioVerdict::Forward(_))));
 }
 
 #[test]
@@ -362,8 +370,8 @@ fn audio_relay_ends_on_a_non_increasing_seq() {
     );
     let out = audio_ops(&seq);
     let want = [
-        Outcome::Forward(audio_body(5, 0)),
-        Outcome::Fatal("audio_seq"),
+        AudioVerdict::Forward(audio_body(5, 0)),
+        AudioVerdict::Fatal("audio_seq"),
     ];
     assert_eq!(out, want);
 }
@@ -416,11 +424,11 @@ fn relay_policy_refuses_an_offer_with_a_name_check_refuses() {
 
 #[test]
 fn relay_policy_refuses_an_offer_over_max_file() {
-    use crate::file::MAX_FILE;
+    use crate::file::MAX_FILE_BYTES;
     use crate::message_type::FILE_OFFER;
     let sent = [Action::ToClient(
         FILE_OFFER,
-        offer_body(2, "a", MAX_FILE + 1),
+        offer_body(2, "a", MAX_FILE_BYTES + 1),
     )];
     assert_eq!(relay_policy(true, &sent), Err(OFFER_SIZE));
 }
@@ -867,7 +875,7 @@ fn sequence_passes_a_0_byte_upload() {
 
 #[test]
 fn relay_ops_holds_the_sequence_over_every_cancel_shape() {
-    use crate::file::{BAD_NAME, BUSY, CANCELLED, DENIED, EXISTS, MAX_FILE};
+    use crate::file::{BAD_NAME, BUSY, CANCELLED, DENIED, EXISTS, MAX_FILE_BYTES};
     use crate::file::{SEQUENCE, TIMEOUT, TOO_LARGE};
     use crate::message_type::{FILE_CANCEL, FILE_OFFER};
     let run = |on: u8, ops: &[&[Vec<u8>]]| relay_ops(&[vec![on], ops.concat().concat()].concat());
@@ -916,7 +924,7 @@ fn relay_ops_holds_the_sequence_over_every_cancel_shape() {
     );
     // Offers refused back to the client.
     let bad = op(0, FILE_OFFER, &offer_body(3, "../a", 1));
-    let big = op(0, FILE_OFFER, &offer_body(5, "a.txt", MAX_FILE + 1));
+    let big = op(0, FILE_OFFER, &offer_body(5, "a.txt", MAX_FILE_BYTES + 1));
     let a = run(1, &[&[bad, big]]);
     only(&a, true, 3, BAD_NAME);
     only(&a, true, 5, TOO_LARGE);
@@ -1040,10 +1048,10 @@ fn binary_bodies_reach_every_fixed_point_path() {
     assert!(media::FrameAck::decode(&v).is_ok());
     binary_bodies(&v);
     let v = body_vector("body_keyframe_request");
-    assert!(media::KeyframeRequest::decode(&v).is_ok());
+    assert!(crate::local_channel::LocalKeyframeRequest::decode(&v).is_ok());
     binary_bodies(&v);
     let v = body_vector("body_backpressure");
-    assert!(media::Backpressure::decode(&v).is_ok());
+    assert!(crate::local_channel::Backpressure::decode(&v).is_ok());
     binary_bodies(&v);
     let v = body_vector("body_tile");
     assert!(tiles::Tile::decode(&v).is_ok());
@@ -1055,8 +1063,9 @@ fn binary_bodies_reach_every_fixed_point_path() {
 
 #[test]
 fn local_bodies_reach_every_fixed_point_path() {
-    use crate::local::{
-        Ack, CaptureReason, CaptureState, ClientAlive, LayoutReport, Monitor, Ready, Start, Started,
+    use crate::local_channel::{
+        Ack, CaptureReason, CaptureState, ClientAlive, LayoutReport, Ready, ReportedMonitor, Start,
+        Started,
     };
     use crate::media::Codec;
     for base in [None, Some(4096)] {
@@ -1093,7 +1102,7 @@ fn local_bodies_reach_every_fixed_point_path() {
     let started = Started { epoch: 1 }.encode();
     assert!(Started::decode(&started).is_ok());
     local_bodies(&started);
-    let monitors = vec![Monitor {
+    let monitors = vec![ReportedMonitor {
         id: 0,
         w: 1920,
         h: 1080,

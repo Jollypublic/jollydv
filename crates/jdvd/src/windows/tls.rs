@@ -11,7 +11,7 @@ use std::path::Path;
 use jdv_platform_win::trusted::{self, Kind, Rule, Trusted};
 
 use crate::tls::write_pair;
-use crate::win_files::refused;
+use crate::windows::files::refused;
 
 /// The most bytes read of either file.
 pub(crate) const MAX: u64 = 65_536;

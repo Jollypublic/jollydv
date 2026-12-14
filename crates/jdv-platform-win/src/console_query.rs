@@ -10,10 +10,6 @@ use std::io;
 use std::num::NonZeroU64;
 use std::sync::{Mutex, PoisonError};
 
-// The clock's old paths, kept for their users.
-pub use jdv_clock::FakeClock;
-pub use jdv_clock::MonotonicClock as Clock;
-
 /// `WTSGetActiveConsoleSessionId`'s answer while no session is attached to the console: the ordinary state "no
 /// console session yet".
 pub const NO_CONSOLE: u32 = 0xFFFF_FFFF;
@@ -185,6 +181,7 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jdv_clock::{FakeClock, MonotonicClock};
 
     #[test]
     fn the_fake_returns_the_scripted_ids() {

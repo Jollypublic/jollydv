@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 jdv-clock = { version = "0.2.0", path = "../jdv-clock" } # console_query (the clock's trait and fake)
-jdv-proto = { version = "0.2.0", path = "../jdv-proto" } # userfile_plan (file_name::suffixed)
+jdv-proto = { version = "0.2.0", path = "../jdv-proto" } # user_file_plan (file_name::suffixed)
 zeroize = "1" # logon (the password's writes the compiler cannot remove)
 
 # Only the features holding the Win32 calls the modules' doc comments name; `cargo doc --target
@@ -18,10 +18,10 @@ zeroize = "1" # logon (the password's writes the compiler cannot remove)
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",                       # launch
-    "Wdk_Foundation",                         # userfile_fs (OBJECT_ATTRIBUTES)
-    "Wdk_Storage_FileSystem",                 # userfile_fs (NtCreateFile, NtQueryVolumeInformationFile)
-    "Wdk_System_SystemServices",              # userfile_fs (FILE_FS_FULL_SIZE_INFORMATION)
-    "Win32_System_IO",                        # userfile_fs (IO_STATUS_BLOCK; DeviceIoControl in its tests)
+    "Wdk_Foundation",                         # user_file_fs (OBJECT_ATTRIBUTES)
+    "Wdk_Storage_FileSystem",                 # user_file_fs (NtCreateFile, NtQueryVolumeInformationFile)
+    "Wdk_System_SystemServices",              # user_file_fs (FILE_FS_FULL_SIZE_INFORMATION)
+    "Win32_System_IO",                        # user_file_fs (IO_STATUS_BLOCK; DeviceIoControl in its tests)
     "Win32_Devices_DeviceAndDriverInstallation", # display (CM_Locate_DevNodeW, the adapter's device)
     "Win32_Devices_Display",                  # display (QueryDisplayConfig, DisplayConfigGetDeviceInfo)
     "Win32_Devices_Properties",               # display (DEVPKEY_Device_HardwareIds, DEVPKEY_Device_Service)
@@ -38,11 +38,11 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Gdi",                     # probe (DXGI_OUTPUT_DESC's HMONITOR; the GDI grabs); display (EnumDisplaySettingsW, DISPLAYCONFIG_PATH_ACTIVE)
     "Win32_NetworkManagement_NetManagement",  # policy (NetUserModalsGet, NetUserGetInfo, NetLocalGroupGetMembers)
     "Win32_Networking_WinSock",               # net (setsockopt, SO_EXCLUSIVEADDRUSE)
-    "Win32_Security",                         # launch; logon (LogonUserW, GetTokenInformation); userfile (ImpersonateLoggedOnUser); policy (LookupAccountSidW)
+    "Win32_Security",                         # launch; logon (LogonUserW, GetTokenInformation); user_file (ImpersonateLoggedOnUser); policy (LookupAccountSidW)
     "Win32_Security_Authorization",           # probe (ConvertSidToStringSidW)
-    "Win32_Storage_FileSystem",               # launch (GetFileType); datadir (CreateFileW); probe (CONOUT$: --paste)
-    "Win32_System_Com",                       # datadir (CoTaskMemFree)
-    "Win32_System_Com",                       # userfile (CoTaskMemFree)
+    "Win32_Storage_FileSystem",               # launch (GetFileType); data_dir (CreateFileW); probe (CONOUT$: --paste)
+    "Win32_System_Com",                       # data_dir (CoTaskMemFree)
+    "Win32_System_Com",                       # user_file (CoTaskMemFree)
     "Win32_System_Console",                   # launch (GetStdHandle); probe (AttachConsole, ReadConsoleOutputCharacterW: --paste)
     "Win32_System_DataExchange",              # probe (OpenClipboard, AddClipboardFormatListener: --clipboard)
     "Win32_System_EventLog",                  # eventlog (RegisterEventSourceW, ReportEventW, DeregisterEventSource)
@@ -51,7 +51,7 @@ windows = { version = "0.62", features = [
     "Win32_System_LibraryLoader",             # sas (the run-time SendSAS); dll (SetDefaultDllDirectories); probe (GetModuleHandleW: --key-repeat's class)
     "Win32_System_Performance",               # console_query (QueryPerformanceCounter, QueryPerformanceFrequency)
     "Win32_System_Registry",                  # probe, session_state (RegGetValueW); probe (RegSetKeyValueW, RegDeleteKeyValueW: --sas-write); sas_policy (RegOpenKeyExW, RegCreateKeyExW, RegGetValueW, RegSetValueExW, RegDeleteValueW, RegCloseKey; RegDeleteTreeW in its tests); display (REGSTR_VAL_MAX_HCID_LEN)
-    "Win32_System_RemoteDesktop",             # service; console_query (WTSGetActiveConsoleSessionId, ProcessIdToSessionId); userfile (WTSQueryUserToken); session_state (WTSQuerySessionInformationW)
+    "Win32_System_RemoteDesktop",             # service; console_query (WTSGetActiveConsoleSessionId, ProcessIdToSessionId); user_file (WTSQueryUserToken); session_state (WTSQuerySessionInformationW)
     "Win32_System_Services",                  # service
     "Win32_System_Shutdown",                  # probe (LockWorkStation, PA-37); lock (LockWorkStation)
     "Win32_System_SystemInformation",         # launch (GetSystemDirectoryW)
@@ -59,8 +59,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",                 # launch; probe (AttachThreadInput, GetCurrentThreadId: --keys)
     "Win32_UI_HiDpi",                         # probe (SetProcessDpiAwarenessContext)
     "Win32_UI_Input_KeyboardAndMouse",        # probe (SendInput: the pointer check; the paste's click and Ctrl+V; --keys' events, GetKeyboardLayout, GetAsyncKeyState, GetKeyState; --key-repeat's keys and polls)
-    "Win32_UI_Shell",                         # datadir (SHGetKnownFolderPath)
-    "Win32_UI_Shell",                         # userfile (SHGetKnownFolderPath)
+    "Win32_UI_Shell",                         # data_dir (SHGetKnownFolderPath)
+    "Win32_UI_Shell",                         # user_file (SHGetKnownFolderPath)
     "Win32_UI_WindowsAndMessaging",           # probe (GetSystemMetrics, GetCursorPos; FindWindowExW, SendMessageTimeoutW: --paste; GetForegroundWindow, GetWindowThreadProcessId, PeekMessageW: --keys; RegisterClassW, DefWindowProcW, WS_EX_TOPMOST: --key-repeat's window)
 ] }
 

@@ -10,13 +10,16 @@ use tokio::io::duplex;
 #[test]
 fn config_comes_from_channel_limits() {
     // a server receives client→server: the largest body is 33024 (bulk), plus the header
-    assert_eq!(max_payload(Dir::ClientToServer, None), 33024 + HEADER_LEN);
+    assert_eq!(
+        max_payload(Direction::ClientToServer, None),
+        33024 + HEADER_LEN
+    );
     // a client receives server→client: video, 8 MiB
     assert_eq!(
-        max_payload(Dir::ServerToClient, None),
+        max_payload(Direction::ServerToClient, None),
         (8 << 20) + HEADER_LEN
     );
-    let c = ws_config(Dir::ServerToClient, None);
+    let c = ws_config(Direction::ServerToClient, None);
     assert_eq!(c.max_message_size, Some(33024 + HEADER_LEN));
 }
 
@@ -25,8 +28,8 @@ async fn pair() -> (
     WsTransport<tokio::io::DuplexStream>,
 ) {
     let (a, b) = duplex(1 << 16);
-    let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
-    let client = WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
+    let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
+    let client = WsTransport::from_raw(b, Role::Client, Direction::ClientToServer, None).await;
     server.auth_done();
     (server, client)
 }
@@ -61,7 +64,7 @@ async fn send_rejects_bad_messages() {
 #[tokio::test]
 async fn oversize_and_bad_input_are_refused() {
     let (a, b) = duplex(1 << 20);
-    let mut server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+    let mut server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
     server.auth_done();
     // A raw peer that ignores our limits.
     let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
@@ -74,7 +77,7 @@ async fn oversize_and_bad_input_are_refused() {
     ));
 
     let (a, b) = duplex(1 << 20);
-    let mut server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+    let mut server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
     server.auth_done();
     let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
     // Declared length 100 on a 64-byte-limit input channel: refused from the header alone.
@@ -82,20 +85,20 @@ async fn oversize_and_bad_input_are_refused() {
     peer.send(Message::Binary(m.into())).await.unwrap();
     assert_eq!(
         server.recv().await.unwrap_err(),
-        TransportError::Header(FrameError::TooLarge)
+        TransportError::Header(HeaderError::TooLarge)
     );
     peer.send(Message::Text("hi".into())).await.unwrap();
     assert_eq!(server.recv().await.unwrap_err(), TransportError::NotBinary);
 }
 
-const TOO_LARGE: TransportError = TransportError::Header(FrameError::TooLarge);
+const TOO_LARGE: TransportError = TransportError::Header(HeaderError::TooLarge);
 
 async fn raw_server() -> (
     WsTransport<tokio::io::DuplexStream>,
     WebSocketStream<tokio::io::DuplexStream>,
 ) {
     let (a, b) = duplex(1 << 16);
-    let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+    let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
     let peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
     (server, peer)
 }
@@ -148,7 +151,7 @@ async fn pipelined_message_after_auth_done_passes() {
 #[tokio::test]
 async fn client_role_starts_authenticated() {
     let (a, b) = duplex(1 << 16);
-    let mut client = WsTransport::from_raw(a, Role::Client, Dir::ClientToServer, None).await;
+    let mut client = WsTransport::from_raw(a, Role::Client, Direction::ClientToServer, None).await;
     let mut peer = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
     let m = message(0x0100, &[0; 92]);
     peer.send(Message::Binary(m.into())).await.unwrap();
@@ -164,7 +167,7 @@ type Looped =
 
 async fn stalled_pair() -> (WsTransport<Pipe>, Peer) {
     let (a, b) = duplex(64 * 1024);
-    let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+    let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
     server.auth_done();
     let peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
     (server, peer)
@@ -241,7 +244,7 @@ async fn tile_cap_and_bad_body_are_refused() {
     let (server, _client) = pair().await;
     assert_eq!(
         server.send(message(0x0200, b"short")),
-        Err(TransportError::Header(FrameError::Short))
+        Err(TransportError::Header(HeaderError::Short))
     );
 }
 
@@ -382,12 +385,13 @@ async fn close_to_a_peer_that_stopped_reading_releases_the_socket_within_2s() {
 #[tokio::test(start_paused = true)]
 async fn registry_failures_leave_the_connection_open_for_one_reply() {
     for (ty, want) in [
-        (0x7F00u16, FrameError::LocalType),
-        (0x0002, FrameError::WrongChannelOrDir),
-        (0x0300, FrameError::WrongChannelOrDir),
+        (0x7F00u16, HeaderError::LocalType),
+        (0x0002, HeaderError::WrongChannelOrDir),
+        (0x0300, HeaderError::WrongChannelOrDir),
     ] {
         let (a, b) = duplex(1 << 16);
-        let mut server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+        let mut server =
+            WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
         let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
         server.auth_done();
         let m = encode_message(0, ty, 0, b"");
@@ -412,7 +416,7 @@ async fn registry_failures_leave_the_connection_open_for_one_reply() {
 #[derive(Debug, Clone, Copy)]
 enum Path {
     Close,
-    FrameError,
+    HeaderError,
     Text,
     Stall,
     PreAuthBig,
@@ -422,27 +426,28 @@ enum Path {
 async fn each_close_path_puts_its_code_on_the_wire() {
     let cases = [
         (Path::Close, 1000),
-        (Path::FrameError, 1002),
+        (Path::HeaderError, 1002),
         (Path::Text, 1003),
         (Path::Stall, 1008),
         (Path::PreAuthBig, 1009),
     ];
     for (path, want) in cases {
         let (a, b) = duplex(64 * 1024);
-        let mut server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+        let mut server =
+            WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
         let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
         if !matches!(path, Path::PreAuthBig) {
             server.auth_done();
         }
         match path {
             Path::Close => server.close(CloseReason::Normal),
-            Path::FrameError => {
+            Path::HeaderError => {
                 // channel 9 does not exist
                 let bad = encode_message(9, 0, 0, b"");
                 peer.send(Message::Binary(bad.into())).await.unwrap();
                 assert_eq!(
                     server.recv().await,
-                    Err(TransportError::Header(FrameError::BadChannel))
+                    Err(TransportError::Header(HeaderError::BadChannel))
                 );
             }
             Path::Text => {
@@ -539,7 +544,7 @@ async fn malformed_stamped_message_closes_with_1002() {
 async fn recv_dropped_half_way_through_a_message_loses_nothing() {
     use tokio::io::AsyncWriteExt;
     let (a, mut raw) = duplex(1 << 16);
-    let mut client = WsTransport::from_raw(a, Role::Client, Dir::ClientToServer, None).await;
+    let mut client = WsTransport::from_raw(a, Role::Client, Direction::ClientToServer, None).await;
     let m = message(0x0004, b"\xa0");
     let mut frame = vec![0x82, m.len() as u8]; // an unmasked binary frame from the server
     frame.extend_from_slice(&m);
@@ -558,7 +563,7 @@ fn close_reasons() {
     let cases = [
         (TransportError::Closed, Normal, 1000),
         (
-            TransportError::Header(FrameError::BadChannel),
+            TransportError::Header(HeaderError::BadChannel),
             BadMessage,
             1002,
         ),

@@ -20,7 +20,7 @@ pub mod wt_pace;
 #[cfg(feature = "webtransport")]
 mod wt_send;
 
-use jdv_proto::frame::{FrameError, Header};
+use jdv_proto::header::{Header, HeaderError};
 use queues::LinkState;
 pub use shared::CloseReason;
 use shared::SharedTransport;
@@ -50,7 +50,7 @@ pub enum TransportError {
     Full,
     /// A text WebSocket message arrived.
     NotBinary,
-    Header(FrameError),
+    Header(HeaderError),
     WebSocket(String),
 }
 
@@ -96,15 +96,12 @@ pub trait ServerConnection: Transport {
     }
 }
 
-/// The trait's earlier name.
-pub use ServerConnection as Session;
-
 /// One connection carrying framed messages (header + body), with priority and backpressure.
 pub trait Transport {
     /// Validates and queues a whole message (8-byte header + body) without blocking.
     fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError>;
     /// Next validated message; `Ok(None)` when the peer closed.
-    /// A registry failure (`FrameError::LocalType`, `FrameError::WrongChannelOrDir`) leaves the connection
+    /// A registry failure (`HeaderError::LocalType`, `HeaderError::WrongChannelOrDir`) leaves the connection
     /// open: the caller answers it (`error` `bad_message`) and then calls `close`.
     /// Cancel-safe (jdvd polls it inside `select!`): a future dropped before it completes loses
     /// nothing, and a message it had partly read is returned whole by the next call.
@@ -123,7 +120,7 @@ impl<T: SharedTransport> Transport for T {
             // with `error` `bad_message` (§1, §2) and then `close`: the stream is still in sync,
             // so the connection stays open for that one reply (§1).
             Err(
-                e @ TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir),
+                e @ TransportError::Header(HeaderError::LocalType | HeaderError::WrongChannelOrDir),
             ) => Err(e),
             Err(e) if e != TransportError::Closed => {
                 self.set_failed();
@@ -204,15 +201,15 @@ pub(crate) fn video_msg(monitor: u16, keyframe: bool, payload: &[u8]) -> Vec<u8>
 mod tests {
     use super::*;
     use crate::ws::WsTransport;
-    use jdv_proto::frame::Dir;
+    use jdv_proto::registry::Direction;
     use jdv_proto::testing::message;
     use tokio::io::{DuplexStream, duplex};
     use tokio_tungstenite::tungstenite::protocol::Role;
 
     async fn pair() -> (WsTransport<DuplexStream>, WsTransport<DuplexStream>) {
         let (a, b) = duplex(1 << 16);
-        let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
-        let client = WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
+        let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
+        let client = WsTransport::from_raw(b, Role::Client, Direction::ClientToServer, None).await;
         (server, client)
     }
 

@@ -20,9 +20,9 @@ use crate::message_type;
 use crate::rate_window::RateWindow;
 
 use crate::file::{
-    ACK_EVERY, BAD_HASH, BAD_NAME, BUSY, CANCELLED, CHUNK, DENIED, EXISTS, FileAccept, FileCancel,
-    FileChunk, FileDone, FileOffer, GONE, IO, MAX_FILE, MAX_OFFERS, NO_SPACE, QUOTA, SEQUENCE,
-    SPACE_FLOOR, STALL_SECS, TIMEOUT, TOO_LARGE, UNAVAILABLE, WINDOW, quota_cancel,
+    ACK_EVERY_BYTES, BAD_HASH, BAD_NAME, BUSY, CANCELLED, CHUNK, DENIED, EXISTS, FileAccept,
+    FileCancel, FileChunk, FileDone, FileOffer, GONE, IO, MAX_FILE_BYTES, MAX_OFFERS, NO_SPACE,
+    QUOTA, SEQUENCE, SPACE_FLOOR, STALL_S, TIMEOUT, TOO_LARGE, UNAVAILABLE, WINDOW, quota_cancel,
 };
 
 /// At most one audit line a minute for the agent's dropped file messages, and for the client's
@@ -99,7 +99,7 @@ impl Msg<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// Send the message on to the other side. `full_ack` is true only for a progress `file_accept` that
-    /// advanced the offset by at least `ACK_EVERY` or to all the bytes sent (the client's rate cap counts the others).
+    /// advanced the offset by at least `ACK_EVERY_BYTES` or to all the bytes sent (the client's rate cap counts the others).
     Forward { full_ack: bool },
     /// Send nothing; the transfer goes on.
     Ignore,
@@ -213,7 +213,7 @@ fn hex(b: &[u8]) -> String {
 }
 
 impl Transfer {
-    /// From an offer the caller has already checked (its name, `MAX_FILE`, one in flight).
+    /// From an offer the caller has already checked (its name, `MAX_FILE_BYTES`, one in flight).
     pub fn new(offer: &FileOffer, now: Instant) -> Self {
         Transfer {
             id: offer.id,
@@ -304,10 +304,10 @@ impl Transfer {
         self.ended
     }
 
-    /// `STALL_SECS` without a message, for a transfer that hasn't ended.
+    /// `STALL_S` without a message, for a transfer that hasn't ended.
     pub fn stalled(&self, now: Instant) -> bool {
         self.ended.is_none()
-            && now.saturating_duration_since(self.last) >= Duration::from_secs(STALL_SECS)
+            && now.saturating_duration_since(self.last) >= Duration::from_secs(STALL_S)
     }
 
     /// Either side's `file_cancel` ends the transfer with its reason.
@@ -332,13 +332,13 @@ impl Transfer {
     }
 
     /// Whether a progress ack to `offset` would be forwarded as advancing the offset by at least
-    /// `ACK_EVERY` or to all the bytes sent, the acks the rate cap doesn't count.
+    /// `ACK_EVERY_BYTES` or to all the bytes sent, the acks the rate cap doesn't count.
     pub fn full_ack(&self, offset: u64) -> bool {
         self.accepted
             && self.ended.is_none()
             && offset > self.acked
             && offset <= self.sent
-            && (offset - self.acked >= ACK_EVERY || offset == self.sent)
+            && (offset - self.acked >= ACK_EVERY_BYTES || offset == self.sent)
     }
 
     /// A message from the offer's receiver.
@@ -429,9 +429,6 @@ impl Transfer {
         FORWARD
     }
 }
-
-// The old paths of the file-channel message types, kept for their users.
-pub use crate::message_type::{FILE_ACCEPT, FILE_CANCEL, FILE_CHUNK, FILE_DONE, FILE_OFFER};
 
 /// What jdvd does with one file message; [`FileRelay`] returns them in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -564,7 +561,7 @@ impl FileRelay {
         self.withdraw(id);
     }
 
-    /// Each transfer `STALL_SECS` without a message is cancelled `timeout` to both sides, with its
+    /// Each transfer `STALL_S` without a message is cancelled `timeout` to both sides, with its
     /// Record; then the summary of the agent's messages dropped since the last one, and its fold
     /// line of the client's refused offers, each once a minute is up (never at once: only `detach`
     /// writes them early).
@@ -669,7 +666,7 @@ impl FileRelay {
     fn server_offer(&mut self, o: &FileOffer, now: Instant, epoch_open: bool) -> Vec<Action> {
         let drop = !epoch_open
             || file_name::check(&o.name).is_err()
-            || o.size > MAX_FILE
+            || o.size > MAX_FILE_BYTES
             || self.live(o.id)
             || self.offers.len() >= MAX_OFFERS;
         if drop {
@@ -866,7 +863,7 @@ impl FileRelay {
         }
         let counted = [
             (file_name::check(&o.name).is_err(), BAD_NAME),
-            (o.size > MAX_FILE, TOO_LARGE),
+            (o.size > MAX_FILE_BYTES, TOO_LARGE),
             (self.upload.is_some(), BUSY),
         ];
         let refused = if !self.enabled {

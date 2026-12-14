@@ -17,9 +17,6 @@ pub const GIVE_UP_US: u64 = 30_000_000;
 /// The poll period with no control: 3 s.
 pub const POLL_US: u64 = 3_000_000;
 
-// The constants' old names, kept for their users.
-pub use {GIVE_UP_US as GIVE_UP, POLL_US as POLL, RETRY_US as RETRY};
-
 /// A change [`Tracker::on_query`] reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {

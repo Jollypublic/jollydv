@@ -36,15 +36,17 @@ use zeroize::Zeroize;
 
 use crate::bundle::{Bundle, LoadError, check_owner, read_same};
 use crate::capability::{Capability, pinned};
-use crate::conn_limits::{Admit, Limits, Timers, release_on};
+use crate::connection_limits::{Admit, ConnectionLimits, Timers, release_on};
 #[cfg(unix)]
 use crate::control_socket;
+#[cfg(unix)]
+use crate::failure_budget::{FailureBudget, hashed_buckets::HashedBuckets};
 use crate::headers::{self, Page};
 use crate::liveness::Origin;
-use crate::login::{MAX_BODY, Resp, Router, error, lock, now};
-use crate::platform::Pam;
-use crate::ratelimit::{Conn, Source};
+use crate::platform::SignInBackend;
 use crate::sessions::{self, Platform, Registry};
+use crate::sign_in::{MAX_BODY, Resp, Router, error, lock, now};
+use crate::sign_in_rate_limit::{Conn, SourceKey};
 use crate::trusted_source::Trusted;
 use crate::{handshake, tls, upgrade};
 #[cfg(feature = "webtransport")]
@@ -75,7 +77,7 @@ pub struct Config {
     pub source_url: String,
     /// The package's licences file, served at `/licenses`; no flag sets it.
     pub licenses_path: PathBuf,
-    /// The sign-in's passwd lookup, [`crate::login::account_of`]; tests give a fake.
+    /// The sign-in's passwd lookup, [`crate::sign_in::account_of`]; tests give a fake.
     #[cfg(unix)]
     pub account_of: fn(&str) -> io::Result<(String, u32)>,
     /// `--webtransport`: the QUIC listener on the TCP listener's address and port.
@@ -113,7 +115,7 @@ impl Default for Config {
                 "/usr/share/jdv/licenses.txt"
             }),
             #[cfg(unix)]
-            account_of: crate::login::account_of,
+            account_of: crate::sign_in::account_of,
             webtransport: false,
             trusted: Trusted::default(),
             #[cfg(unix)]
@@ -329,7 +331,7 @@ impl Platform for Unsupported {
 
 pub(crate) struct Shared<P: Platform> {
     pub(crate) router: Router,
-    pub(crate) limits: Arc<Mutex<Limits>>,
+    pub(crate) limits: Arc<Mutex<ConnectionLimits>>,
     /// Per unauthenticated connection, what closes it when it is evicted.
     pub(crate) kills: Mutex<HashMap<u64, Arc<Notify>>>,
     /// Both accept loops add to it; the TCP loop's timer writes the line.
@@ -575,7 +577,7 @@ pub async fn run<P: Platform>(cfg: Config, platform: P) -> io::Result<()> {
         Some(control),
         cfg,
         platform,
-        Pam::system(),
+        SignInBackend::system(),
         stop,
         || {},
     )
@@ -589,7 +591,7 @@ pub async fn run<P: Platform>(cfg: Config, platform: P) -> io::Result<()> {
     let stop = async move {
         ctrl_c.recv().await;
     };
-    let foreground = crate::win_platform::Retry::foreground();
+    let foreground = crate::windows::agent_launch::Retry::foreground();
     bind_then_serve(cfg, platform, stop, foreground, || {}, || {}).await
 }
 
@@ -604,7 +606,7 @@ pub async fn run_until<P: Platform>(
     retrying: impl FnMut(),
     bound: impl FnOnce(),
 ) -> io::Result<()> {
-    let service = crate::win_platform::Retry::service();
+    let service = crate::windows::agent_launch::Retry::service();
     bind_then_serve(cfg, platform, stop, service, retrying, bound).await
 }
 
@@ -615,11 +617,11 @@ async fn bind_then_serve<P: Platform>(
     cfg: Config,
     platform: P,
     stop: impl Future<Output = ()>,
-    retry: crate::win_platform::Retry,
+    retry: crate::windows::agent_launch::Retry,
     mut retrying: impl FnMut(),
     bound: impl FnOnce(),
 ) -> io::Result<()> {
-    use crate::win_platform::{bind_exclusive, bind_retrying};
+    use crate::windows::agent_launch::{bind_exclusive, bind_retrying};
     let bind = async |addr| {
         let bind = || bind_exclusive(addr).and_then(TcpListener::from_std);
         bind_retrying(addr, bind, retry.clone(), tokio::time::sleep, &mut retrying).await
@@ -629,7 +631,16 @@ async fn bind_then_serve<P: Platform>(
         listeners = bind_all(&cfg.listen, cfg.listen_given, bind) => listeners?,
         () = &mut stop => return Ok(()),
     };
-    serve_with(listeners, None, cfg, platform, Pam::system(), stop, bound).await
+    serve_with(
+        listeners,
+        None,
+        cfg,
+        platform,
+        SignInBackend::system(),
+        stop,
+        bound,
+    )
+    .await
 }
 
 /// The CLI socket's listener: none on Windows yet, so `None` is the only value there.
@@ -645,7 +656,7 @@ pub async fn serve<P: Platform>(
     listener: TcpListener,
     cfg: Config,
     platform: P,
-    pam: Pam,
+    pam: SignInBackend,
 ) -> io::Result<()> {
     serve_with(
         vec![listener],
@@ -664,7 +675,7 @@ async fn serve_with<P: Platform>(
     control: Option<ControlListener>,
     cfg: Config,
     platform: P,
-    pam: Pam,
+    pam: SignInBackend,
     stop: impl Future<Output = ()>,
     ready: impl FnOnce(),
 ) -> io::Result<()> {
@@ -710,7 +721,7 @@ async fn serve_with<P: Platform>(
     #[cfg(unix)]
     log_allowed(cfg.allow_groups.as_deref());
     // 256 unauthenticated connections in all with a trusted source, else 64.
-    let limits = Arc::new(Mutex::new(Limits::new(&cfg.trusted)));
+    let limits = Arc::new(Mutex::new(ConnectionLimits::new(&cfg.trusted)));
     let cap = Capability::detect(&cfg.openh264_path, pinned());
     if let Some(line) = h264_notice(&cap) {
         log::info!("{line}");
@@ -728,9 +739,9 @@ async fn serve_with<P: Platform>(
             #[cfg(unix)]
             account_of: cfg.account_of,
             #[cfg(unix)]
-            allowed: crate::login::allow_list(cfg.allow_groups),
+            allowed: crate::sign_in::allow_list(cfg.allow_groups),
             #[cfg(unix)]
-            budget: crate::login_budget::Buckets::new()?,
+            budget: FailureBudget::<HashedBuckets>::new()?,
         },
         limits,
         kills: Mutex::default(),
@@ -839,8 +850,12 @@ async fn accept_tcp<P: Platform>(listener: TcpListener, sh: Arc<Shared<P>>, acce
         tune_quietly(&tcp, jdv_transport::socket::CONGESTION, &warned);
         // Before `admit`, so a source over its rate never takes a slot or evicts a holder.
         let (limiter, trusted) = (&sh.router.limiter, sh.router.trusted.contains(peer.ip()));
-        let limited =
-            lock(limiter).check_conn(Conn::TlsHandshake, Source::from(peer.ip()), trusted, now());
+        let limited = lock(limiter).check_conn(
+            Conn::TlsHandshake,
+            SourceKey::from(peer.ip()),
+            trusted,
+            now(),
+        );
         if limited.is_err() {
             lock(refusals).add(Refused::Rate, Via::Tcp, peer.ip());
             continue; // dropping `tcp` closes it
@@ -871,18 +886,18 @@ impl Shared<Unsupported> {
     pub(crate) fn bare(dir: &Path) -> Self {
         Shared {
             router: Router {
-                pam: Pam::system(),
+                pam: SignInBackend::system(),
                 limiter: Arc::default(),
                 tokens: Arc::default(),
                 trusted: Default::default(),
                 #[cfg(unix)]
                 allow_root: false,
                 #[cfg(unix)]
-                account_of: crate::login::account_of,
+                account_of: crate::sign_in::account_of,
                 #[cfg(unix)]
-                allowed: crate::login::allow_list(None),
+                allowed: crate::sign_in::allow_list(None),
                 #[cfg(unix)]
-                budget: crate::login_budget::Buckets::new().expect("the budget's key"),
+                budget: FailureBudget::<HashedBuckets>::new().expect("the budget's key"),
             },
             limits: Arc::default(),
             kills: Mutex::default(),
@@ -906,7 +921,7 @@ impl Shared<Unsupported> {
 pub(crate) enum Refused {
     /// Over `check_conn`'s handshake rate.
     Rate,
-    /// Refused by `Limits::admit`.
+    /// Refused by `ConnectionLimits::admit`.
     Slots,
 }
 
@@ -1111,7 +1126,7 @@ async fn route<P: Platform>(
     }
     let mut r = match path.as_str() {
         "/ws" if get => {
-            let (src, trusted) = (Source::from(ip), sh.router.trusted.contains(ip));
+            let (src, trusted) = (SourceKey::from(ip), sh.router.trusted.contains(ip));
             match lock(&sh.router.limiter).check_conn(Conn::WsUpgrade, src, trusted, now()) {
                 Ok(()) => ws(&sh, &slot, kill, clock.clone(), &mut req, ip),
                 Err(retry_after_s) => {

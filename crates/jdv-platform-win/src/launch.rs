@@ -19,7 +19,7 @@ use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::*;
 use windows::core::{Error, PCWSTR, PWSTR};
 
-use crate::cmdline;
+use crate::command_line;
 use crate::console_query::{ConsoleQuery, Win32Console};
 use crate::launch_plan::{Flag, Plan, StdHandles, is_absolute};
 use crate::probe::{Code, Failure};
@@ -78,7 +78,6 @@ const INVALID: Code = Code::Win32(ERROR_INVALID_PARAMETER.0);
 /// The Win32 launcher. Each error carries a [`Failure`] naming its call, for `downcast`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Win32Launch;
-pub use Win32Launch as Win32;
 
 impl Launch for Win32Launch {
     fn launch(&self, spawn: &Spawn<'_>) -> io::Result<OwnedHandle> {
@@ -87,7 +86,7 @@ impl Launch for Win32Launch {
         let program = wide(spawn.program.as_os_str());
         let args: Vec<Vec<u16>> = spawn.args.iter().map(|arg| wide(arg)).collect();
         let args: Vec<&[u16]> = args.iter().map(Vec::as_slice).collect();
-        let mut line = cmdline::command_line(&program, &args).ok_or_else(invalid)?;
+        let mut line = command_line::command_line(&program, &args).ok_or_else(invalid)?;
         let program = [&program[..], &[0]].concat();
         if spawn.desktop.contains('\0') {
             return Err(invalid());

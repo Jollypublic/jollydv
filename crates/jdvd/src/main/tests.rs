@@ -111,7 +111,7 @@ fn secure_is_taken_only_right_after_selftest() {
     }
 }
 
-/// `--only LIST` is the `secure` run's alone; its names are checked by win_selftest::only.
+/// `--only LIST` is the `secure` run's alone; its names are checked by `windows::selftest::only`.
 #[test]
 fn only_is_taken_out_of_the_secure_runs_flags() {
     let args = strings(&["--only", "desktop-switch", "--agent-path", "x"]);
@@ -134,7 +134,7 @@ fn the_selftest_exits_before_a_data_directory_is_touched() {
     let after = src.split("async fn main()").nth(1).unwrap();
     let text = after.split("\n}\n").next().unwrap();
     let selftest = text
-        .find("win_selftest::main(")
+        .find("windows::selftest::main(")
         .expect("main runs the selftest");
     let data = text
         .find("data_dirs(")
@@ -1002,24 +1002,24 @@ fn no_core_dumps_clears_the_dumpable_flag() {
     assert_ne!(dumpable_behavior().unwrap(), DumpableBehavior::NotDumpable);
 }
 
-/// The datadir fake, with each call it is asked logged in order.
+/// The `data_dir` fake, with each call it is asked logged in order.
 #[derive(Default)]
 struct Logged {
-    fake: jdv_platform_win::datadir::FakeDataDir,
+    fake: jdv_platform_win::data_dir::FakeDataDir,
     calls: std::cell::RefCell<Vec<String>>,
 }
 
-impl jdv_platform_win::datadir::DataDir for Logged {
+impl jdv_platform_win::data_dir::DataDir for Logged {
     fn program_data(&self) -> Result<PathBuf, u32> {
         self.fake.program_data()
     }
-    fn facts(&self, path: &Path) -> Result<jdv_platform_win::datadir::DirFacts, u32> {
+    fn facts(&self, path: &Path) -> Result<jdv_platform_win::data_dir::DirFacts, u32> {
         self.calls
             .borrow_mut()
             .push(format!("facts {}", path.display()));
         self.fake.facts(path)
     }
-    fn create(&self, path: &Path) -> Result<jdv_platform_win::datadir::Created, u32> {
+    fn create(&self, path: &Path) -> Result<jdv_platform_win::data_dir::Created, u32> {
         self.calls
             .borrow_mut()
             .push(format!("create {}", path.display()));
@@ -1037,11 +1037,11 @@ const USER: &[u8] = &[
 ];
 
 /// What the service's create leaves: owned by SYSTEM, full control for SYSTEM and Administrators alone.
-fn good() -> jdv_platform_win::datadir::DirFacts {
-    use jdv_platform_win::datadir::Entry::Allow;
+fn good() -> jdv_platform_win::data_dir::DirFacts {
+    use jdv_platform_win::data_dir::Entry::Allow;
     use jdv_platform_win::membership::{ADMINISTRATORS, Sid};
     let system = Sid::new(SYSTEM.to_vec());
-    jdv_platform_win::datadir::DirFacts {
+    jdv_platform_win::data_dir::DirFacts {
         reparse_point: false,
         directory: true,
         owner: system.clone(),
@@ -1053,8 +1053,8 @@ fn good() -> jdv_platform_win::datadir::DirFacts {
 }
 
 /// The fake with ProgramData at `C:\ProgramData`, both directories good unless `change` says otherwise.
-fn dirs(change: impl FnOnce(&mut jdv_platform_win::datadir::FakeDataDir)) -> Logged {
-    let mut fake = jdv_platform_win::datadir::FakeDataDir {
+fn dirs(change: impl FnOnce(&mut jdv_platform_win::data_dir::FakeDataDir)) -> Logged {
+    let mut fake = jdv_platform_win::data_dir::FakeDataDir {
         program_data: PathBuf::from(r"C:\ProgramData"),
         ..Default::default()
     };
@@ -1069,9 +1069,9 @@ fn dirs(change: impl FnOnce(&mut jdv_platform_win::datadir::FakeDataDir)) -> Log
 }
 
 fn set(
-    f: &mut jdv_platform_win::datadir::FakeDataDir,
+    f: &mut jdv_platform_win::data_dir::FakeDataDir,
     dir: &str,
-    change: impl FnOnce(&mut jdv_platform_win::datadir::DirFacts),
+    change: impl FnOnce(&mut jdv_platform_win::data_dir::DirFacts),
 ) {
     let mut facts = good();
     change(&mut facts);
@@ -1140,7 +1140,7 @@ fn a_directory_owned_by_a_user_stops_the_start() {
 
 #[test]
 fn a_tls_directory_that_grants_users_read_stops_the_start() {
-    use jdv_platform_win::{datadir::Entry::Allow, membership::Sid};
+    use jdv_platform_win::{data_dir::Entry::Allow, membership::Sid};
     let read = Allow(Sid::new(USERS.to_vec()), 0x0012_00A9);
     let dd = dirs(|f| set(f, TLS, |d| d.dacl.as_mut().unwrap().push(read)));
     let e = data_dirs(&dd, None).unwrap_err();
@@ -1166,7 +1166,7 @@ fn a_missing_directory_is_created_then_checked() {
 
 #[test]
 fn a_directory_that_appears_during_create_is_checked_not_trusted() {
-    use jdv_platform_win::{datadir::Created::Existed, membership::Sid};
+    use jdv_platform_win::{data_dir::Created::Existed, membership::Sid};
     let dd = dirs(|f| {
         f.create.insert(PathBuf::from(DATA), Ok(Existed));
         set(f, DATA, |d| d.owner = Sid::new(USER.to_vec()));
@@ -1251,7 +1251,7 @@ fn display_mode_parses_on_windows() {
 type Said = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<jdv_platform_win::service::State>)>>>;
 
 fn sayer(
-    fake: &std::sync::Arc<jdv_platform_win::service::Fake>,
+    fake: &std::sync::Arc<jdv_platform_win::service::FakeService>,
 ) -> (Said, impl Fn(&str) + Clone + Send + 'static) {
     let (said, fake) = (Said::default(), fake.clone());
     let log = said.clone();
@@ -1260,15 +1260,15 @@ fn sayer(
 }
 
 fn nolog() -> std::sync::Arc<dyn jdv_platform_win::eventlog::EventLog + Send + Sync> {
-    std::sync::Arc::new(jdv_platform_win::eventlog::Fake::default())
+    std::sync::Arc::new(jdv_platform_win::eventlog::FakeEventLog::default())
 }
 
 /// A start error's line is written under its kind's code, after `say`.
 #[test]
 fn a_bad_flag_under_the_scm_writes_its_line_with_1() {
-    use jdv_platform_win::{eventlog::Fake as Log, service::Fake};
+    use jdv_platform_win::{eventlog::FakeEventLog as Log, service::FakeService};
     use std::sync::Arc;
-    let (fake, log) = (Arc::new(Fake::new([])), Arc::new(Log::default()));
+    let (fake, log) = (Arc::new(FakeService::new([])), Arc::new(Log::default()));
     let (_, say) = sayer(&fake);
     let line = "jdvd: --nope".to_owned();
     let why = StartError::BadFlag;
@@ -1278,9 +1278,9 @@ fn a_bad_flag_under_the_scm_writes_its_line_with_1() {
 
 #[test]
 fn a_refused_data_directory_writes_2() {
-    use jdv_platform_win::{eventlog::Fake as Log, service::Fake};
+    use jdv_platform_win::{eventlog::FakeEventLog as Log, service::FakeService};
     use std::sync::Arc;
-    let (fake, log) = (Arc::new(Fake::new([])), Arc::new(Log::default()));
+    let (fake, log) = (Arc::new(FakeService::new([])), Arc::new(Log::default()));
     let (_, say) = sayer(&fake);
     let line = "jdvd: data directory refused".to_owned();
     let why = StartError::DataDir;
@@ -1290,7 +1290,7 @@ fn a_refused_data_directory_writes_2() {
 
 #[test]
 fn error_1063_and_the_foreground_write_nothing() {
-    use jdv_platform_win::{eventlog::Fake as Log, service::Fake};
+    use jdv_platform_win::{eventlog::FakeEventLog as Log, service::FakeService};
     use std::sync::Arc;
     let log = Arc::new(Log::default());
     let say = |_: &str| {};
@@ -1300,7 +1300,7 @@ fn error_1063_and_the_foreground_write_nothing() {
         stop_on_start_error(no_scm, log.clone(), false, why, line.clone(), say),
         2
     );
-    let fake = Arc::new(Fake::new([]));
+    let fake = Arc::new(FakeService::new([]));
     stop_on_start_error(fake, log.clone(), true, StartError::DataDir, line, say);
     assert!(log.calls().is_empty());
 }
@@ -1313,7 +1313,7 @@ fn route(
     dd: &Logged,
     open: std::io::Result<()>,
 ) -> (Option<PathBuf>, Vec<(u32, String)>) {
-    let (events, mut opened) = (jdv_platform_win::eventlog::Fake::default(), None);
+    let (events, mut opened) = (jdv_platform_win::eventlog::FakeEventLog::default(), None);
     service_log(foreground, dd, None, &events, |p| {
         opened = Some(p.to_path_buf());
         open
@@ -1382,11 +1382,11 @@ impl jdv_platform_win::service::Service for NoScm {
 
 #[test]
 fn a_bad_flag_under_the_scm_reports_stopped_with_the_exit_code_and_binds_nothing() {
-    use jdv_platform_win::service::{Fake, State::StoppedOnError};
+    use jdv_platform_win::service::{FakeService, State::StoppedOnError};
     use std::sync::Arc;
     for bad in [&["--nope"][..], &["--max-fps"], &["--max-fps", "fast"]] {
         let e = p(bad).err().unwrap_or_else(|| panic!("{bad:?} accepted"));
-        let fake = Arc::new(Fake::new([]));
+        let fake = Arc::new(FakeService::new([]));
         let (said, say) = sayer(&fake);
         let line = format!("jdvd: {e}");
         let code = stop_on_start_error(
@@ -1398,7 +1398,7 @@ fn a_bad_flag_under_the_scm_reports_stopped_with_the_exit_code_and_binds_nothing
             say,
         );
         assert_eq!(code, 2);
-        assert_eq!(fake.names(), [win_service::NAME]);
+        assert_eq!(fake.names(), [windows::service::NAME]);
         // Stopped with the code and nothing else: no start-pending, so no bind and no running.
         assert_eq!(fake.reported(), [StoppedOnError(EXIT_BAD_FLAG)], "{bad:?}");
         // The line, once, before stopped is reported.
@@ -1409,11 +1409,11 @@ fn a_bad_flag_under_the_scm_reports_stopped_with_the_exit_code_and_binds_nothing
 
 #[test]
 fn a_refused_data_directory_reports_stopped_with_its_own_code() {
-    use jdv_platform_win::service::{Fake, State::StoppedOnError};
+    use jdv_platform_win::service::{FakeService, State::StoppedOnError};
     use std::sync::Arc;
     let dd = dirs(|f| set(f, DATA, |d| d.reparse_point = true));
     let e = data_dirs(&dd, None).unwrap_err();
-    let fake = Arc::new(Fake::new([]));
+    let fake = Arc::new(FakeService::new([]));
     let (said, say) = sayer(&fake);
     let line = format!("jdvd: {e}");
     let code = stop_on_start_error(
@@ -1432,13 +1432,13 @@ fn a_refused_data_directory_reports_stopped_with_its_own_code() {
 
 #[test]
 fn a_bad_flag_in_the_foreground_exits_2() {
-    use jdv_platform_win::service::Fake;
+    use jdv_platform_win::service::FakeService;
     use std::sync::Arc;
     let args = ["--foreground", "--nope"].map(String::from);
     assert!(wants_foreground(&args));
     assert!(!wants_foreground(&["--nope".to_owned()]));
     let e = p(&["--nope"]).err().expect("--nope accepted");
-    let fake = Arc::new(Fake::new([]));
+    let fake = Arc::new(FakeService::new([]));
     let (said, say) = sayer(&fake);
     let line = format!("jdvd: {e}");
     for why in [StartError::BadFlag, StartError::DataDir] {
@@ -1477,19 +1477,21 @@ fn error_1063_with_a_bad_flag_prints_the_line_and_exits_2() {
 
 #[test]
 fn error_1063_with_good_flags_says_how_to_start() {
-    use jdv_platform_win::console_query::{FakeClock, FakeConsole};
+    use jdv_clock::FakeClock;
+    use jdv_platform_win::console_query::FakeConsole;
     use std::sync::Arc;
     assert!(p(&[]).is_ok());
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let host = win_service::Host {
+    let host = windows::service::Host {
         service: Arc::new(NoScm),
         console: Arc::new(FakeConsole::default()),
         clock: Arc::new(FakeClock::new(0)),
         rt: rt.handle().clone(),
-        grace: win_service::GRACE,
+        grace: windows::service::GRACE,
         log: nolog(),
     };
-    let dispatched = win_service::start(host, |_, _| async { panic!("served without the SCM") });
+    let dispatched =
+        windows::service::start(host, |_, _| async { panic!("served without the SCM") });
     assert_eq!(how_to_start(dispatched).unwrap_err(), HOW_TO_START);
     assert!(HOW_TO_START.contains("--foreground") && HOW_TO_START.contains("service jdvd"));
     // Any other dispatcher failure, and serving's own outcome, are kept.

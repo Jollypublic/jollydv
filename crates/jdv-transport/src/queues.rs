@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use jdv_proto::frame::HEADER_LEN;
+use jdv_proto::header::HEADER_LEN;
 use tokio::sync::watch;
 use tokio::time::Instant;
 

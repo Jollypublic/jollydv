@@ -13,7 +13,7 @@ use std::time::Duration;
 use std::pin::Pin;
 
 use jdv_proto::control::{Bye, Control, ErrorCode, Role, SessionKind, SessionSelect};
-use jdv_proto::frame::{FLAG_CBOR, FrameError};
+use jdv_proto::header::{FLAG_CBOR, HeaderError};
 use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::TransportError;
 use jdv_transport::ws::CloseReason;
@@ -26,7 +26,7 @@ use crate::handshake::{Negotiated, refuse};
 use crate::lifecycle::Config;
 use crate::liveness::{Answer, Client};
 use crate::tokens::WinAccount;
-use crate::win_supervise::{Events, Leaving};
+use crate::windows::supervise::{Events, Leaving};
 use jdv_platform_win::membership::Recheck;
 
 /// How long a user is refused after a failed create.
@@ -78,7 +78,7 @@ pub trait Platform: Send + Sync + 'static {
     }
 
     /// A console host's lock on leave; `None` on Linux, where nothing locks at leaving.
-    fn lock_on_leave(&self) -> Option<crate::win_lock::LockOnLeave> {
+    fn lock_on_leave(&self) -> Option<crate::windows::lock::LockOnLeave> {
         None
     }
 }
@@ -253,7 +253,7 @@ impl<P: Platform> Registry<P> {
     ) -> impl Future<Output = Outcome> + Send + use<P> {
         let own = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
         let now = std::time::Instant::now();
-        let tok = crate::login::lock(&own)
+        let tok = crate::sign_in::lock(&own)
             .issue(user, 1000, now)
             .expect("a token");
         self.select_as(user, 1000, peer, req, Revoker::new(own, &tok))
@@ -308,8 +308,8 @@ impl<P: Platform> Registry<P> {
                         Ok(Ok(true))
                     )
                 {
-                    let (from, name) = (peer.to_canonical(), crate::login::user_field(&user));
-                    log::warn!(target: crate::login::AUDIT,
+                    let (from, name) = (peer.to_canonical(), crate::sign_in::user_field(&user));
+                    log::warn!(target: crate::sign_in::AUDIT,
                         "select refused from={from} reason=group uid={uid} user={name}");
                     return Err(SelectError::Forbidden);
                 }
@@ -382,8 +382,9 @@ impl<P: Platform> Registry<P> {
         if let Some(e) = st.sessions.get(&id)
             && e.uid != uid
         {
-            let (from, name, theirs) = (peer.to_canonical(), crate::login::user_field(user), e.uid);
-            log::warn!(target: crate::login::AUDIT,
+            let (from, name, theirs) =
+                (peer.to_canonical(), crate::sign_in::user_field(user), e.uid);
+            log::warn!(target: crate::sign_in::AUDIT,
                 "select refused from={from} session={id} session_uid={theirs} uid={uid} user={name}");
             return Some(Err(SelectError::Forbidden));
         }
@@ -428,7 +429,8 @@ impl<P: Platform> Registry<P> {
                     // A console host's session outlives its agents: no exit ends it, and its supervisor watches
                     // each.
                     let (supervise, exited) = if console {
-                        let events = crate::win_supervise::spawn(&this, channel.clone(), exited);
+                        let events =
+                            crate::windows::supervise::spawn(&this, channel.clone(), exited);
                         (Some(events), None)
                     } else {
                         (None, Some(exited))
@@ -516,7 +518,7 @@ impl<P: Platform> Registry<P> {
     }
 
     /// The platform's lock on leave.
-    pub(crate) fn lock_on_leave(&self) -> Option<crate::win_lock::LockOnLeave> {
+    pub(crate) fn lock_on_leave(&self) -> Option<crate::windows::lock::LockOnLeave> {
         self.platform.lock_on_leave()
     }
 
@@ -680,7 +682,7 @@ async fn open(
         .with_client_alive(console);
     // A Windows console host's Ctrl+Alt+Del is the attention sequence.
     #[cfg(windows)]
-    let ch = ch.with_sas(console.then(|| crate::win_sas::win32(None)));
+    let ch = ch.with_sas(console.then(|| crate::windows::sas::win32(None)));
     let mut ch = ch;
     if let Err(e) = ch.startup().await {
         return Err(format!("startup failed: {e:?}"));
@@ -783,7 +785,9 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
         let m = match m {
             Ok(Some(m)) => m,
             Ok(None) => return ws.close(CloseReason::Normal),
-            Err(TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
+            Err(TransportError::Header(
+                HeaderError::LocalType | HeaderError::WrongChannelOrDir,
+            )) => {
                 return refuse(&ws, ErrorCode::BadMessage, CloseReason::BadMessage);
             }
             Err(e) => return ws.close(CloseReason::for_error(&e)),

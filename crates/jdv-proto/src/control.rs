@@ -4,12 +4,10 @@
 //! Unknown keys are ignored (open maps) and dropped on re-encode.
 
 use crate::cbor::{self, CborError};
+use crate::media::Codec;
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-// The old names, kept for their users.
-pub use self::{ClockSync as Clock, ErrorMessage as Error, LayoutMonitor as Monitor};
 
 /// Why a control body was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,9 +57,6 @@ pub enum Role {
     /// Not granted in v0.1.
     Viewer,
 }
-
-// The one codec type, under its old path for its users.
-pub use crate::media::Codec;
 
 impl TryFrom<String> for Role {
     type Error = &'static str;
@@ -594,13 +589,13 @@ impl TryFrom<String> for SasOutcome {
     }
 }
 
-impl Serialize for crate::local::CaptureReason {
+impl Serialize for crate::local_channel::CaptureReason {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(self.name())
     }
 }
 
-impl<'de> Deserialize<'de> for crate::local::CaptureReason {
+impl<'de> Deserialize<'de> for crate::local_channel::CaptureReason {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
         Self::ALL
@@ -618,7 +613,7 @@ pub struct ConsoleState {
     pub capture: ConsoleCapture,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "some")]
-    pub reason: Option<crate::local::CaptureReason>,
+    pub reason: Option<crate::local_channel::CaptureReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "some")]
     pub sas: Option<SasOutcome>,

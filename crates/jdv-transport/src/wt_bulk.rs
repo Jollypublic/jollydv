@@ -4,7 +4,7 @@
 
 use std::future::pending;
 
-use jdv_proto::frame::Dir;
+use jdv_proto::registry::Direction;
 use jdv_proto::stream::{StreamFramer, StreamMode};
 use wtransport::error::StreamReadError;
 use wtransport::{Connection, RecvStream};
@@ -87,7 +87,7 @@ impl Bulk {
         };
         *slot = Some(Reader {
             stream,
-            framer: StreamFramer::new(Dir::ClientToServer, StreamMode::Bulk, false),
+            framer: StreamFramer::new(Direction::ClientToServer, StreamMode::Bulk, false),
             buf: vec![0; READ_BUF].into_boxed_slice(),
             start: 0,
             end: 0,
@@ -120,7 +120,7 @@ mod tests {
     use crate::CloseReason;
     use crate::wt::WtTransport;
     use crate::wt::tests::{LONG, Live, WAIT, auth, fill_control, key, live, next, next_msg};
-    use jdv_proto::frame::FrameError;
+    use jdv_proto::header::HeaderError;
     use jdv_proto::testing::message;
     use tokio::time::{Instant, sleep, timeout};
     use wtransport::{SendStream, VarInt};
@@ -246,7 +246,7 @@ mod tests {
     async fn bulk_first_message_on_channel_0_is_bad_message() {
         let mut l = authed().await;
         let _s = uni(&l.c, &message(0x0003, &[0xa0])).await;
-        let bad_channel = TransportError::Header(FrameError::BadChannel);
+        let bad_channel = TransportError::Header(HeaderError::BadChannel);
         assert_eq!(next(&mut l.t).await, Err(bad_channel));
         assert_eq!(l.t.close_reason(), Some(CloseReason::BadMessage));
     }

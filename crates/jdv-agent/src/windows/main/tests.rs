@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use jdv_capture::CapturedFrame;
 use jdv_proto::control::{Control, Resize};
-use jdv_proto::frame::{HEADER_LEN, Header};
+use jdv_proto::header::{HEADER_LEN, Header};
 use jdv_proto::input::WheelMode;
 use jdv_proto::local_channel::{self, LocalDirection::JdvdToAgent, message_type as local};
 use jdv_proto::message_type;

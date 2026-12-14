@@ -2,9 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-// The local channel's bodies and type, under their old paths for their users.
-pub use crate::local_channel::message_type::BACKPRESSURE as TYPE_BACKPRESSURE;
-pub use crate::local_channel::{Backpressure, LocalKeyframeRequest as KeyframeRequest};
+use crate::geometry::Region;
 
 /// Why a body was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,9 +62,6 @@ impl TryFrom<String> for Codec {
             .ok_or("unknown codec")
     }
 }
-
-// The region type, under its old path for its users.
-pub use crate::geometry::Region;
 
 /// A `video_frame` body; `payload` is the codec payload (`EncodedVideoChunk` data).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +201,7 @@ impl FrameAck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local_channel::{Backpressure, LocalKeyframeRequest};
 
     #[test]
     fn one_codec_gives_what_each_old_conversion_gave() {
@@ -307,12 +303,12 @@ mod tests {
     #[test]
     fn keyframe_request_golden() {
         let bytes = vector(include_str!("../tests/vectors/body_keyframe_request.hex"));
-        let k = KeyframeRequest { monitor_id: 2 };
-        assert_eq!(KeyframeRequest::decode(&bytes).unwrap(), k);
+        let k = LocalKeyframeRequest { monitor_id: 2 };
+        assert_eq!(LocalKeyframeRequest::decode(&bytes).unwrap(), k);
         assert_eq!(k.encode().to_vec(), bytes);
-        assert_eq!(KeyframeRequest::decode(&[2]), Err(BodyError::Short));
+        assert_eq!(LocalKeyframeRequest::decode(&[2]), Err(BodyError::Short));
         assert_eq!(
-            KeyframeRequest::decode(&[2, 0, 0]),
+            LocalKeyframeRequest::decode(&[2, 0, 0]),
             Err(BodyError::Trailing)
         );
     }

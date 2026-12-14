@@ -3,9 +3,7 @@
 //! A line is [`line_grammar`](crate::line_grammar)'s with the word `SELFTEST`, the grammar the probe's lines use with
 //! the word `PROBE`.
 
-use crate::line_grammar::SelftestWord;
-// The grammar's items under their old paths, kept for their users.
-pub use crate::line_grammar::{Verdict, sanitise};
+use crate::line_grammar::{SelftestWord, Verdict};
 
 /// The most lines a run prints, the `overflow` line included.
 pub const MAX_LINES: usize = 40;
@@ -54,6 +52,7 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::line_grammar::sanitise;
 
     fn pass(name: &str) -> Line {
         Line::new(name, Verdict::Pass, "ok").unwrap()

@@ -182,7 +182,7 @@ impl Quota {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file::MAX_FILE;
+    use crate::file::MAX_FILE_BYTES;
 
     fn at(t0: Instant, secs: u64) -> Instant {
         t0 + Duration::from_secs(secs)
@@ -208,11 +208,11 @@ mod tests {
 
     #[test]
     fn sixteen_gib_an_hour() {
-        assert_eq!(16 * MAX_FILE, QUOTA_BYTES);
+        assert_eq!(16 * MAX_FILE_BYTES, QUOTA_BYTES);
         let t0 = Instant::now();
         let mut q = Quota::default();
         for _ in 0..16 {
-            assert!(q.take(t0, MAX_FILE));
+            assert!(q.take(t0, MAX_FILE_BYTES));
         }
         assert!(!q.take(t0, 1));
         assert_eq!((q.held(), q.bytes()), (16, QUOTA_BYTES));

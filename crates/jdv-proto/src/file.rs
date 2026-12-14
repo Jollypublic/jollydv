@@ -19,10 +19,6 @@ pub const STALL_S: u64 = 60;
 /// Longest `file-cancel` `reason` in bytes.
 pub const MAX_REASON: usize = 64;
 
-// The old names, kept for their users.
-pub use self::{ACK_EVERY_BYTES as ACK_EVERY, MAX_FILE_BYTES as MAX_FILE, STALL_S as STALL_SECS};
-pub use crate::file_name::MAX_FILE_NAME_BYTES as MAX_NAME;
-
 /// `file_cancel` reasons; any other reads as `cancelled`.
 pub const CANCELLED: &str = "cancelled";
 pub const BAD_NAME: &str = "bad_name";

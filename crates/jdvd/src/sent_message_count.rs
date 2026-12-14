@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use jdv_proto::frame::HEADER_LEN;
+use jdv_proto::header::HEADER_LEN;
 use jdv_proto::{local_channel, message_type};
 use jdv_transport::queues::{LinkState, Make};
 use jdv_transport::slots::{SendVideo, SlotState};
@@ -73,9 +73,6 @@ pub struct SentMessageCount {
     bytes: [AtomicU64; 10],
     events: [AtomicU64; 5],
 }
-
-// The old name, kept for the files that still use it.
-pub use SentMessageCount as TxCount;
 
 impl SentMessageCount {
     fn count(&self, k: usize, len: usize) {
@@ -221,7 +218,7 @@ impl<C: ServerConnection> ServerConnection for Counted<'_, C> {
 mod tests {
     use super::*;
     use jdv_proto::channel;
-    use jdv_proto::local::encode_message;
+    use jdv_proto::local_channel::encode_message;
     use jdv_proto::local_channel::message_type::{BACKPRESSURE, LOCAL_KEYFRAME_REQUEST, PAUSE};
     use jdv_proto::media::{Codec, VideoFrame};
 
@@ -303,12 +300,16 @@ mod tests {
         jdv_transport::ws::WsTransport<tokio::io::DuplexStream>,
         tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
     ) {
-        use jdv_proto::frame::Dir;
+        use jdv_proto::registry::Direction;
         use tokio_tungstenite::tungstenite::protocol::Role;
         let (a, b) = tokio::io::duplex(64 * 1024);
-        let ws =
-            jdv_transport::ws::WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None)
-                .await;
+        let ws = jdv_transport::ws::WsTransport::from_raw(
+            a,
+            Role::Server,
+            Direction::ServerToClient,
+            None,
+        )
+        .await;
         ws.auth_done();
         let peer = tokio_tungstenite::WebSocketStream::from_raw_socket(b, Role::Client, None).await;
         (ws, peer)

@@ -10,7 +10,7 @@ use jdv_capture::dxgi::schedule::{FIRST_WAIT as FIRST, SECOND_WAIT as SECOND};
 use jdv_platform_win::desktop::{FOLLOW_RIGHTS, FakeDesktop};
 use jdv_platform_win::display_plan::{Active, Key};
 use jdv_platform_win::probe::Code;
-use jdv_proto::local::CaptureState::{Ok as Fine, Waiting};
+use jdv_proto::local_channel::CaptureState::{Ok as Fine, Waiting};
 use jdv_proto::local_channel::message_type::{CAPTURE_STATE, LAYOUT_REPORT, READY};
 
 type Next = Result<Option<Raw>, Failure>;
@@ -236,7 +236,7 @@ fn damage_is_bounded_and_follows_the_size() {
 /// What jdvd reads, each message's type and body, from an agent that serves a source over
 /// `make`'s capture until end-of-file, which jdvd's end gives at once.
 fn served(make: fn() -> Capture<FakeDesktop, Script>) -> Vec<(u16, Vec<u8>)> {
-    use jdv_proto::frame::{HEADER_LEN, Header};
+    use jdv_proto::header::{HEADER_LEN, Header};
     let (read, theirs) = std::io::pipe().unwrap();
     let (mut back, write) = std::io::pipe().unwrap();
     drop(theirs);
@@ -275,7 +275,7 @@ fn an_agent_started_on_another_desktop_sends_ready_and_its_capture_state() {
             [READY, LAYOUT_REPORT, CAPTURE_STATE],
             "ready, layout_report, capture_state"
         );
-        let layout = jdv_proto::local::LayoutReport::decode(&got[1].1).unwrap();
+        let layout = jdv_proto::local_channel::LayoutReport::decode(&got[1].1).unwrap();
         assert_eq!(
             (layout.monitors[0].w, layout.monitors[0].h),
             (4, 2),

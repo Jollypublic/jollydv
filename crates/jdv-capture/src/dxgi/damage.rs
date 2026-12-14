@@ -15,7 +15,6 @@ pub struct Win32Rect {
     pub right: i32,
     pub bottom: i32,
 }
-pub use Win32Rect as RectI32;
 
 /// A `DXGI_OUTDUPL_MOVE_RECT`: the pixels at `source` (top-left) moved to `destination`, which
 /// gives the size of both.

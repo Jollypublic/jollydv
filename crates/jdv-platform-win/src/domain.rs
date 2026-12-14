@@ -76,7 +76,7 @@ impl Domain for FakeDomain {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32Domain, Win32Domain as Win32};
+pub use win32::Win32Domain;
 
 #[cfg(windows)]
 mod win32 {

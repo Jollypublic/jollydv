@@ -4,9 +4,10 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use jdv_proto::frame::{Dir, FrameError, HEADER_LEN, Header};
+use jdv_proto::header::{HEADER_LEN, Header, HeaderError};
 use jdv_proto::media::VideoFrame;
 use jdv_proto::message_type;
+use jdv_proto::registry::Direction;
 use jdv_proto::tiles::Tile;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
@@ -44,7 +45,7 @@ impl CloseReason {
             TransportError::Closed => Self::Normal,
             TransportError::Full => Self::ControlStall,
             TransportError::NotBinary => Self::NotBinary,
-            TransportError::Header(FrameError::TooLarge) => Self::TooLarge,
+            TransportError::Header(HeaderError::TooLarge) => Self::TooLarge,
             TransportError::Header(_) | TransportError::WebSocket(_) => Self::BadMessage,
         }
     }
@@ -77,7 +78,7 @@ pub struct Shared {
     pub(crate) wake: Notify,
     /// Set once, by whoever ends the connection first; the first reason and time win.
     pub(crate) close: watch::Sender<Option<Closing>>,
-    pub(crate) own: Dir,
+    pub(crate) own: Direction,
     pub(crate) ext_limit: Option<u32>,
 }
 
@@ -138,7 +139,7 @@ impl Shared {
     /// body, never from the caller. The caller holds the `q` lock.
     fn put_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
         let f = VideoFrame::decode(&msg[HEADER_LEN..])
-            .map_err(|_| TransportError::Header(FrameError::Short))?;
+            .map_err(|_| TransportError::Header(HeaderError::Short))?;
         let (monitor, keyframe) = (f.monitor_id, f.keyframe);
         Ok(self
             .slots
@@ -150,7 +151,7 @@ impl Shared {
     pub(crate) fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
         let h = self.check(&msg)?;
         if h.channel != 1 {
-            return Err(TransportError::Header(FrameError::BadChannel));
+            return Err(TransportError::Header(HeaderError::BadChannel));
         }
         let q = self.q.lock().unwrap();
         if self.close.borrow().is_some() {
@@ -186,7 +187,7 @@ impl Shared {
             }
             (2, _) => {
                 let monitor = Tile::decode(&msg[HEADER_LEN..])
-                    .map_err(|_| TransportError::Header(FrameError::Short))?
+                    .map_err(|_| TransportError::Header(HeaderError::Short))?
                     .monitor_id;
                 self.slots.lock().unwrap().push_tile(monitor, msg)?;
                 false
@@ -362,7 +363,7 @@ mod tests {
             ended: watch::channel(None).0,
             wake: Notify::new(),
             close: watch::channel(None).0,
-            own: Dir::ServerToClient,
+            own: Direction::ServerToClient,
             ext_limit: None,
         }
     }
@@ -486,9 +487,10 @@ mod tests {
         #[tokio::test]
         async fn ws_delivers_audio_in_next_order() {
             let (a, b) = duplex(1 << 16);
-            let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+            let server =
+                WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
             let mut client =
-                WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
+                WsTransport::from_raw(b, Role::Client, Direction::ClientToServer, None).await;
             assert!(server.carries_audio());
             let (sent, want) = audio_mix();
             // every send lands before the writer runs (single-threaded runtime)
@@ -506,7 +508,7 @@ mod tests {
             assert_eq!(ServerConnection::audio_dropped(&server), 0);
             assert_eq!(
                 client.send(audio(1)),
-                Err(TransportError::Header(FrameError::WrongChannelOrDir))
+                Err(TransportError::Header(HeaderError::WrongChannelOrDir))
             );
         }
 
@@ -514,9 +516,9 @@ mod tests {
         async fn server_refuses_a_clients_channel_7_before_and_after_auth() {
             let (a, b) = duplex(1 << 16);
             let mut server =
-                WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+                WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
             let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
-            let wrong = Err(TransportError::Header(FrameError::WrongChannelOrDir));
+            let wrong = Err(TransportError::Header(HeaderError::WrongChannelOrDir));
             peer.send(Message::Binary(audio(1).into())).await.unwrap();
             assert_eq!(server.recv().await, wrong);
             server.auth_done();
@@ -525,7 +527,7 @@ mod tests {
             // an unknown type on channel 7 from a client has a body limit of 0
             let unknown = encode_message(7, 0x00F0, 1, b"x");
             peer.send(Message::Binary(unknown.into())).await.unwrap();
-            let too_large = Err(TransportError::Header(FrameError::TooLarge));
+            let too_large = Err(TransportError::Header(HeaderError::TooLarge));
             assert_eq!(server.recv().await, too_large);
         }
     }
@@ -575,7 +577,7 @@ mod tests {
         assert_eq!(s.send_video(b.clone()), Ok(SendVideo::Sent));
         assert_eq!(
             s.send_video(message(0x0004, b"\xa0")),
-            Err(TransportError::Header(FrameError::BadChannel))
+            Err(TransportError::Header(HeaderError::BadChannel))
         );
         let mut out = Vec::new();
         while let Some(v) = s.slots.lock().unwrap().pop_video() {

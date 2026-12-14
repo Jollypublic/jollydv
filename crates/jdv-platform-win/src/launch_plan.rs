@@ -4,7 +4,7 @@
 
 use std::{fmt, io};
 
-use crate::cmdline;
+use crate::command_line;
 use crate::display_plan::Mode;
 
 /// The desktop the agent starts on: the interactive station's, not a service's non-interactive one.
@@ -158,7 +158,7 @@ pub fn plan(
     }
     let args: Vec<Vec<u16>> = args.iter().map(|a| a.encode_utf16().collect()).collect();
     let args: Vec<&[u16]> = args.iter().map(Vec::as_slice).collect();
-    let command_line = cmdline::command_line(&program, &args).ok_or(PlanError::Unquotable)?;
+    let command_line = command_line::command_line(&program, &args).ok_or(PlanError::Unquotable)?;
 
     let mut vars: Vec<(&str, &str)> = ALLOWED
         .iter()

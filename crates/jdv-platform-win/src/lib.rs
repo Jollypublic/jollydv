@@ -5,16 +5,16 @@
 //! only its Win32 type is `cfg(windows)`, as does `desktop`; `service`, with its event queue and fake, builds on every
 //! target and only its Win32 type is `cfg(windows)`. The `probe` module, the Windows probe's data types and its `Probe`
 //! trait, makes no OS call and builds on every target; its Win32 implementation is
-//! `cfg(windows)`. `launch`, `desktop`, `sas` and `service` make their real calls; `cmdline`, the
-//! launch's command-line quoting, `console`, `supervisor`, `leave`, `launch_plan`, `follower`, `account`, `membership`,
-//! `budget` and `budget_table` build everywhere. `console_query`, the console session query and the shared clock,
+//! `cfg(windows)`. `launch`, `desktop`, `sas` and `service` make their real calls; `command_line`, the
+//! launch's command-line quoting, `console_tracker`, `supervisor`, `leave`, `launch_plan`, `follower`, `account_name`,
+//! `membership` and `lockout_policy` build everywhere. `console_query`, the console session query and the shared clock,
 //! builds everywhere with its fakes; only its `Win32Console` and `Win32Clock` are `cfg(windows)`.
 //! `sas_plan`, the attention-sequence plan, builds everywhere with no OS call.
 //! `display_plan`, the display decision, builds everywhere with no OS call too.
 //! `display`, the snapshot that it decides on and the apply and restore of a decision, is
 //! `cfg(windows)`.
 //! `logon`, the account check, builds everywhere with its fake and `Password`; only its
-//! Win32 type is `cfg(windows)`. So does `datadir`, the data directory's check. `net`, the
+//! Win32 type is `cfg(windows)`. So does `data_dir`, the data directory's check. `net`, the
 //! listener's `SO_EXCLUSIVEADDRUSE`, is `cfg(windows)`.
 //! `scm`, what jdvd's selftest asks of the service control manager, builds everywhere with its
 //! types; only its calls are `cfg(windows)`.
@@ -39,7 +39,6 @@
 
 pub mod account_name;
 pub mod audio_probe;
-pub mod budget_table;
 pub mod clipboard;
 pub mod clipboard_gate;
 pub mod clipboard_text;
@@ -88,20 +87,6 @@ pub mod trusted;
 pub mod user_file;
 pub mod user_file_fs;
 pub mod user_file_plan;
-
-// The modules' old paths, kept for their users.
-pub use account_name as account;
-pub use clipboard_gate as clip_gate;
-pub use clipboard_text as clip_text;
-pub use command_line as cmdline;
-pub use console_tracker as console;
-pub use data_dir as datadir;
-pub use followed_desktops as desktops;
-pub use lockout_policy as budget;
-pub use user_file as userfile;
-#[cfg(windows)]
-pub use user_file_fs as userfile_fs;
-pub use user_file_plan as userfile_plan;
 
 /// The UTF-16 text in `buffer` up to its first NUL, or all of it.
 #[cfg(windows)]

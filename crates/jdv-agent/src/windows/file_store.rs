@@ -13,8 +13,8 @@ use std::cell::{Cell, RefCell};
 use std::io::{self, ErrorKind, Read};
 use std::rc::{Rc, Weak};
 
-use jdv_platform_win::userfile_plan::{self as plan, Session, StoreError, Upload, UserFs};
-use jdv_proto::file::MAX_FILE;
+use jdv_platform_win::user_file_plan::{self as plan, Session, StoreError, Upload, UserFs};
+use jdv_proto::file::MAX_FILE_BYTES;
 use jdv_proto::file_name;
 
 use crate::file_upload::FileStore;
@@ -152,7 +152,7 @@ impl<F: UserFs> WinStore<F> {
         for e in plan::list(&mut *fs, g, folder).map_err(io_error)? {
             let stat = fs.stat(g, folder, &e.name).ok();
             if let Some(size) = stat
-                .filter(|s| s.regular && s.size <= MAX_FILE)
+                .filter(|s| s.regular && s.size <= MAX_FILE_BYTES)
                 .map(|s| s.size)
             {
                 let (name, mtime, inode) = (e.name, (e.written, 0), e.id);

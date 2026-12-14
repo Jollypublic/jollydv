@@ -1,20 +1,21 @@
 use super::*;
 use crate::auth::Revoker;
-use crate::login::PAD;
 use crate::sessions::tests::serving::{self, start_as};
 use crate::sessions::tests::{ip, own};
 use crate::sessions::{Attached, Gone, Registry, SelectError};
+use crate::sign_in::PAD;
 use crate::tokens::{Open, Tokens};
-use crate::win_platform::tests::{Host, host_with};
+use crate::windows::agent_launch::tests::{Host, host_with};
 use data_encoding::BASE64URL_NOPAD;
 use futures_util::SinkExt;
-use jdv_platform_win::account::LISTED;
-use jdv_platform_win::budget::FIXED;
+use jdv_platform_win::account_name::LISTED;
 use jdv_platform_win::domain::FakeDomain;
+use jdv_platform_win::lockout_policy::FIXED;
 use jdv_platform_win::logon::{Checked, FakeLogon, LOGON_FAILURE};
 use jdv_platform_win::membership::{DENY_ONLY, ENABLED, Group};
-use jdv_platform_win::policy::{Calls, Fake as FakePolicy};
-use jdv_proto::control::{Codec, ErrorCode};
+use jdv_platform_win::policy::{Calls, FakePolicy};
+use jdv_proto::control::ErrorCode;
+use jdv_proto::media::Codec;
 use tokio::time::Instant as T;
 
 const FROM: &str = "2001:db8::1";
@@ -80,16 +81,16 @@ fn fx_with(
     let fake = Arc::new(FakeLogon::new(script));
     let domain = Arc::new(FakeDomain::new(domain));
     let router = Router {
-        pam: crate::platform::Pam::system(),
+        pam: crate::platform::SignInBackend::system(),
         limiter: Arc::default(),
         tokens: Arc::default(),
         trusted: Default::default(),
         #[cfg(unix)]
         allow_root: false,
         #[cfg(unix)]
-        account_of: crate::login::account_of,
+        account_of: crate::sign_in::account_of,
         #[cfg(unix)]
-        allowed: crate::login::allow_list(None),
+        allowed: crate::sign_in::allow_list(None),
         #[cfg(unix)]
         budget: crate::failure_budget::FailureBudget::new().unwrap(),
     };

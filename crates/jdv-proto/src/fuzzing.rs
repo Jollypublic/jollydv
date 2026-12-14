@@ -2,7 +2,7 @@
 //! stable, by the tests below. A property never panics except through an `assert!` of an invariant.
 
 use crate::audio::AudioRequest;
-use crate::audio_relay::{AudioRelay, Outcome, StateOutcome};
+use crate::audio_relay::{AudioRelay, AudioVerdict, StateVerdict};
 use crate::cbor;
 use crate::control::Bstr;
 use crate::control::{
@@ -13,12 +13,10 @@ use crate::control_socket::{Request, Response};
 use crate::file::CHUNK;
 use crate::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer};
 use crate::file_relay::{Action, FileRelay};
-use crate::frame::{
-    Direction as FrameDir, HEADER_LEN, Header, HeaderError, LOCAL_TYPES, MAX_EXTENSION_BODY,
-    TypeDir, max_body,
-};
+use crate::header::{HEADER_LEN, Header, HeaderError};
 use crate::local_channel::{LocalDirection, table, validate_message};
 use crate::message_type::{FILE_ACCEPT, FILE_CHUNK, FILE_OFFER};
+use crate::registry::{Direction as FrameDir, LOCAL_TYPES, MAX_EXTENSION_BODY, TypeDir, max_body};
 use crate::stream::{PRE_AUTH_BYTES, StreamFramer, StreamMode};
 
 /// agent → jdvd: a message accepted by `validate_message` is in the table and within its limit.
@@ -209,7 +207,7 @@ pub fn binary_bodies(data: &[u8]) {
 /// Local bodies: every typed local body that decodes `data` reaches a fixed point under
 /// encode → decode → encode.
 pub fn local_bodies(data: &[u8]) {
-    use crate::local::{
+    use crate::local_channel::{
         Ack, AudioOn, AudioState, CaptureState, ClientAlive, InputDesktop, LayoutReport, Lock,
         LockResult, Ready, Start, Started,
     };
@@ -235,7 +233,7 @@ pub fn local_bodies(data: &[u8]) {
 /// each, and serde_json reads the body as an object with exactly those two keys, holding the same
 /// strings. The converse isn't required: jdv's parser also refuses duplicate and other keys.
 pub fn sign_in_body(data: &[u8]) {
-    let Some((user, password)) = crate::login::parse_creds(data) else {
+    let Some((user, password)) = crate::sign_in_body::parse_creds(data) else {
         return;
     };
     let password = std::str::from_utf8(&password).expect("an accepted password must be UTF-8");
@@ -654,9 +652,9 @@ pub fn file_relay(data: &[u8]) {
 /// second holds more than 100 forwards. A second is counted as the relay counts it: it starts at
 /// the first forward a second or more after the last one started (so a sliding second may hold
 /// two seconds' 100).
-fn audio_ops(data: &[u8]) -> Vec<Outcome> {
+fn audio_ops(data: &[u8]) -> Vec<AudioVerdict> {
     use crate::audio::{AUDIO_HEADER, Audio, CODEC_OPUS, FLAG_FIRST};
-    use crate::local::AudioState;
+    use crate::local_channel::AudioState;
     let Some((&first, mut data)) = data.split_first() else {
         return Vec::new();
     };
@@ -687,7 +685,7 @@ fn audio_ops(data: &[u8]) -> Vec<Outcome> {
                 wish = if enabled && epoch { k == 3 } else { wish };
             }
             5 => {
-                let fatal = matches!(r.agent_state(body, now), StateOutcome::Fatal(_));
+                let fatal = matches!(r.agent_state(body, now), StateVerdict::Fatal(_));
                 assert_eq!(fatal, AudioState::decode(body).is_err(), "{body:?}");
             }
             k => {
@@ -715,11 +713,11 @@ fn audio_ops(data: &[u8]) -> Vec<Outcome> {
                     }
                 };
                 match (&out, fatal) {
-                    (Outcome::Fatal(why), Some(want)) => assert_eq!(*why, want),
-                    (Outcome::Fatal(_), None) | (_, Some(_)) => panic!("{fatal:?}: {out:?}"),
+                    (AudioVerdict::Fatal(why), Some(want)) => assert_eq!(*why, want),
+                    (AudioVerdict::Fatal(_), None) | (_, Some(_)) => panic!("{fatal:?}: {out:?}"),
                     _ => {}
                 }
-                if let Outcome::Forward(f) = &out {
+                if let AudioVerdict::Forward(f) = &out {
                     assert!(enabled && can && epoch && wish, "forwarded while off");
                     let a = Audio::decode(f).expect("a forwarded body must decode");
                     assert_eq!(f[AUDIO_HEADER - 1] & !FLAG_FIRST, 0, "reserved flag bits");

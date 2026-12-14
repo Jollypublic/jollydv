@@ -19,7 +19,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::agent_relay::{AgentChannel, ChannelError};
 use crate::sessions::{CONSOLE, Created, Exited, Platform, Registry, SHUTDOWN_GRACE};
-use crate::win_lock::{Outcome, on_leave};
+use crate::windows::lock::{Outcome, on_leave};
 
 /// What an attach tells the supervisor: when, what, and the attach's sequence number in the registry.
 type Told = (Instant, Event, u64);

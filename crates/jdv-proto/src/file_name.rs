@@ -3,8 +3,6 @@
 
 /// Longest file name in bytes, for every check of one.
 pub const MAX_FILE_NAME_BYTES: usize = 255;
-// The old name, kept for its users.
-pub use self::MAX_FILE_NAME_BYTES as MAX_LEN;
 
 /// The rule a name breaks. [`check`] tests them in this order and reports the first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,8 +202,12 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 12, "one refused name per rule: {seen:?}");
-        assert!(accept.iter().any(|n| n.as_str().unwrap().len() == MAX_LEN));
-        assert!(too_long.contains(&(MAX_LEN + 1)));
+        assert!(
+            accept
+                .iter()
+                .any(|n| n.as_str().unwrap().len() == MAX_FILE_NAME_BYTES)
+        );
+        assert!(too_long.contains(&(MAX_FILE_NAME_BYTES + 1)));
     }
 
     #[test]
@@ -231,7 +233,10 @@ mod tests {
         let n = "a".repeat(251) + ".txt";
         assert_eq!(suffixed(&n, 1), None);
         let fits = "a".repeat(247) + ".txt";
-        assert_eq!(suffixed(&fits, 1).map(|s| s.len()), Some(MAX_LEN));
+        assert_eq!(
+            suffixed(&fits, 1).map(|s| s.len()),
+            Some(MAX_FILE_NAME_BYTES)
+        );
     }
 
     /// The Cf ranges, inclusive.

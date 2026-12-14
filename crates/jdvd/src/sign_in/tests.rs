@@ -5,7 +5,7 @@ use super::*;
 use jdv_platform_linux::pam::{AuthError, PamBackend};
 use tokio::time::Instant as T;
 
-/// jdv-proto's per-field limit (`jdv_proto::login`), which `request_rules` probes.
+/// jdv-proto's per-field limit (`jdv_proto::sign_in_body`), which `request_rules` probes.
 const MAX_FIELD: usize = 1024;
 
 /// Records the names that reach it; with `all`, accepts every name. The third field records
@@ -98,7 +98,7 @@ fn router_apart(names: &[&str]) -> (Router, Arc<TestPam>) {
 fn router_on<P: PamBackend>(allow_root: bool, pam: P) -> (Router, Arc<P>) {
     let pam = Arc::new(pam);
     let r = Router {
-        pam: Pam::new(pam.clone()),
+        pam: SignInBackend::new(pam.clone()),
         limiter: Arc::default(),
         tokens: Arc::default(),
         trusted: Default::default(),

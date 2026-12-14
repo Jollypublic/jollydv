@@ -9,8 +9,8 @@ use std::collections::VecDeque;
 
 use jdv_proto::control::{Control, KeyframeRequest as ClientRequest};
 use jdv_proto::geometry::Region;
-use jdv_proto::local::{self, Monitor};
-use jdv_proto::media::{Codec, KeyframeRequest, VideoFrame};
+use jdv_proto::local_channel::{LocalKeyframeRequest, ReportedMonitor};
+use jdv_proto::media::{Codec, VideoFrame};
 use jdv_proto::{channel, local_channel, message_type};
 use jdv_transport::ServerConnection;
 use jdv_transport::slots::SendVideo;
@@ -62,8 +62,8 @@ impl Video {
         &mut self,
         body: &[u8],
         open: bool,
-        monitors: &[Monitor],
-        written: &[Monitor],
+        monitors: &[ReportedMonitor],
+        written: &[ReportedMonitor],
         client: &C,
     ) -> Result<Option<SendVideo>, ChannelError> {
         let f = VideoFrame::decode(body).map_err(|_| ChannelError::Body)?;
@@ -108,7 +108,7 @@ impl Video {
             return Ok(None); // until its first keyframe of the epoch: dropped silently (§2)
         }
         let sent = client
-            .send_video(local::encode_message(
+            .send_video(local_channel::encode_message(
                 message_type::VIDEO_FRAME,
                 channel::VIDEO,
                 false,
@@ -139,7 +139,11 @@ impl Video {
 
     /// A client `keyframe_request` body: the local `keyframe_request` to queue for the agent, or
     /// `None` when it doesn't decode, names a monitor not in `monitors`, or one is outstanding.
-    pub fn on_client_request(&mut self, body: &[u8], monitors: &[Monitor]) -> Option<Vec<u8>> {
+    pub fn on_client_request(
+        &mut self,
+        body: &[u8],
+        monitors: &[ReportedMonitor],
+    ) -> Option<Vec<u8>> {
         let r = ClientRequest::decode(body).ok()?;
         let id = u16::try_from(r.monitor).ok()?;
         if !monitors.iter().any(|m| m.id == id) {
@@ -171,8 +175,8 @@ impl Video {
     pub fn on_drained(&mut self) -> Vec<Vec<u8>> {
         let ids = std::mem::take(&mut self.deferred);
         let request = |id: u16| {
-            let body = KeyframeRequest { monitor_id: id }.encode();
-            local::encode_message(
+            let body = LocalKeyframeRequest { monitor_id: id }.encode();
+            local_channel::encode_message(
                 local_channel::message_type::LOCAL_KEYFRAME_REQUEST,
                 0,
                 false,
@@ -193,8 +197,8 @@ impl Video {
             return None;
         }
         self.outstanding.push(id);
-        let body = KeyframeRequest { monitor_id: id }.encode();
-        Some(local::encode_message(
+        let body = LocalKeyframeRequest { monitor_id: id }.encode();
+        Some(local_channel::encode_message(
             local_channel::message_type::LOCAL_KEYFRAME_REQUEST,
             0,
             false,

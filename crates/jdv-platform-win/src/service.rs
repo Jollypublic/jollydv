@@ -139,8 +139,6 @@ pub struct FakeService {
     names: Mutex<Vec<String>>,
 }
 
-pub use FakeService as Fake;
-
 impl FakeService {
     pub fn new(script: impl IntoIterator<Item = Popped>) -> Self {
         Self {
@@ -194,7 +192,7 @@ impl Service for FakeService {
 }
 
 #[cfg(windows)]
-pub use win32::{Win32Service, Win32Service as Win32};
+pub use win32::Win32Service;
 
 #[cfg(windows)]
 mod win32 {

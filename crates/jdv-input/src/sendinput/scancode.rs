@@ -15,7 +15,6 @@ pub enum InjectedKey {
     /// A virtual key, injected with no scan-code flag (the exception list: `Pause` alone).
     Virtual(u16),
 }
-pub use InjectedKey as Key;
 
 /// `VK_PAUSE`, from Microsoft's *Virtual-Key Codes* page.
 pub const VK_PAUSE: u16 = 0x13;

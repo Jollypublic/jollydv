@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
 use jdv_proto::control::{AudioCodec, Bye, Control, ErrorCode, ErrorMessage, Hello, Welcome};
-use jdv_proto::frame::{FLAG_CBOR, FrameError};
+use jdv_proto::header::{FLAG_CBOR, HeaderError};
 use jdv_proto::media::Codec;
 use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::TransportError;
@@ -96,7 +96,9 @@ pub async fn negotiate<C: Client>(
                 return None;
             }
             // The transport leaves these to us, so `error` can go out before the close.
-            Err(TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)) => {
+            Err(TransportError::Header(
+                HeaderError::LocalType | HeaderError::WrongChannelOrDir,
+            )) => {
                 bad(&ws);
                 return None;
             }

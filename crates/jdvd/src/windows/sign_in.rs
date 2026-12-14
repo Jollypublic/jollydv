@@ -1,6 +1,6 @@
 //! `/login` with a Windows account.
 //!
-//! The typed name is parsed first (`account::parse`), with no OS call, and a name that doesn't parse never reaches
+//! The typed name is parsed first (`account_name::parse`), with no OS call, and a name that doesn't parse never reaches
 //! the `Logon` seam. The check runs on the blocking pool, and the token's groups decide membership of Administrators
 //! with `membership`'s `member` and `decide`, given no member list: the probe found the group enabled on a network
 //! token, so the fallback stays off. Every failure, a refused membership included, is the one `auth_failed` reply on
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use http::StatusCode as S;
 use http::header::RETRY_AFTER;
-use jdv_platform_win::account::{self, Account, NameError};
+use jdv_platform_win::account_name::{self, Account, NameError};
 use jdv_platform_win::domain::{Domain, is_local};
 use jdv_platform_win::lockout_policy;
 use jdv_platform_win::logon::{Logon, Password};
@@ -144,7 +144,7 @@ impl Signin {
     /// `/login`'s blocking step alone, for `jdvd.exe selftest`'s sign-in lines: no failure budget, limiter,
     /// token or audit line. `password` is zeroed whatever the outcome, as in [`login`].
     pub(crate) fn selftest(&self, user: &str, password: Zeroizing<Vec<u8>>) -> Result<(), Why> {
-        let account = account::parse(user, &self.computer);
+        let account = account_name::parse(user, &self.computer);
         check(&*self.logon, &self.domain, account, password).map(drop)
     }
 }
@@ -241,7 +241,7 @@ pub(crate) async fn login(
     peer: IpAddr,
 ) -> Resp {
     // No OS call, and ahead of the limiter, where the failure budget keys on it.
-    let account = account::parse(&user, &signin.computer);
+    let account = account_name::parse(&user, &signin.computer);
     // The per-user rule keys on the parsed name's key, the user part, which every spelling shares.
     let key = account
         .as_ref()
@@ -316,7 +316,7 @@ fn check(
     drop(password);
     let mut wide = wide.ok_or(Why::Password)?;
     let checked = logon.check(&account, &mut wide).map_err(|code| {
-        let account::Outcome::AuthFailed { log } = account::outcome(code);
+        let account_name::Outcome::AuthFailed { log } = account_name::outcome(code);
         Why::Code(log)
     })?;
     // By the SID, never by the typed name, which only the budget reads.

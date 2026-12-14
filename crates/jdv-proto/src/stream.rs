@@ -2,7 +2,8 @@
 //! WebTransport"). Pure: the caller feeds what it read and
 //! takes whole messages. The browser's framer passes the same `tests/vectors/stream_framing.json`.
 
-use crate::frame::{Direction, HEADER_LEN, Header, HeaderError};
+use crate::header::{HEADER_LEN, Header, HeaderError};
+use crate::registry::Direction;
 
 /// Most bytes a framer takes in all before `auth_done` (protocol §1).
 pub const PRE_AUTH_BYTES: usize = 64;

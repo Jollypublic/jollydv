@@ -8,7 +8,7 @@ use crate::sessions::tests::{Fake, Reg, ip, own, row, select_id};
 use crate::sessions::{Registry, SelectError};
 use futures_util::SinkExt;
 use jdv_proto::control::{Bye, Control, ErrorMessage};
-use jdv_proto::frame::{HEADER_LEN, Header};
+use jdv_proto::header::{HEADER_LEN, Header};
 use jdv_proto::local_channel::{self, Start};
 use jdv_proto::media::Codec;
 use jdv_transport::ws::WsTransport;
@@ -17,9 +17,6 @@ use std::sync::atomic::Ordering::SeqCst;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(unix)]
 use tokio::net::UnixStream;
-
-// The old names, kept for linux/platform/tests.rs and sessions/tests.rs.
-pub(crate) use jdv_proto::local_channel::message_type::{PAUSE, SHUTDOWN};
 
 #[test]
 fn default_config_caps_at_10_mbit_and_30_fps() {
@@ -95,15 +92,18 @@ async fn start_with_the_configured_values_on_attach_and_pause_on_detach() {
 #[cfg(unix)]
 #[tokio::test]
 async fn expired_takes_any_client() {
-    use jdv_proto::frame::Dir;
+    use jdv_proto::registry::Direction;
     use tokio_tungstenite::WebSocketStream;
     use tokio_tungstenite::tungstenite::protocol::Role as WsRole;
     let (a, b) = tokio::io::duplex(1 << 16);
-    let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+    let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     ws.auth_done();
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
-    let count = Arc::new(crate::tx_count::TxCount::default());
-    expired(&crate::tx_count::Counted::new(&mut ws, count.clone()));
+    let count = Arc::new(crate::sent_message_count::SentMessageCount::default());
+    expired(&crate::sent_message_count::Counted::new(
+        &mut ws,
+        count.clone(),
+    ));
     let (t, body) = next_answering(&mut c).await.expect("bye");
     assert_eq!(t, 0x000F);
     assert_eq!(Bye::decode(&body).unwrap().reason, "expired");
@@ -115,20 +115,21 @@ async fn expired_takes_any_client() {
 #[cfg(unix)]
 #[tokio::test]
 async fn attach_takes_any_client() {
+    use crate::sent_message_count::{Counted, SentMessageCount};
     use crate::sessions::tests::serving::msg;
-    use crate::tx_count::{Counted, TxCount};
     use jdv_proto::control::Hello;
-    use jdv_proto::frame::{Dir, FLAG_CBOR};
+    use jdv_proto::header::FLAG_CBOR;
+    use jdv_proto::registry::Direction;
     use tokio_tungstenite::WebSocketStream;
     use tokio_tungstenite::tungstenite::protocol::Role as WsRole;
     let (r, fake) = reg(Fake::default(), Config::default());
     let (a, b) = tokio::io::duplex(1 << 16);
-    let mut ws = WsTransport::from_raw(a, WsRole::Server, Dir::ServerToClient, None).await;
+    let mut ws = WsTransport::from_raw(a, WsRole::Server, Direction::ServerToClient, None).await;
     let mut c = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
     let tokens = Arc::new(std::sync::Mutex::new(crate::tokens::Tokens::default()));
-    let tok = crate::login::lock(&tokens).issue("alice", 1000, std::time::Instant::now());
+    let tok = crate::sign_in::lock(&tokens).issue("alice", 1000, std::time::Instant::now());
     let tok = tok.unwrap();
-    let count = Arc::new(TxCount::default());
+    let count = Arc::new(SentMessageCount::default());
     let (tx, _rx) = oneshot::channel();
     let cap = crate::capability::Capability::with_h264(false);
     let counted = Counted::new(&mut ws, count.clone());
@@ -203,13 +204,13 @@ async fn logout_revokes_the_token_and_the_session_keeps_running() {
     );
     let now = std::time::Instant::now();
     use crate::tokens::Open;
-    assert_eq!(crate::login::lock(&tokens).open(&tok, now), Open::Unknown);
+    assert_eq!(crate::sign_in::lock(&tokens).open(&tok, now), Open::Unknown);
     // A fresh token still attaches to the running session.
     let (fresh, (_h2, mut c2)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
     c2.send(select("owner")).await.unwrap();
     assert_eq!(started(&mut a).await.epoch, 2);
     assert!(matches!(
-        crate::login::lock(&tokens).open(&fresh, now),
+        crate::sign_in::lock(&tokens).open(&fresh, now),
         Open::Opened(..)
     ));
     assert_eq!((fake.calls.load(SeqCst), fake.kills.load(SeqCst)), (1, 0));
@@ -447,7 +448,7 @@ async fn an_agent_failure_inside_attach_then_the_users_select_creates_a_new_sess
 /// Whether `tok` still opens a connection.
 fn valid(tokens: &std::sync::Mutex<crate::tokens::Tokens>, tok: &[u8; 32]) -> bool {
     let now = std::time::Instant::now();
-    let open = crate::login::lock(tokens).open(tok, now);
+    let open = crate::sign_in::lock(tokens).open(tok, now);
     matches!(open, crate::tokens::Open::Opened(..))
 }
 
@@ -486,7 +487,7 @@ async fn an_attached_connection_whose_token_is_revoked_gets_bye_expired() {
     use crate::sessions::tests::serving::start_on;
     let (r, fake) = reg(Fake::default(), Config::default());
     let (tokens, tok, (h, mut c), mut a) = attached_on(&r, &fake).await;
-    crate::login::lock(&tokens).revoke(&tok);
+    crate::sign_in::lock(&tokens).revoke(&tok);
     assert_eq!(bye_soon(&mut c).await, "expired");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
@@ -516,7 +517,7 @@ async fn a_connection_waiting_for_the_channel_gets_bye_expired_on_the_revoke() {
     // Its select has superseded the test's hold: it waits for the lock now.
     assert_eq!((&mut held.superseded).await, Ok(Gone::Superseded));
     tokio::time::sleep(Duration::from_millis(10)).await;
-    crate::login::lock(&tokens).revoke(&tok);
+    crate::sign_in::lock(&tokens).revoke(&tok);
     assert_eq!(bye_soon(&mut c).await, "expired");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();

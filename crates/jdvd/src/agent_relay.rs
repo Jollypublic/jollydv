@@ -1,7 +1,7 @@
 //! The agent's end of the local channel (spec/local-channel.md §1–§3).
 //!
 //! An [`AgentChannel`] owns the agent's socket for the whole session, never one client's. A reader
-//! task frames against `jdv_proto::local`: it checks the header (table, flags, length) before it
+//! task frames against `jdv_proto::local_channel`: it checks the header (table, flags, length) before it
 //! reads or allocates a body, decodes the body and re-encodes CBOR with unknown keys dropped. It
 //! reserves the one slot of its queue *before* it reads a message, so it holds at most one body
 //! and stops reading the socket while the slot is taken: a paused agent's socket just backs up.
@@ -43,8 +43,8 @@ use jdv_proto::control::{
 use jdv_proto::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer, IO};
 use jdv_proto::file_quota::{Quota, QuotaLimits};
 use jdv_proto::file_relay::{self as fr, Action, FileRelay};
-use jdv_proto::frame::{FrameError, HEADER_LEN, Header};
 use jdv_proto::header::{FLAG_CBOR, encode_message};
+use jdv_proto::header::{HEADER_LEN, Header, HeaderError};
 use jdv_proto::local_channel::{self, Ack, AudioOn, Backpressure, LayoutReport, LocalDirection};
 use jdv_proto::local_channel::{AudioState, CaptureState, InputDesktop, Start, Started};
 use jdv_proto::local_channel::{LocalType, Ready, ReportedMonitor};
@@ -54,9 +54,9 @@ use jdv_transport::slots::{SendVideo, SlotState};
 use jdv_transport::ws::CloseReason;
 use jdv_transport::{ServerConnection, Transport, TransportError};
 
-use crate::clipboard::{Clipboard, ClipboardVerdict, Who};
-use crate::control_rate::ControlRate;
-use crate::input::{InputGate, InputVerdict};
+use crate::clipboard_relay::{Clipboard, ClipboardVerdict, Who};
+use crate::control_rate_window::ControlRate;
+use crate::input_relay::{InputGate, InputVerdict};
 use crate::liveness::{AlivePacer, Answer, Liveness, SendStamped};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
@@ -99,7 +99,7 @@ const TX_PERIOD: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelError {
     /// Bad framing, type, flags or length.
-    Frame(FrameError),
+    Frame(HeaderError),
     /// A body that does not decode.
     Body,
     /// The agent closed the channel.
@@ -283,7 +283,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
 fn end_client<C: ServerConnection>(client: &C, e: &TransportError) {
     if matches!(
         e,
-        TransportError::Header(FrameError::LocalType | FrameError::WrongChannelOrDir)
+        TransportError::Header(HeaderError::LocalType | HeaderError::WrongChannelOrDir)
     ) {
         bad_message(client, "a local-only type, or a wrong channel or direction");
     }
@@ -344,16 +344,16 @@ pub struct AgentChannel {
     writes: VecDeque<Instant>,
     session: String,
     codecs: Vec<Codec>,
-    video: crate::agent_video::Video,
-    tiles: crate::tiles::Tiles,
-    resizer: crate::resize::Resizer,
-    cursor: crate::resize::CursorRelay,
+    video: crate::video_relay::Video,
+    tiles: crate::tile_relay::Tiles,
+    resizer: crate::resize_relay::Resizer,
+    cursor: crate::resize_relay::CursorRelay,
     /// The next `stats`, and since the attach: frames `send_video` took (when, bytes), drops.
     stats_due: Instant,
     sent: VecDeque<(Instant, usize)>,
     drops: u64,
     /// What the attached client was sent since `tx_since`, by type.
-    count: Arc<crate::tx_count::TxCount>,
+    count: Arc<crate::sent_message_count::SentMessageCount>,
     tx_since: Instant,
     /// Whether the agent was told `backpressure` full, and the client's `drained` count seen.
     bp_full: bool,
@@ -399,9 +399,9 @@ pub struct AgentChannel {
     violated: bool,
     /// A Windows console host's attention sequence.
     #[cfg(any(windows, test))]
-    sas: Option<crate::win_sas::Sequence>,
+    sas: Option<crate::windows::sas::Sequence>,
     /// A console host's `console_state`.
-    console: Option<crate::win_console::Watch>,
+    console: Option<crate::windows::console::Watch>,
 }
 
 impl AgentChannel {
@@ -531,15 +531,18 @@ impl AgentChannel {
     #[cfg(any(windows, test))]
     pub fn with_sas(
         mut self,
-        seams: Option<std::sync::Arc<crate::win_sas::Seams>>,
+        seams: Option<std::sync::Arc<crate::windows::sas::Seams>>,
     ) -> AgentChannel {
-        self.sas = seams.map(crate::win_sas::Sequence::new);
+        self.sas = seams.map(crate::windows::sas::Sequence::new);
         self
     }
 
     /// A console host's channel, given the reads of the console's lock flag: it sends `console_state`.
-    pub fn with_console(mut self, reads: Option<Arc<dyn crate::win_lock::Reads>>) -> AgentChannel {
-        self.console = reads.map(crate::win_console::Watch::new);
+    pub fn with_console(
+        mut self,
+        reads: Option<Arc<dyn crate::windows::lock::Reads>>,
+    ) -> AgentChannel {
+        self.console = reads.map(crate::windows::console::Watch::new);
         self
     }
 
@@ -850,7 +853,7 @@ impl AgentChannel {
         // Every send to the client is counted by type; the count starts at zero.
         self.count.take("", 0.0);
         self.tx_since = Instant::now();
-        let client = &mut crate::tx_count::Counted::new(client, self.count.clone());
+        let client = &mut crate::sent_message_count::Counted::new(client, self.count.clone());
         let mut q = self.queued.subscribe();
         self.logout = false;
         // Here too: a supersede or an expired token drops `attach` before its own reset.
@@ -1126,7 +1129,7 @@ impl AgentChannel {
         None
     }
 
-    /// An agent `video_frame`, open epoch or not: agent_video.rs's checks, then `send_video`.
+    /// An agent `video_frame`, open epoch or not: video_relay.rs's checks, then `send_video`.
     async fn on_video_frame<C: ServerConnection>(
         &mut self,
         m: &Msg,
@@ -1189,7 +1192,7 @@ impl AgentChannel {
     }
 
     /// The relay loop's one timer: the earliest of `stats`, the pending `resize` and `cursor`
-    /// (crate::resize) and the clipboard's rate windows.
+    /// (crate::resize_relay) and the clipboard's rate windows.
     fn next_deadline(&self) -> Instant {
         // The pending `resize` waits for room in the queue to the agent, as `tile_dropped` does.
         let room = self.queued.borrow().bytes < QUEUE_LIMIT;
@@ -1264,7 +1267,7 @@ impl AgentChannel {
         if let Some(b) = self
             .console
             .as_mut()
-            .and_then(crate::win_console::Watch::message)
+            .and_then(crate::windows::console::Watch::message)
         {
             drop(client.send(encode_message(
                 channel::CONTROL,
@@ -1656,7 +1659,7 @@ impl AgentChannel {
             let _ = self.send(m).await;
             if on && !self.audio_logged {
                 self.audio_logged = true;
-                let user = crate::login::user_field(&self.user);
+                let user = crate::sign_in::user_field(&self.user);
                 log::info!(target: "jdv::audio", "[{}] audio on user={user}", self.session);
             }
         }

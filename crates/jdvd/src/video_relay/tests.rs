@@ -1,12 +1,13 @@
 use super::*;
 use crate::agent_relay::AgentChannel;
 use crate::liveness::Liveness;
-use jdv_proto::frame::{Dir, HEADER_LEN, Header};
-use jdv_proto::local::{LayoutReport, Ready, Started, encode_message};
+use jdv_proto::header::{HEADER_LEN, Header};
 use jdv_proto::local_channel::LocalDirection::AgentToJdvd;
 use jdv_proto::local_channel::message_type::{
     BACKPRESSURE, LAYOUT_REPORT, LOCAL_KEYFRAME_REQUEST, READY, SHUTDOWN, START, STARTED,
 };
+use jdv_proto::local_channel::{LayoutReport, Ready, Started, encode_message};
+use jdv_proto::registry::Direction;
 use jdv_proto::testing::local_message;
 use jdv_transport::Transport;
 use jdv_transport::ws::WsTransport;
@@ -59,7 +60,7 @@ async fn agent_idle(agent: &mut DuplexStream) -> bool {
 /// written, read by the first attach), and a server/client transport pair.
 async fn open() -> (AgentChannel, DuplexStream, Ws, Ws) {
     let (mut agent, sock) = duplex(1 << 16);
-    let mon = |id| Monitor {
+    let mon = |id| ReportedMonitor {
         id,
         w: 1920,
         h: 1080,
@@ -89,8 +90,8 @@ async fn open() -> (AgentChannel, DuplexStream, Ws, Ws) {
     assert_eq!(read_msg(&mut agent).await.0, START);
     agent.write_all(&started(1)).await.unwrap();
     let (a, b) = duplex(1 << 16);
-    let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
-    let client = WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
+    let server = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
+    let client = WsTransport::from_raw(b, Role::Client, Direction::ClientToServer, None).await;
     server.auth_done();
     client.auth_done();
     (ch, agent, server, client)
@@ -384,7 +385,7 @@ async fn a_keyframe_over_the_cap_waits_for_drained() {
 #[tokio::test(start_paused = true)]
 async fn a_keyframe_outside_the_written_layout_ends_a_deferred_request() {
     let (_ch, _agent, server, _client) = open().await;
-    let mon = |id, w| Monitor {
+    let mon = |id, w| ReportedMonitor {
         id,
         w,
         h: 1080,
@@ -432,7 +433,7 @@ async fn a_keyframe_outside_the_written_layout_ends_a_deferred_request() {
 #[tokio::test]
 async fn last_is_the_last_frames_seq_and_monitor() {
     let (_ch, _agent, server, _client) = open().await;
-    let mon = |id| Monitor {
+    let mon = |id| ReportedMonitor {
         id,
         w: 1920,
         h: 1080,
@@ -456,7 +457,7 @@ async fn last_is_the_last_frames_seq_and_monitor() {
 #[tokio::test]
 async fn an_empty_region_fits_at_the_edge_and_not_a_pixel_past_it() {
     let (_ch, _agent, server, _client) = open().await;
-    let ms = [Monitor {
+    let ms = [ReportedMonitor {
         id: 0,
         w: 1920,
         h: 1080,

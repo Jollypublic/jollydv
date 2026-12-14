@@ -30,14 +30,14 @@ use jdv_capture::dxgi::schedule::{FIRST_COUNT, FIRST_WAIT, LAST_WAIT, SECOND_COU
 use jdv_capture::dxgi::{Failure, frame::Raw, schedule::Schedule};
 use jdv_capture::{CapturedFrame, DamageRect};
 use jdv_platform_win::desktop::Desktop;
-use jdv_platform_win::desktops::{FOLLOWED, Reporter, kind_of};
 #[cfg(windows)]
 use jdv_platform_win::display;
 use jdv_platform_win::display_plan::{Decision, Kind, Layout, Mode, Target, decide};
+use jdv_platform_win::followed_desktops::{FOLLOWED, Reporter, kind_of};
 use jdv_platform_win::follower::{Action as Go, Follower, Why};
 use jdv_platform_win::probe::{Code, Failure as Fail};
 use jdv_platform_win::sas_plan::Kind as DesktopKind;
-use jdv_proto::local::{CaptureReason as Reason, CaptureState, INPUT_DESKTOP_NAME_MAX};
+use jdv_proto::local_channel::{CaptureReason as Reason, CaptureState, INPUT_DESKTOP_NAME_MAX};
 
 use crate::agent_loop::InputDesktops;
 use crate::windows::cursor::Feed;
