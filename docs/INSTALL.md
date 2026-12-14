@@ -22,8 +22,8 @@ sudo apt update
 sudo apt install ./jollydv_<version>_amd64.deb
 ```
 
-The file's name carries the release's version: this release's is `jollydv_0.2.0_amd64.deb`. The package inside it is
-version `0.2.0`, which is what `dpkg -l jollydv` shows.
+The file's name carries the release's version: this release's is `jollydv_0.3.0_amd64.deb`. The package inside it is
+version `0.3.0`, which is what `dpkg -l jollydv` shows.
 
 0.2.0-beta.2 recommended `firefox`, which on Ubuntu installs a snap. If an install of it stopped with an error from
 `firefox`, run `sudo apt remove firefox`, then install this release as above.
@@ -265,7 +265,7 @@ command with `sudo`.
 sudo jdv status
 sudo jdv session list
 sudo jdv session close <id>
-sudo jdv unlock <name>
+sudo jdv sign-in reset <name>
 ```
 
 `sudo jdv status` prints the version, how long `jdvd` has been up and how many sessions are live, then the
@@ -287,8 +287,8 @@ certificate sha256 <64 hexadecimal digits>
 
 `sudo jdv session close <id>` ends that session and its desktop. The user loses any unsaved work in it.
 
-`sudo jdv unlock <name>` clears that name's failed sign-ins (see [Failed sign-ins](#failed-sign-ins)) and prints
-`unlocked`, whether or not the name had any.
+`sudo jdv sign-in reset <name>` clears that name's failed sign-ins (see [Failed sign-ins](#failed-sign-ins)) and
+prints `sign-in reset`, whether or not the name had any.
 
 ### The jdvd flags
 
@@ -296,7 +296,7 @@ Every flag is set through `JDVD_OPTS` in `/etc/default/jdvd`, on one line. Value
 flag keeps its last value, so a flag there overrides the package's own `--web-dir` and `--agent-path`.
 
 ```sh
-JDVD_OPTS="--idle-timeout 3600 --xkb-layout gb"
+JDVD_OPTS="--idle-timeout-s 3600 --xkb-layout gb"
 ```
 
 A change takes effect when `jdvd` restarts, and **a restart ends every session**. These are the flags that
@@ -308,7 +308,7 @@ A change takes effect when `jdvd` restarts, and **a restart ends every session**
 | `--xkb-layout NAME` | Keyboard layout of new sessions. | `us` |
 | `--max-bitrate-bps N` | Ceiling for the encoder's bitrate, in bits per second. | `10000000` |
 | `--max-fps N` | Ceiling for the frame rate. | `30` |
-| `--idle-timeout SECS` | Ends a session left unattended this many seconds. | Off |
+| `--idle-timeout-s SECS` | Ends a session left unattended this many seconds. | Off |
 | `--listen ADDR:PORT` | An address and port to serve on. It may be given more than once. See [Port and address](#port-and-address). | The loopback addresses, port 8443 |
 | `--file-transfer on\|off` | Lets sessions upload and download files. `off` stops every transfer. | `on` |
 | `--clipboard on\|off` | Relays clipboard text both ways. `off` relays none. See [File transfer limits](#file-transfer-limits). | `on` |
@@ -352,7 +352,7 @@ same addresses and ports.
 ### WebTransport
 
 WebTransport is a second way for the browser to talk to `jdvd`, over UDP instead of TCP. A stalled file transfer or
-a lost packet then holds up less of the desktop. It is off by default, and in v0.2.0 it works on Linux only.
+a lost packet then holds up less of the desktop. It is off by default, and in v0.3.0 it works on Linux only.
 
 Its listener in `jdvd` has had a security review, but the QUIC and HTTP/3 libraries under it have not been reviewed by
 this project, so the `jollydv` package and the release builds are made without it: there `--webtransport on` is refused
@@ -404,10 +404,10 @@ On Linux each name has a budget of failed sign-ins from addresses outside the tr
 - The budget clears once an hour passes with no failure for that name. A success doesn't clear it. An attempt
   answered 429 doesn't count, but an account that [Who can sign in](#who-can-sign-in) refuses counts like a wrong
   password: a user not yet in `jdv-users` who keeps trying from outside spends the name's budget, so add the user
-  first, or run `sudo jdv unlock <name>` after.
+  first, or run `sudo jdv sign-in reset <name>` after.
 - The trusted sources are neither counted nor refused, so a user there can still sign in.
 - The count belongs to the typed name, whether or not an account has it; a few other names may share a count.
-- `sudo jdv unlock <name>` clears it at once.
+- `sudo jdv sign-in reset <name>` clears it at once.
 - `jdvd` logs a refusal at most once an hour for each count, with how many attempts it refused and no name.
 
 The budget stops attempts on a name from outside the trusted sources for up to an hour; it doesn't lock the account,
@@ -432,8 +432,9 @@ same name, the new account has another uid, so:
 
 ### The idle timeout
 
-By default a desktop runs until you close it. `--idle-timeout SECS` ends a session that has been left unattended for
-that many seconds. For example, `--idle-timeout 3600` is one hour. The user's unsaved work in the desktop is lost.
+By default a desktop runs until you close it. `--idle-timeout-s SECS` ends a session that has been left unattended
+for that many seconds. For example, `--idle-timeout-s 3600` is one hour. The user's unsaved work in the desktop is
+lost.
 
 ### File transfer limits
 
@@ -499,8 +500,9 @@ sudo apt install ./jollydv_<version>_amd64.deb
   [Let other machines in](#let-other-machines-in), then restart `jdvd`. The first start after the upgrade makes a new
   self-signed pair, and the start after you set `--listen` makes another, because the names change. So note the
   fingerprint after your last change of `--listen`, not before; browsers warn again for each new pair.
-- **Over an internal development build.** Development builds are versioned `0.2.0~git…`, or a release's version
-  followed by `~git…`. Each sorts below `0.2.0`, so apt upgrades it as it upgrades an earlier release.
+- **Over an internal development build.** Development builds are versioned `0.3.0~git…`, or a release's version
+  followed by `~git…`. Each sorts above `0.2.0` and below `0.3.0`, so apt upgrades it as it upgrades an earlier release,
+  and the `0.3.0` release replaces it.
 
 Remove the package over SSH, **never from inside a JollyDV session**. The removal ends that session, and the removal with
 it.

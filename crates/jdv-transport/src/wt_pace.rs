@@ -75,7 +75,7 @@ impl Pacer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Session;
+    use crate::ServerConnection;
     use crate::slots::SendVideo;
     use crate::video_msg;
     use crate::wt::tests::{LONG, auth, live_with, next_msg};

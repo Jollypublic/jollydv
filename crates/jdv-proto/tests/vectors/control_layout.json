@@ -1,5 +1,5 @@
 {
-  "cbor_b64": "o2dzZXNzaW9uYnMxZGtpbmRndmlydHVhbGhtb25pdG9yc4GnYmlkAGF3GQeAYWgZBDhlc2NhbGX5PgBheDkHf2F5AGVjb2RlY2N2cDk=",
+  "cbor_b64": "o2pzZXNzaW9uX2lkYnMxZGtpbmRndmlydHVhbGhtb25pdG9yc4GnYmlkAGF3GQeAYWgZBDhlc2NhbGX5PgBheDkHf2F5AGVjb2RlY2N2cDk=",
   "value": {
     "kind": "virtual",
     "monitors": [
@@ -13,6 +13,6 @@
         "y": 0
       }
     ],
-    "session": "s1"
+    "session_id": "s1"
   }
 }

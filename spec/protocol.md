@@ -1,4 +1,4 @@
-# jdv wire protocol v0
+# JollyDV wire protocol v0
 
 Status: **v0, following ADR-001 (accepted 6 Nov 2026), with the amendments since: the first sign-in, codec, tile, transport and input rules, the hardening (§3 steps 1–2, §3.1, §4's profile and `bye`), file transfers, the final session ends (§3 step 5, `bye ended`), ADR-001 A2's Windows clauses (§3 steps 1, 4 and 5), the WebTransport mapping (§1, §1.1, §3, §3.1, §4's `hello`, §4.2 and §6; ADR-001 A4), audio (§1, §1.1, §2, §4, §5; ADR-001 A5) and `console_state` for a Windows host (§2, §3 step 4, §4, and one sentence of §5).** No compatibility promises before v0.1.0. Sources:
 RFC 6455 (WebSocket), RFC 8949 (CBOR), RFC 8610 (CDDL), RFC 6716 (Opus), RFC 9000 to 9002 (QUIC), RFC 9114 (HTTP/3), the IETF
@@ -13,7 +13,7 @@ endian:
 | Offset | Size | Field | Notes |
 |---|---|---|---|
 | 0 | 1 | `channel` | §1.1 |
-| 1 | 2 | `type` | §2. Each type belongs to one channel and one direction |
+| 1 | 2 | `message_type` | §2. Each type belongs to one channel and one direction |
 | 3 | 1 | `flags` | bit 0: the body is CBOR. It must match the type's body format in §2, or the result is `bad_message`. All other bits are reserved: send 0, ignore on receipt. A bit that would change a body's meaning is used only after negotiation |
 | 4 | 4 | `length` | the number of body bytes |
 
@@ -27,7 +27,7 @@ endian:
   limits, so an unauthenticated client can't make jdvd hold more than those plus 78 bytes.
 
 **After `auth_ok`:**
-- a message whose `type` is unknown *within a known channel* is skipped, not fatal;
+- a message whose `message_type` is unknown *within a known channel* is skipped, not fatal;
 - a known type on the wrong channel or in the wrong direction is `bad_message`;
 - a message on an unknown, reserved or un-negotiated channel is `bad_message`.
 
@@ -164,7 +164,7 @@ within these stream counts, the counts change by an amendment to this table, not
 - **jdvd** enforces everything semantic: the type registry and directions, the CBOR profile and schemas, the rate
   caps, authorisation and the validation in §5.
 - **The socket layering** in jdvd: a `socket2` listener with BBR and `TCP_NOTSENT_LOWAT` set per accepted socket,
-  then rustls, then the HTTP router (`/login`, `/source`, static files; responses as §3.1), then the WebSocket
+  then rustls, then the HTTP router (`/sign-in`, `/source`, static files; responses as §3.1), then the WebSocket
   upgrade.
 - **On WebTransport** the transport also enforces the stream rules of §1 and the pre-auth 64 bytes; the socket
   layering is a UDP socket, then QUIC and TLS 1.3 (`quinn`, `rustls`), then HTTP/3 and the session (`wtransport`),
@@ -181,9 +181,8 @@ within these stream counts, the counts change by an amendment to this table, not
 | 0x0005 | `session_select` | 0 | C→S |
 | 0x0006 | `layout` | 0 | S→C |
 | 0x0007 | `resize` | 0 | C→S |
-| 0x0008 | `clock` | 0 | both |
+| 0x0008 | `clock_sync` | 0 | both |
 | 0x0009 | `stats` | 0 | both |
-| 0x000A | reserved (was `token_renew`; not in v0.1) | 0 | — |
 | 0x000B | `cursor` | 0 | S→C |
 | 0x000C | `console_state` | 0 | S→C |
 | 0x000E | `error` | 0 | both |
@@ -191,7 +190,6 @@ within these stream counts, the counts change by an amendment to this table, not
 | 0x0100 | `video_frame` | 1 | S→C |
 | 0x0101 | `keyframe_request` | 0 | C→S |
 | 0x0102 | `frame_ack` | 0 | C→S |
-| 0x0103 | reserved (`codec_switch`; not in v0.1: a codec change is a new `layout`) | 0 | — |
 | 0x0200 | `tile` | 2 | S→C |
 | 0x0201 | `tile_ack` | 0 | C→S |
 | 0x0300 | `key` | 3 | C→S |
@@ -199,9 +197,9 @@ within these stream counts, the counts change by an amendment to this table, not
 | 0x0302 | `pointer_button` | 3 | C→S |
 | 0x0303 | `wheel` | 3 | C→S |
 | 0x0304 | `touch` | 3 | C→S |
-| 0x0400 | `clip_offer` | 4 | both |
-| 0x0401 | `clip_request` | 4 | both |
-| 0x0402 | `clip_data` | 4 | both |
+| 0x0400 | `clipboard_offer` | 4 | both |
+| 0x0401 | `clipboard_request` | 4 | both |
+| 0x0402 | `clipboard_data` | 4 | both |
 | 0x0500 | `file_offer` | 5 | both |
 | 0x0501 | `file_accept` | 5 | both |
 | 0x0502 | `file_chunk` | 5 | both |
@@ -215,14 +213,14 @@ within these stream counts, the counts change by an amendment to this table, not
 
 ## 3. Connection sequence
 
-1. **Login, over HTTPS POST to `/login`:**
+1. **Sign-in, over HTTPS POST to `/sign-in`:**
    - The request is `application/json`: `{"user": tstr, "password": tstr}`, each at most 1 KiB of UTF-8. Request
      headers are capped at 8 KiB and the body at 4 KiB, because the JSON is parsed before authentication.
    - `Origin` must be present and equal `https://<Host>`. CORS is off, and every response carries
      `Cache-Control: no-store`.
    - jdvd checks the credentials with PAM (`pam_authenticate`, then `pam_acct_mgmt`) or `LogonUserW`. PAM's own
      failure delay is switched off (a no-op `PAM_FAIL_DELAY` handler, and `nodelay` on `pam_unix`), because jdvd
-     serialises PAM calls and a 2 s sleep inside that lock would let one source block every login. Instead every
+     serialises PAM calls and a 2 s sleep inside that lock would let one source block every sign-in. Instead every
      outcome, success or failure, is padded to a fixed 300 ms outside the lock. Every
      failure gets the same status, body and timing: an unknown user, a wrong password, or an expired or locked
      account. It's 401 `{"error": "auth_failed"}`.
@@ -270,11 +268,11 @@ within these stream counts, the counts change by an amendment to this table, not
      - **Unauthenticated connections:** the cap of 64 in total and 8 per source (step 2), or, when any trusted source
        is configured, 256 in total, 64 trusted connections per source and 8 untrusted ones, counts every
        unauthenticated TLS connection,
-       including those for `/login`, and every unauthenticated QUIC connection from
+       including those for `/sign-in`, and every unauthenticated QUIC connection from
        its admission: one pool, one eviction rule. The first request's headers and body (or the
        `auth` message) must finish within 5 s of accept, and each later request's within 5 s of its first byte; an
        idle keep-alive connection closes after 5 s; a response that makes no progress for 10 s after its first byte
-       closes. A queued `/login` attempt is bounded by the per-user queue itself. A source may hold at most one delayed attempt across all users; a
+       closes. A queued `/sign-in` attempt is bounded by the per-user queue itself. A source may hold at most one delayed attempt across all users; a
        further one gets 429. When the cap is full, a connection from a source holding fewer connections than the
        largest holder closes that holder's oldest one, so locking everyone out needs 64 sources (more with a trusted
        source configured, and untrusted sources alone can't shut out a trusted one). For this rule,
@@ -302,11 +300,11 @@ within these stream counts, the counts change by an amendment to this table, not
        from the host; with no threshold there is no budget and the limits above stand alone; where the policy can't
        be read, and for an account that isn't local, it is 2 failures in 15 minutes.
        How Windows counts its window is unconfirmed, so the budget takes the
-       reading that refuses sooner, a count that clears only after a whole window with no JDV failure for that name,
-       not a sliding window in which each failure ages out on its own; and the budget guarantees only that JDV's
+       reading that refuses sooner, a count that clears only after a whole window with no JollyDV failure for that name,
+       not a sliding window in which each failure ages out on its own; and the budget guarantees only that JollyDV's
        failures alone never reach the threshold. Windows also counts failures over RDP or file sharing, which jdvd
-       can't see, so when those already sit in the window a JDV failure can be the one that locks the account. Here
-       the per-user rule's promise yields: an unauthenticated client can deny one named account JDV sign-in for a
+       can't see, so when those already sit in the window a JollyDV failure can be the one that locks the account. Here
+       the per-user rule's promise yields: an unauthenticated client can deny one named account JollyDV sign-in for a
        window at a time. Gated on PA-26, PA-27 and NEW-4 (ADR-001 A2): if PA-27 shows that failed checks don't count
        towards lockout, there is no budget and this step is unchanged on Windows; if NEW-4 fails, the budget is the
        fixed 2 in 15 minutes, which the operator can configure.
@@ -320,17 +318,17 @@ within these stream counts, the counts change by an amendment to this table, not
        reservation until PAM answers, so attempts in flight count, and a reservation dropped unsettled counts as a
        failure. A trusted attempt is never refused by the budget and its failures don't count; a success clears
        nothing. The refusal is the same for every name, and jdvd logs it at most once a bucket a window, with a
-       count and no name. `jdv unlock <name>` clears that name's bucket. Here the per-user rule's promise yields, as
-       on Windows: from outside the trusted sources an unauthenticated client can deny a named account sign-in an
+       count and no name. `jdv sign-in reset <name>` clears that name's bucket. Here the per-user rule's promise yields,
+       as on Windows: from outside the trusted sources an unauthenticated client can deny a named account sign-in an
        hour at a time. From inside them the promise stands.
-   - Success returns `{"token": <base64url of 32 random bytes>, "expires_ms": <relative ms>}` in the response body,
+   - Success returns `{"token": <base64url of 32 random bytes>, "expires_in_ms": <relative ms>}` in the response body,
      never in a URL or a cookie.
    - A user holds at most **16 live tokens**. Issuing another first removes that user's token that has no open
      connection and the oldest idle start (a token with an open connection is never removed; step 2's cap of 8
-     connections per user leaves at least 8 without). `/login` never fails because of this.
+     connections per user leaves at least 8 without). `/sign-in` never fails because of this.
    - jdvd stores only a SHA-256 hash of the token and compares it in constant time.
    - **Expiry:** the token slides while a connection that authenticated with it is open, and for 30 minutes after the
-     last one closes, up to an absolute maximum of 12 h from login. At the maximum, the connection gets `bye`
+     last one closes, up to an absolute maximum of 12 h from sign-in. At the maximum, the connection gets `bye`
      `expired`, and the user signs in again.
 2. **WebSocket upgrade or WebTransport session:** `Origin` is checked. Then **exactly one message is accepted before authentication**:
    channel 0, type `auth`, flags 0, length exactly 32, with a **fixed binary body**: the 32 raw token bytes. That
@@ -361,29 +359,33 @@ within these stream counts, the counts change by an amendment to this table, not
      The choice becomes `welcome.default_codec` and every `layout.monitors[].codec`. With no common codec the result
      is `error unsupported`, then a close. If the agent's `ready` (`spec/local-channel.md` §1) can't encode the
      chosen codec, the client also gets `error unsupported`.
-4. **Session:** client → `session_select`. Without a `session` key it means the user's own virtual session,
+   - **Version rule:** jdvd checks the version before the codecs. It compares `hello.protocol_version` with its own,
+     which is 2. On a difference it answers `error` `unsupported` with `detail` `protocol_version`, then closes, as
+     with no common codec. On that `detail` the page reloads once, which fetches the matching page from the same
+     jdvd, and shows the error on a second refusal, so it can't loop. The agent's version is checked as before (`ready`, `spec/local-channel.md` §1).
+4. **Session:** client → `session_select`. Without a `session_id` key it means the user's own virtual session,
    which jdvd creates if it doesn't exist yet.
    - jdvd checks that the session's **owner identity equals the token's user**: on a Linux host from v0.2.0 its
-     account's name and uid, the uid PAM's entry had at `/login`. It also checks that the
+     account's name and uid, the uid PAM's entry had at `/sign-in`. It also checks that the
      requested `role` is at most the token record's role. Otherwise it sends `error` `forbidden`. A session of a
      uid other than the token's keeps running; the operator can end it with `jdv session close`. A `viewer`
      request in v0.1 gets `error` `unsupported`.
    - Server → `layout`, carrying the codec for each monitor.
    - A newer owner connection for the same user and session supersedes this one, which receives `bye`
      `superseded`.
-   - **On a Windows host** (ADR-001 A2) `session_select` without a `session` key
+   - **On a Windows host** (ADR-001 A2) `session_select` without a `session_id` key
      means the host's one session of kind `console`, which is attached and never created; a key that isn't that
      session's id gets the unknown-session answer. That session has no owner identity: attach has no
      binding to whoever is signed in at the console. So the owner check above reads there: the token's account
-     passed the sign-in check's group test at `/login` and passes the attach re-check below. A newer connection of
+     passed the sign-in check's group test at `/sign-in` and passes the attach re-check below. A newer connection of
      any such user, not only the same one, supersedes the attached connection, which receives `bye` `superseded`.
    - **Attach:** on every attach (new, reconnecting or superseding), jdvd sends the agent `start` with a new epoch
      and the codec (`spec/local-channel.md` §3). It discards the agent's media until `started`, and the client
      discards video until a keyframe arrives. A new tab, or a switch from one browser to another, never ends the
      session.
    - **On a Windows host, every attach re-checks the token's account** (ADR-001 A2), without the password: the
-     account, by the SID recorded at `/login`, still exists, is enabled and is still a member of the sign-in check's
-     group. If it isn't, jdvd revokes the token, as for `bye logout`, and the connection gets `error` `auth_failed`,
+     account, by the SID recorded at `/sign-in`, still exists, is enabled and is still a member of the sign-in check's
+     group. If it isn't, jdvd revokes the token, as for `bye sign_out`, and the connection gets `error` `auth_failed`,
      then a close, so the client removes its stored token. v0.2.0 re-checks local accounts only; for a domain account
      the re-check is skipped, and the guide says so. Step 1's 12 h maximum is unchanged. Gated on NEW-4 (ADR-001 A2):
      if the lookups don't work from the service, there is no re-check, and the guide documents the gap and that
@@ -414,7 +416,7 @@ within these stream counts, the counts change by an amendment to this table, not
      never sends it, and a client that doesn't know the type skips it (§1).
    - **On a Linux host, every select re-reads the token's account** (v0.2.0), before the session
      is looked up: if the token's name no longer has a passwd entry, or its entry has another name or uid than at
-     `/login` (an account deleted and created again), jdvd revokes the token, as for `bye logout`, and the
+     `/sign-in` (an account deleted and created again), jdvd revokes the token, as for `bye sign_out`, and the
      connection gets `error` `auth_failed`, then a close, so the client removes its stored token. A lookup that
      fails otherwise gets `error` `internal`, and the token stays valid.
 5. **Session lifetime:** a session outlives its connections, so signing out never loses unsaved work. A session
@@ -426,13 +428,13 @@ within these stream counts, the counts change by an amendment to this table, not
    - an agent failure: a local-channel violation, the agent exiting (on a Windows host, see below), or on Linux Xorg
      exiting (`spec/local-channel.md` §1–§2).
 
-   `bye logout` from the client revokes its token and detaches, and the session keeps running. Revoking a token,
+   `bye sign_out` from the client revokes its token and detaches, and the session keeps running. Revoking a token,
    here or at a final end, also closes every other connection that authenticated with it: each gets `bye expired`.
    While nothing is attached, the agent is paused. A dropped connection is resumed by repeating
    steps 2–4 with the same token.
 
    **The first two ends are final:** the attached connection gets `bye ended`, jdvd revokes its token as
-   for `bye logout`, and the client removes its stored token and doesn't reconnect, so it never lands on a new,
+   for `bye sign_out`, and the client removes its stored token and doesn't reconnect, so it never lands on a new,
    empty desktop. An idle end has no connection to tell. An agent failure gets `error internal`, then `bye shutdown`,
    and the client reconnects (a new session), as before; so does jdvd stopping (`bye shutdown`).
 
@@ -461,7 +463,7 @@ within these stream counts, the counts change by an amendment to this table, not
   itself on a parse error, and a timer's close (no response), are outside it.
 - **The app page** (`/` and `/index.html`) gets, instead of that CSP:
   `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none';
-  form-action 'none'; frame-ancestors 'none'`. Every other page, `/spike.html` included, gets the default.
+  form-action 'none'; frame-ancestors 'none'`. Every other page, `/no_sign_in.html` included, gets the default.
 - **HSTS:** `Strict-Transport-Security: max-age=86400` (no `includeSubDomains`, no `preload`), only when the
   operator supplied the certificate (`--tls-cert`/`--tls-key`); never with the self-signed fallback.
 - **WebSocket:** the 101 never carries `Sec-WebSocket-Extensions`, so no extension (`permessage-deflate`) is
@@ -501,15 +503,16 @@ key with the wrong type fails validation rather than falling through to the wild
 
 ```cddl
 ; type -> rule: auth-ok 0x0002, hello 0x0003, welcome 0x0004, session-select 0x0005, layout 0x0006,
-; resize 0x0007, clock 0x0008, stats 0x0009, cursor 0x000B, console-state 0x000C, error 0x000E, bye 0x000F,
-; keyframe-request 0x0101, tile-ack 0x0201, clip-* 0x040x, file-* 0x050x, audio-request 0x0601. (auth and
+; resize 0x0007, clock-sync 0x0008, stats 0x0009, cursor 0x000B, console-state 0x000C, error 0x000E, bye 0x000F,
+; keyframe-request 0x0101, tile-ack 0x0201, clipboard-* 0x040x, file-* 0x050x, audio-request 0x0601. (auth and
 ; frame_ack are the two binary control bodies, ADR-001 §4; the media and input bodies are binary, §5.)
-auth-ok          = { "user": tstr, "role": role, "expires_ms": uint, * tstr => any }   ; expires_ms: relative, as /login
+auth-ok          = { "user": tstr, "role": role, "expires_in_ms": uint, * tstr => any }
+                                                          ; expires_in_ms: relative, as /sign-in
 role             = "owner" / "viewer"                     ; only "owner" is granted in v0.1
 codec            = "h264" / "vp9" / "vp8"
 audio-codec      = "opus"
-hello            = { "proto": uint, "codecs": [* tstr], "max_res": [uint, uint], "transport": [* tstr],
-                     "extensions": { * tstr => uint }, ? "audio" ^ => [* tstr], * tstr => any }
+hello            = { "protocol_version": uint, "codecs": [* tstr], "max_resolution": [uint, uint],
+                     "transport": [* tstr], "extensions": { * tstr => uint }, ? "audio" ^ => [* tstr], * tstr => any }
                                                           ; codecs: names other than h264, vp9 and vp8 are
                                                           ; skipped, so a newer client's extra codec doesn't
                                                           ; refuse its hello; with none left the answer is
@@ -519,7 +522,7 @@ hello            = { "proto": uint, "codecs": [* tstr], "max_res": [uint, uint],
                                                           ; client's extra codec doesn't refuse its hello
                                                           ; transport: ["websocket"] or ["webtransport"], the
                                                           ; connection's own; jdvd does not act on it
-welcome          = { "proto": uint, "codecs": [* codec], "default_codec": codec,
+welcome          = { "protocol_version": uint, "codecs": [* codec], "default_codec": codec,
                      "extensions": { * tstr => ext-decl }, ? "audio" ^ => audio-codec,
                      ? "clipboard" ^ => bool, * tstr => any }
                                                           ; audio: present only if the client offered it, the host
@@ -529,13 +532,13 @@ welcome          = { "proto": uint, "codecs": [* codec], "default_codec": codec,
                                                           ; reads absent as on
 ext-decl         = { "version": uint, ? "channel" ^ => 16..255, ? "types" ^ => [uint, uint], ? "priority" ^ => "high" / "bulk",
                      ? "max_body" ^ => uint, * tstr => any }
-session-select   = { ? "session" ^ => tstr, "role": role, ? "kind" ^ => session-kind, * tstr => any }
+session-select   = { ? "session_id" ^ => tstr, "role": role, ? "kind" ^ => session-kind, * tstr => any }
 session-kind     = "virtual" / "console"
 monitor          = { "id": uint, "w": uint, "h": uint, "scale": float, "x": int, "y": int, "codec": codec,
                      * tstr => any }
-layout           = { "session": tstr, "kind": session-kind, "monitors": [* monitor], * tstr => any }
-resize           = { "monitor": uint, "w": uint, "h": uint, * tstr => any }
-clock            = { "seq": uint, "t1_us": uint, ? "t2_us" ^ => uint, ? "t3_us" ^ => uint, * tstr => any }
+layout           = { "session_id": tstr, "kind": session-kind, "monitors": [* monitor], * tstr => any }
+resize           = { "monitor_id": uint, "w": uint, "h": uint, * tstr => any }
+clock-sync       = { "seq": uint, "t1_us": uint, ? "t2_us" ^ => uint, ? "t3_us" ^ => uint, * tstr => any }
 stats            = { ? "rtt_us" ^ => uint, ? "offset_us" ^ => int, ? "fps" ^ => float, ? "bitrate_bps" ^ => uint,
                      ? "codec" ^ => codec, ? "encode_us_p50" ^ => uint, ? "drops" ^ => uint,
                      ? "audio" ^ => "off" / "on" / "none" / "shed", ? "audio_drops" ^ => uint, * tstr => any }
@@ -543,27 +546,28 @@ stats            = { ? "rtt_us" ^ => uint, ? "offset_us" ^ => int, ? "fps" ^ => 
 cursor           = { "w": 1..64, "h": 1..64, "hot_x": uint, "hot_y": uint, "rgba": bstr, * tstr => any }
                                                           ; rgba is exactly w*h*4 bytes, straight alpha
 tile-ack         = { "tile_seq": uint, "decoded_us": uint, * tstr => any }   ; at most one per tile_seq sent
-keyframe-request = { "monitor": uint, * tstr => any }
+keyframe-request = { "monitor_id": uint, * tstr => any }
 error            = { "code": error-code, ? "detail" ^ => tstr, * tstr => any }
 error-code       = "auth_failed" / "not_authenticated" / "forbidden" / "too_large" / "bad_message" /
                    "unsupported" / "internal"
-bye              = { "reason": "superseded" / "logout" / "idle" / "expired" / "shutdown" / "busy" / "ended" /
+bye              = { "reason": "superseded" / "sign_out" / "idle" / "expired" / "shutdown" / "busy" / "ended" /
                                 tstr,
                      * tstr => any }
 ; Transfers: ids are chosen by the sender, odd from the client and even from the server, so offers never collide.
 ; Data is sequential: each offset equals the bytes received so far, and offset + data length <= size <= policy max.
-clip-offer       = { "id": uint, "mime": [* tstr], "size": uint, * tstr => any }
-clip-request     = { "id": uint, "mime": tstr, * tstr => any }
-clip-data        = { "id": uint, "offset": uint, "last": bool, "data": bstr .size (0..32768),
-                     ? "paste" ^ => bool, * tstr => any }  ; paste: client -> server, last chunk only (§4.3)
+clipboard-offer   = { "id": uint, "mime": [* tstr], "size": uint, * tstr => any }
+clipboard-request = { "id": uint, "mime": tstr, * tstr => any }
+clipboard-data    = { "id": uint, "offset": uint, "last": bool, "data": bstr .size (0..32768),
+                      ? "paste" ^ => bool, * tstr => any }  ; paste: client -> server, last chunk only (§4.3)
 file-offer       = { "id": uint, "name": file-name, "size": uint, * tstr => any }
 file-name        = tstr .size (1..255)                    ; basename only: see §4.1
 file-accept      = { "id": uint, ? "offset" ^ => uint, * tstr => any }   ; bytes the receiver has stored; absent = 0
 file-chunk       = { "id": uint, "offset": uint, "data": bstr .size (0..32768), * tstr => any }
 file-done        = { "id": uint, "sha256": bstr .size 32, ? "name" ^ => file-name, * tstr => any }
                                                           ; name: only in the agent's receipt for an upload
-file-cancel      = { "id": uint, "reason": tstr .size (1..64), ? "retry_s" ^ => 1..3600, * tstr => any }
-                                                          ; retry_s: only in a `quota` cancel that jdvd sends to the client
+file-cancel      = { "id": uint, "reason": tstr .size (1..64), ? "retry_after_s" ^ => 1..3600, * tstr => any }
+                                                          ; retry_after_s: only in a `quota` cancel that jdvd sends
+                                                          ; to the client
 audio-request    = { "on": bool, * tstr => any }                       ; 0x0601
 console-state    = { "desktop": "default" / "secure" / "screensaver" / "other",   ; 0x000C, a Windows host only
                      "capture": "ok" / "waiting", ? "reason" ^ => capture-reason, ? "sas" ^ => sas-result,
@@ -599,7 +603,7 @@ jdvd drops `name` from any `file_done` other than the agent's receipt for an upl
   `locked`, anything but a bool), `waiting` without a `reason`, or a `reason` with `ok`, fails the schema. Only jdvd sends this message, so a
   client that meets such a body drops that one message, counts it and keeps the connection: a newer server's
   value must not end an older page's session.
-- No `proto` change: the page, jdvd and the agent are one build, and an older page skips the type.
+- No `protocol_version` change: the page, jdvd and the agent are one build, and an older page skips the type.
 
 **Audio.**
 - `stats.audio`: `off` (not asked for), `on` (asked for, and the session has a source), `none` (asked for, and
@@ -607,7 +611,7 @@ jdvd drops `name` from any `file_done` other than the agent's receipt for an upl
   is holding audio back). `audio_drops` counts the audio packets jdvd dropped for this
   connection (queue overflow and rate).
 - Audio is off at every attach. The client turns it on and off with `audio_request`.
-- No `proto` change: the page, jdvd and the agent are one build (as §4.3's `paste`). A client that sends no
+- No `protocol_version` change: the page, jdvd and the agent are one build (as §4.3's `paste`). A client that sends no
   `hello.audio` gets no `welcome.audio` and no audio. An `audio_request` when `welcome` carried no `audio` is
   ignored and counts towards the 100 skipped messages a second.
 
@@ -622,11 +626,11 @@ jdvd drops `name` from any `file_done` other than the agent's receipt for an upl
   transfer.
 
 ### 4.2 Clock
-- **Who initiates:** the **server** initiates `clock` with `seq` and `t1_us`. The client echoes `seq` and `t1_us`,
+- **Who initiates:** the **server** initiates `clock_sync` with `seq` and `t1_us`. The client echoes `seq` and `t1_us`,
   and adds `t2_us` (receipt) and `t3_us` (send).
 - **Timestamps:** each is taken when the message is written to or read from the socket, not when it's queued.
 - **Ack timing:** `frame_ack.decoded_us` is in the client's clock, and the server maps it using the offset estimate.
-- **Cadence and liveness:** the server sends `clock` once a second, starting at `auth_ok`, so creating a session
+- **Cadence and liveness:** the server sends `clock_sync` once a second, starting at `auth_ok`, so creating a session
   can't trip the client's dead-link timer.
   - jdvd closes a connection that hasn't answered for 10 s. On WebTransport the QUIC idle timeout is 15 s, so this
     rule fires first.
@@ -638,18 +642,18 @@ jdvd drops `name` from any `file_done` other than the agent's receipt for an upl
 - **Ids:** the sender picks them, odd from the client and even from the server. A new offer replaces the sender's
   previous one in that direction.
 - **Two orders:**
-  - `clip_offer`, then the receiver's `clip_request` for one of the offered MIME types, then `clip_data` from
-    offset 0;
-  - or `clip_offer` immediately followed by unsolicited `clip_data` from offset 0. This is the paste path, where the
-    client already holds the data.
-- **One in flight:** at most one transfer per direction. A `clip_request` or `clip_data` must name the live offer of
-  the other side (for a request) or of its own side (for data); anything else is dropped. A `clip_offer` with the
-  wrong parity is `bad_message` from a client, and fatal from the agent.
+  - `clipboard_offer`, then the receiver's `clipboard_request` for one of the offered MIME types, then `clipboard_data`
+    from offset 0;
+  - or `clipboard_offer` immediately followed by unsolicited `clipboard_data` from offset 0. This is the paste path,
+    where the client already holds the data.
+- **One in flight:** at most one transfer per direction. A `clipboard_request` or `clipboard_data` must name the live
+  offer of the other side (for a request) or of its own side (for data); anything else is dropped. A `clipboard_offer`
+  with the wrong parity is `bad_message` from a client, and fatal from the agent.
 - **Ending:** the transfer ends with `last: true` or with the next offer. The size caps and sequential offsets of
   §4.1 apply throughout.
 - **Switch:** with `jdvd --clipboard off`, jdvd drops a client's clipboard messages after these checks and sends it none.
 - **Text only:** v0.1 transfers `text/plain;charset=utf-8` only. Other MIME types in an offer are ignored.
-- **Paste (ADR-004 Amendment 1):** on the paste path the client sets `"paste": true` on the `clip_data` with
+- **Paste (ADR-004 Amendment 1):** on the paste path the client sets `"paste": true` on the `clipboard_data` with
   `last: true`, and sends no paste keystroke of its own. It asks the session to press paste once it holds that
   text: the agent presses Ctrl+V after it owns CLIPBOARD with it, and never for older text
   (`spec/local-channel.md` §3.1). Absent means false.
@@ -657,7 +661,7 @@ jdvd drops `name` from any `file_done` other than the agent's receipt for an upl
     It drops the key from any other chunk, and from every agent chunk, when it re-encodes. A `paste` that is not a
     bool fails the schema, so it is `bad_message`.
   - The server never sends `paste`, and a client ignores it.
-  - No `proto` change: the page, jdvd and the agent are one build. A page loaded before an upgrade sends no
+  - No `protocol_version` change: the page, jdvd and the agent are one build. A page loaded before an upgrade sends no
     `paste` and its own Ctrl+V on the input channel, which the agent injects at once, as before.
 
 ### 4.4 File transfers
@@ -697,7 +701,7 @@ jdvd drops `name` from any `file_done` other than the agent's receipt for an upl
   refused for another reason counts 0 bytes). The count is the session's, kept across its
   connections. Over either limit, a client offer gets `file_cancel` `quota`, and an accept that would start a
   download is cancelled `quota` to both sides, withdrawing its offer as any download's cancel does
-  (above). jdvd's `quota` cancel to the client carries `retry_s`, the whole seconds until
+  (above). jdvd's `quota` cancel to the client carries `retry_after_s`, the whole seconds until
   the refused transfer would fit if nothing more were counted. jdvd writes it on no other cancel and forwards no
   peer's (re-encoding drops it). A client reads it only with `reason` `quota`, and ignores a value outside
   1..3600.

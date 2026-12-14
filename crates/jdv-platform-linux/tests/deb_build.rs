@@ -111,7 +111,7 @@ fn control_fields() {
         .filter(|e| e.starts_with("libvpx9"))
         .collect();
     assert_eq!(vpx, [&"libvpx9 (>= 1.14.0-1ubuntu2.3)"], "{depends}");
-    // The login session's packages.
+    // The logind session's packages.
     for want in ["libpam-systemd", "dbus-user-session", "x11-common"] {
         assert!(entries.contains(&want), "{want} not in Depends: {depends}");
     }
@@ -162,6 +162,10 @@ fn contents_paths_modes_owners() {
     for (path, mode) in expected {
         let found = entries.iter().find(|e| e[5] == path).map(|e| e[0]);
         assert_eq!(found, Some(mode), "{path} in\n{listing}");
+    }
+    // The container tests' library and client stay out of the package.
+    for name in ["test-lib.sh", "test_client.py"] {
+        assert!(!listing.contains(name), "{name} in\n{listing}");
     }
 }
 

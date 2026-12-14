@@ -1,6 +1,6 @@
 // Browser reconnect: dead-link detection from server silence, backoff,
 // re-auth with the token from memory or sessionStorage, a keyframe gate for video and a reconnecting overlay.
-import { savedToken, type Options, type Session } from "./session.ts";
+import { savedToken, type Options, type Connection } from "./connection.ts";
 
 export const SILENCE_MS = 3000;
 /** Server `error`s retried in a row; 30 s of `active` resets the count. */
@@ -17,14 +17,14 @@ export const backoffMs = (n: number, random: () => number = Math.random): number
 export class KeyframeGate {
   private open = false;
   reset() { this.open = false; }
-  accept(isKeyframe: boolean): boolean {
+  admits(isKeyframe: boolean): boolean {
     if (isKeyframe) this.open = true;
     return this.open;
   }
 }
 
 /** A full-screen "reconnecting" overlay; returns the callback for `onReconnecting`. */
-export function overlay(doc: Document = document): (show: boolean, text?: string) => void {
+export function reconnectOverlay(doc: Document = document): (show: boolean, text?: string) => void {
   const el = doc.createElement("div");
   el.textContent = "Reconnecting…";
   el.setAttribute("role", "status");
@@ -36,13 +36,13 @@ export function overlay(doc: Document = document): (show: boolean, text?: string
   };
 }
 
-type Sess = Pick<Session, "state" | "close" | "notice">;
+type AttemptConnection = Pick<Connection, "state" | "close" | "notice">;
 type Hooks = Pick<Options, "token" | "onMessage" | "onClose">;
 
 export interface ReconnectOptions {
   storage: Options["storage"];
-  /** Creates a session for an attempt; it must pass `onMessage` and `onClose` on to `Session`. */
-  create: (hooks: Hooks) => Sess;
+  /** Creates a connection for an attempt; it must pass `onMessage` and `onClose` on to `Connection`. */
+  create: (hooks: Hooks) => AttemptConnection;
   token?: string;
   random?: () => number;
   /** True while the link is down and we are retrying (drives the overlay and discards video via the gate). */
@@ -56,7 +56,7 @@ export class Reconnector {
   private token: string | undefined;
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private current: Sess | undefined;
+  private current: AttemptConnection | undefined;
   private stopped = false;
   private errors = 0;
   private stable: ReturnType<typeof setTimeout> | undefined;
@@ -116,7 +116,7 @@ export class Reconnector {
     arm();
   }
 
-  private lost(s: Sess) {
+  private lost(s: AttemptConnection) {
     clearTimeout(this.stable);
     this.stable = undefined;
     if (this.stopped || s.state === "superseded" || !savedToken(this.o.storage)) {
@@ -134,7 +134,7 @@ export class Reconnector {
     this.timer = setTimeout(() => this.connect(), backoffMs(this.attempt++, this.o.random));
   }
 
-  private giveUp(s: Sess) {
+  private giveUp(s: AttemptConnection) {
     if (this.gaveUp || !this.o.onGaveUp) return;
     this.gaveUp = true;
     this.o.onGaveUp(s.state, s.notice);

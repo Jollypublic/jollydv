@@ -38,9 +38,9 @@ use windows::core::{BOOL, Error, PCWSTR, s, w};
 
 use super::session::{information, sid_string};
 use super::{Close, Code, Contended, Failure, On, Whose};
-use crate::clip_text::{from_clipboard, to_clipboard};
+use crate::clipboard_text::{from_clipboard, to_clipboard};
 use crate::launch::code_of;
-use crate::userfile::{self, TokenSource};
+use crate::user_file::{self, TokenSource};
 
 /// `CF_UNICODETEXT`, 13 among Microsoft's standard clipboard formats (the `Ole` feature's constant, not taken for one
 /// value).
@@ -128,7 +128,7 @@ impl Drop for Owner {
     }
 }
 
-/// The anonymous token's impersonation, ended on drop; a failed revert ends the process, as `userfile`'s guard does.
+/// The anonymous token's impersonation, ended on drop; a failed revert ends the process, as `user_file`'s guard does.
 struct Anonymous;
 
 impl Drop for Anonymous {
@@ -141,15 +141,15 @@ impl Drop for Anonymous {
 }
 
 /// The console user's token, from `WTSQueryUserToken`.
-fn user() -> Result<userfile::Token, Failure> {
-    userfile::Console
+fn user() -> Result<user_file::Token, Failure> {
+    user_file::Console
         .token()
         .map_err(|code| win32("WTSQueryUserToken", code))
 }
 
 /// Impersonates the console user on this thread until the guard is dropped.
-fn as_user() -> Result<userfile::Guard, Failure> {
-    userfile::impersonate(&user()?).map_err(|code| win32("ImpersonateLoggedOnUser", code))
+fn as_user() -> Result<user_file::Guard, Failure> {
+    user_file::impersonate(&user()?).map_err(|code| win32("ImpersonateLoggedOnUser", code))
 }
 
 /// Closes the clipboard this thread opened, under `close`'s token, then reverts; it is closed whatever the
@@ -222,7 +222,7 @@ pub(super) fn read(on: On, mode: Close) -> Result<Option<String>, Failure> {
     })
 }
 
-/// The open clipboard's text, through `clip_text`'s rules.
+/// The open clipboard's text, through `clipboard_text`'s rules.
 fn text() -> Result<Option<String>, Failure> {
     // SAFETY: the clipboard is open on this thread; an error means the format is absent.
     if unsafe { IsClipboardFormatAvailable(TEXT) }.is_err() {

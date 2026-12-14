@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { decode, encode } from "./cbor.ts";
 import { decodeHeader, HEADER_LEN, FLAG_CBOR, validateHeader } from "./proto.ts";
 import * as c from "./clipboard.ts";
+import { CHANNEL, MAX_CLIPBOARD_BYTES, MESSAGE_TYPE } from "./protocol_constants.ts";
 import { attachKeyboard } from "./keyboard.ts";
 
 const parse = (m: Uint8Array) => {
@@ -33,21 +34,21 @@ const enc = (s: string) => new TextEncoder().encode(s);
 test("remote offer is requested at once; data is written inside the Ctrl+C activation", async () => {
   const { sent, written, cb } = setup();
   cb.onKeydown({ code: "KeyC", ctrlKey: true });
-  cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 2, mime: ["image/png", MIME], size: 5 }));
+  cb.receive(msg(MESSAGE_TYPE.clipboard_offer, { id: 2, mime: ["image/png", MIME], size: 5 }));
   assert.equal(sent.length, 1);
   const r = parse(sent[0]);
-  assert.equal(r.h.type, c.TYPE_CLIP_REQUEST);
+  assert.equal(r.h.message_type, MESSAGE_TYPE.clipboard_request);
   assert.deepEqual(r.body, { id: 2, mime: MIME });
-  cb.receive(msg(c.TYPE_CLIP_DATA, { id: 2, offset: 0, last: false, data: enc("he") }));
-  cb.receive(msg(c.TYPE_CLIP_DATA, { id: 2, offset: 2, last: true, data: enc("llo") }));
+  cb.receive(msg(MESSAGE_TYPE.clipboard_data, { id: 2, offset: 0, last: false, data: enc("he") }));
+  cb.receive(msg(MESSAGE_TYPE.clipboard_data, { id: 2, offset: 2, last: true, data: enc("llo") }));
   assert.deepEqual(written, ["hello"]);
   assert.equal(cb.text, "hello");
 });
 
 test("without Ctrl+C the text is kept for the next copy event", () => {
   const { written, cb } = setup();
-  cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 2, mime: [MIME], size: 2 }));
-  cb.receive(msg(c.TYPE_CLIP_DATA, { id: 2, offset: 0, last: true, data: enc("hi") }));
+  cb.receive(msg(MESSAGE_TYPE.clipboard_offer, { id: 2, mime: [MIME], size: 2 }));
+  cb.receive(msg(MESSAGE_TYPE.clipboard_data, { id: 2, offset: 0, last: true, data: enc("hi") }));
   assert.deepEqual(written, []);
   let set: [string, string] | undefined;
   let prevented = false;
@@ -58,12 +59,12 @@ test("without Ctrl+C the text is kept for the next copy event", () => {
 
 test("non-text offers, bad ids, bad offsets and oversize offers are ignored", () => {
   const { sent, cb } = setup();
-  cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 2, mime: ["image/png"], size: 5 }));
-  cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 4, mime: [MIME], size: c.MAX_CLIP + 1 }));
+  cb.receive(msg(MESSAGE_TYPE.clipboard_offer, { id: 2, mime: ["image/png"], size: 5 }));
+  cb.receive(msg(MESSAGE_TYPE.clipboard_offer, { id: 4, mime: [MIME], size: MAX_CLIPBOARD_BYTES + 1 }));
   assert.equal(sent.length, 0);
-  cb.receive(msg(c.TYPE_CLIP_OFFER, { id: 6, mime: [MIME], size: 4 }));
-  cb.receive(msg(c.TYPE_CLIP_DATA, { id: 8, offset: 0, last: true, data: enc("abcd") })); // wrong id
-  cb.receive(msg(c.TYPE_CLIP_DATA, { id: 6, offset: 1, last: true, data: enc("abcd") })); // out of sequence
+  cb.receive(msg(MESSAGE_TYPE.clipboard_offer, { id: 6, mime: [MIME], size: 4 }));
+  cb.receive(msg(MESSAGE_TYPE.clipboard_data, { id: 8, offset: 0, last: true, data: enc("abcd") })); // wrong id
+  cb.receive(msg(MESSAGE_TYPE.clipboard_data, { id: 6, offset: 1, last: true, data: enc("abcd") })); // out of sequence
   assert.equal(cb.text, undefined);
 });
 
@@ -76,11 +77,11 @@ test("a three-chunk paste sends the offer and data, marks only the last chunk, a
   assert.ok(prevented);
   const p = sent.map(parse);
   assert.equal(p.length, 4); // the offer and three chunks, no `key` message
-  assert.equal(p[0].h.type, c.TYPE_CLIP_OFFER);
+  assert.equal(p[0].h.message_type, MESSAGE_TYPE.clipboard_offer);
   assert.equal(p[0].body.id % 2, 1);
   assert.deepEqual(p[0].body.mime, [MIME]);
   assert.equal(p[0].body.size, text.length);
-  assert.ok(p.slice(1).every((d) => d.h.type === c.TYPE_CLIP_DATA));
+  assert.ok(p.slice(1).every((d) => d.h.message_type === MESSAGE_TYPE.clipboard_data));
   assert.deepEqual([p[1].body.offset, p[1].body.last, p[1].body.data.length, "paste" in p[1].body], [0, false, 32768, false]);
   assert.deepEqual([p[2].body.offset, p[2].body.last, p[2].body.data.length, "paste" in p[2].body], [32768, false, 32768, false]);
   assert.deepEqual([p[3].body.offset, p[3].body.last, p[3].body.data.length, p[3].body.paste], [65536, true, 10, true]);
@@ -93,7 +94,7 @@ test("a small paste sends the offer and one chunk with paste: true, and no key m
   const { sent, cb } = setup();
   cb.onPaste({ clipboardData: { getData: () => "hi" }, preventDefault() {} });
   const p = sent.map(parse);
-  assert.deepEqual(p.map((m) => m.h.type), [c.TYPE_CLIP_OFFER, c.TYPE_CLIP_DATA]);
+  assert.deepEqual(p.map((m) => m.h.message_type), [MESSAGE_TYPE.clipboard_offer, MESSAGE_TYPE.clipboard_data]);
   assert.deepEqual([p[1].body.last, p[1].body.paste], [true, true]);
 });
 
@@ -103,7 +104,7 @@ const withKeyboard = () => {
   const sent: Uint8Array[] = [];
   const kb = attachKeyboard(t, (m) => sent.push(m), { skip: (e) => c.skipForClipboard(e as unknown as c.ClipKey) });
   const cb = c.createClipboard((m) => sent.push(m), { writeText: async () => {} }, Date.now, kb.releaseHeld);
-  const keys = () => sent.map(parse).filter((p) => p.h.type === 0x0300).map((p) => {
+  const keys = () => sent.map(parse).filter((p) => p.h.message_type === 0x0300).map((p) => {
     const b = p.body as Uint8Array;
     return [new TextDecoder().decode(b.subarray(5)), b[2] === 1];
   });
@@ -128,14 +129,14 @@ test("a Cmd+V paste sends Ctrl down, Meta up and Ctrl up before the offer; the C
   assert.equal(v2.defaultPrevented, false); // the second Cmd+V still raises the paste path
   t.dispatchEvent(key("keyup", "MetaLeft"));
   assert.deepEqual(keys(), [["MetaLeft", true], ["ControlLeft", true], ["MetaLeft", false], ["ControlLeft", false]]);
-  assert.deepEqual(sent.map((m) => parse(m).h.type), [0x0300, 0x0300, 0x0300, 0x0300, c.TYPE_CLIP_OFFER, c.TYPE_CLIP_DATA]);
+  assert.deepEqual(sent.map((m) => parse(m).h.message_type), [0x0300, 0x0300, 0x0300, 0x0300, MESSAGE_TYPE.clipboard_offer, MESSAGE_TYPE.clipboard_data]);
 });
 
 test("a paste with no Meta held sends no key message", () => {
   const { sent, keys, paste } = withKeyboard();
   paste();
   assert.deepEqual(keys(), []);
-  assert.deepEqual(sent.map((m) => parse(m).h.type), [c.TYPE_CLIP_OFFER, c.TYPE_CLIP_DATA]);
+  assert.deepEqual(sent.map((m) => parse(m).h.message_type), [MESSAGE_TYPE.clipboard_offer, MESSAGE_TYPE.clipboard_data]);
 });
 
 test("empty paste sends nothing; Ctrl+V is left to the browser", () => {
@@ -154,8 +155,8 @@ const paced = (t: { mock: { timers: { enable(o: object): void } } }) => {
   const cb = c.createClipboard((m) => log.push({ at: Date.now(), p: parse(m) }), { writeText: async () => {} },
     () => Date.now(), () => {}, { buffered: () => sock.bufferedAmount });
   const paste = (s: string) => cb.onPaste({ clipboardData: { getData: () => s }, preventDefault() {} });
-  const clip = () => log.filter((l) => l.p.h.channel === c.CHANNEL_CLIPBOARD);
-  const keys = () => log.filter((l) => l.p.h.type === 0x0300);
+  const clip = () => log.filter((l) => l.p.h.channel === CHANNEL.clipboard);
+  const keys = () => log.filter((l) => l.p.h.message_type === 0x0300);
   return { sock, log, cb, paste, clip, keys };
 };
 const MB4 = 4 << 20;
@@ -170,9 +171,9 @@ test("a 4 MB paste never sends more than 40 clipboard messages in any second; ev
   const cl = r.clip();
   assert.equal(cl.length, 1 + MB4 / c.CHUNK);
   for (let i = 0; i + c.PER_SECOND < cl.length; i++) assert.ok(cl[i + c.PER_SECOND].at - cl[i].at >= 1000, `41 within a second at ${i}`);
-  assert.equal(cl[0].p.h.type, c.TYPE_CLIP_OFFER);
+  assert.equal(cl[0].p.h.message_type, MESSAGE_TYPE.clipboard_offer);
   cl.slice(1).forEach((l, i) => {
-    assert.equal(l.p.h.type, c.TYPE_CLIP_DATA);
+    assert.equal(l.p.h.message_type, MESSAGE_TYPE.clipboard_data);
     assert.equal(l.p.body.offset, i * c.CHUNK);
     assert.equal(l.p.body.last, i === MB4 / c.CHUNK - 1);
   });
@@ -203,7 +204,7 @@ test("a second paste during one sends no more of the first's chunks and no marke
   r.paste("b".repeat(c.CHUNK + 1));
   for (let i = 0; i < 100; i++) t.mock.timers.tick(100);
   const cl = r.clip().slice(first);
-  assert.deepEqual(cl.map((l) => [l.p.h.type, l.p.body.id]), [[c.TYPE_CLIP_OFFER, 3], [c.TYPE_CLIP_DATA, 3], [c.TYPE_CLIP_DATA, 3]]);
+  assert.deepEqual(cl.map((l) => [l.p.h.message_type, l.p.body.id]), [[MESSAGE_TYPE.clipboard_offer, 3], [MESSAGE_TYPE.clipboard_data, 3], [MESSAGE_TYPE.clipboard_data, 3]]);
   assert.equal(cl[2].p.body.last, true);
   assert.deepEqual(marked(r).map((l) => [l.p.body.id, l.p.body.paste]), [[3, true]]); // none for the first
   assert.equal(r.keys().length, 0);
@@ -212,7 +213,7 @@ test("a second paste during one sends no more of the first's chunks and no marke
 test("a small paste is sent at once, unchanged", (t) => {
   const r = paced(t);
   r.paste("x".repeat(c.CHUNK + 10));
-  assert.deepEqual(r.log.map((l) => l.p.h.type), [c.TYPE_CLIP_OFFER, c.TYPE_CLIP_DATA, c.TYPE_CLIP_DATA]);
+  assert.deepEqual(r.log.map((l) => l.p.h.message_type), [MESSAGE_TYPE.clipboard_offer, MESSAGE_TYPE.clipboard_data, MESSAGE_TYPE.clipboard_data]);
   assert.ok(r.log.every((l) => l.at === 0));
 });
 

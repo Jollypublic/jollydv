@@ -9,22 +9,23 @@ import type { KeyboardLock } from "./keyboard.ts";
 import { mountFiles } from "./files_ui.ts";
 import { inputMounted } from "./page_input.ts";
 import {
-  TYPE_FRAME_ACK, decodeAudio, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeAudio,
+  decodeAudio, decodeVideoFrame, decoderConfig, encodeFrameAck, encodeMessage, parseMessage, probeAudio,
   probeCodecs, type Codec, type ConsoleState,
 } from "./proto.ts";
-import { KeyframeGate, Reconnector, overlay, type ReconnectOptions } from "./reconnect.ts";
+import { KeyframeGate, Reconnector, reconnectOverlay, type ReconnectOptions } from "./reconnect.ts";
 import {
-  Session, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken, signInForm, type Options,
-} from "./session.ts";
+  Connection, TOKEN_KEY, codecList, exposeHook, revokeToken, signIn, savedToken, signInForm, type Options,
+} from "./connection.ts";
 import { createToolbar, type Toolbar } from "./toolbar.ts";
 import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
 import { WT_BUDGET_MS, choose, fetchTransports, type Transports } from "./transport_choice.ts";
-import type { Transport, Wire } from "./wire.ts";
-import { wtWire, type WtWire } from "./wt_wire.ts";
+import type { TransportKind, Transport } from "./transport.ts";
+import { createWtTransport, type WtTransport } from "./wt_transport.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 type Hooks = Parameters<ReconnectOptions["create"]>[0];
 
-/** What the input modules get (page_input.ts); every member follows the current Session across reconnects. */
+/** What the input modules get (page_input.ts); every member follows the current Connection across reconnects. */
 export interface PageEnv {
   app: HTMLElement;
   canvas: HTMLCanvasElement;
@@ -36,7 +37,7 @@ export interface PageEnv {
   onRaw: (cb: (msg: Uint8Array) => void) => void;
   stats: () => Value | undefined;
   /** The current session's transport, for the stats overlay. */
-  transport?: () => Transport | undefined;
+  transport?: () => TransportKind | undefined;
   /** The current socket's `bufferedAmount` (0 with none), for pacing large sends. */
   buffered?: () => number;
   /** The current connection's `welcome.clipboard` was `false`: the page relays no clipboard. */
@@ -80,7 +81,7 @@ export interface MountEnv {
   /** Returns `localStorage` for the toolbar's corner; may throw; none means no saving. */
   prefs?: () => Storage;
   hookTarget?: object; // where `__jdv` goes (default globalThis)
-  maxRes?: [number, number];
+  maxResolution?: [number, number];
   surface?: typeof offscreenSurface;
   /** Called once, on the first layout. */
   mounted?: (page: PageEnv) => void;
@@ -97,7 +98,7 @@ export const RELOAD_MS = 10_000;
 /** Why the last page ended, kept across the reload for the sign-in card. */
 export const ENDED_KEY = "jdv.ended";
 const endedText = (r: string) =>
-  r === "logout" ? "You signed out. Your desktop should still be running: sign in to return to it."
+  r === "sign_out" ? "You signed out. Your desktop should still be running: sign in to return to it."
   : r === "superseded" ? "This desktop was opened in another browser window. Sign in to use it here."
   : r === "expired" ? "Your sign-in expired. Sign in again to return to your desktop."
   : r === "ended" ? "Your desktop session ended. Sign in to start a new one."
@@ -145,7 +146,7 @@ export async function mount(env: MountEnv): Promise<void> {
   const player = env.audio?.player;
   const prefs = env.prefs ?? (() => { throw new Error("no prefs"); });
 
-  let cur: Session | undefined;
+  let cur: Connection | undefined;
   let canvas: HTMLCanvasElement | undefined;
   let ctx: CanvasRenderingContext2D | undefined;
   let tiles: TileLayer | undefined;
@@ -227,7 +228,7 @@ export async function mount(env: MountEnv): Promise<void> {
         const seq = tiles!.decoded(f.timestamp, w, h);
         tiles!.composite(); // the overlay stays above the video
         f.close();
-        if (seq !== undefined) sendRaw(encodeMessage(0, TYPE_FRAME_ACK, encodeFrameAck({ frameSeq: seq, decodedUs: nowUs() })));
+        if (seq !== undefined) sendRaw(encodeMessage(CHANNEL.control, MESSAGE_TYPE.frame_ack, encodeFrameAck({ frameSeq: seq, decodedUs: nowUs() })));
       },
       error: () => {
         if (decoder !== d) return;
@@ -246,7 +247,7 @@ export async function mount(env: MountEnv): Promise<void> {
     const v = decodeVideoFrame(body);
     if (v.codec !== cur.codec || !codecs.includes(v.codec)) return;
     if (v.keyframe && (!decoder || decoderCodec !== v.codec)) newDecoder(v.codec);
-    if (!decoder || !gate.accept(v.keyframe)) return;
+    if (!decoder || !gate.admits(v.keyframe)) return;
     // frame_seq is unique per chunk, so it is the chunk timestamp (µs units are nominal).
     const ts = tiles.queued(v);
     captures.set(ts, v.captureUs);
@@ -255,7 +256,7 @@ export async function mount(env: MountEnv): Promise<void> {
   };
 
   /** `attach`: the session's first layout. */
-  const onLayout = (s: Session, attach: boolean) => {
+  const onLayout = (s: Connection, attach: boolean) => {
     say("");
     const first = !canvas;
     if (first) {
@@ -271,14 +272,14 @@ export async function mount(env: MountEnv): Promise<void> {
       out.onclick = () => {
         const s = cur;
         if (!s) return;
-        // logout() first: rec.stop() closes the current socket, which may still carry the `bye`. rec.stop(): a
+        // signOut() first: rec.stop() closes the current socket, which may still carry the `bye`. rec.stop(): a
         // retry already scheduled would reuse the token. With no `bye` sent, revoke on a connection of its own
         // with the token still in memory; `end` makes a second click a no-op.
-        end("logout", () => {
+        end("sign_out", () => {
           say("Signing out…"); // until the reload
           const token = held;
           held = undefined; // the page keeps no copy once Sign out has the token
-          const sent = s.logout();
+          const sent = s.signOut();
           rec?.stop();
           return sent || !token ? undefined : revokeToken({ url, token, ws: env.ws });
         });
@@ -300,7 +301,7 @@ export async function mount(env: MountEnv): Promise<void> {
     if (first) {
       env.mounted?.({
         app, canvas: canvas!, toolbar: toolbar!, sendRaw, layout: () => cur?.layout, stats: () => cur?.stats,
-        transport: () => cur?.transport,
+        transport: () => cur?.transportKind,
         buffered: () => cur?.bufferedAmount ?? 0,
         clipboardOff: () => cur?.clipboard === false,
         consoleState: () => cur?.consoleState ?? null, pasteBlocked: () => notices?.pasteBlocked(),
@@ -325,15 +326,15 @@ export async function mount(env: MountEnv): Promise<void> {
   let held: string | undefined; // the current attempt's token, for Sign out's revoke
   const url = `wss://${env.location.host}/ws`;
   const origin = `https://${env.location.host}`;
-  /** One session on `wire` (WebSocket if omitted); `onMessage` gets each message, `onClose` the close. */
-  const open = (token: string, onMessage: () => void, onClose: () => void, wire?: () => Wire) => {
+  /** One session on `createTransport` (a WebSocket if omitted); `onMessage` gets each message, `onClose` the close. */
+  const open = (token: string, onMessage: () => void, onClose: () => void, createTransport?: () => Transport) => {
     resetVideo(); // every attempt waits for a keyframe
     notices?.onState(null); // a new connection starts again from no console state
     let [seen, seenStats]: (Value | undefined)[] = [];
     held = token;
-    const s: Session = new Session({
-      url, codecs, audio: audioCodecs, token, storage: env.storage, ws: env.ws, wire,
-      maxRes: env.maxRes,
+    const s: Connection = new Connection({
+      url, codecs, audio: audioCodecs, token, storage: env.storage, ws: env.ws, createTransport,
+      maxResolution: env.maxResolution, reload: env.reload,
       onRaw: (m) => {
         if (s !== cur) return; // a closing socket's late messages
         if (m[0] === 7) return onAudio(m); // channel 7 is the player's alone
@@ -357,7 +358,7 @@ export async function mount(env: MountEnv): Promise<void> {
       onConsoleState: (c) => void (s === cur && notices?.onState(c)),
     });
     cur = s;
-    exposeHook(s, env.hookTarget, () => Object.assign({ transport: s.transport, audio: audioHook() }, counts));
+    exposeHook(s, env.hookTarget, () => Object.assign({ transport: s.transportKind, audio: audioHook() }, counts));
     return s;
   };
 
@@ -370,18 +371,18 @@ export async function mount(env: MountEnv): Promise<void> {
    *  within 3 s, gives way to a WebSocket session in the same step; or a WebSocket session alone. The Reconnector
    *  sees one session. `hooks.onMessage()` re-arms its silence timer when a session starts after the step began. */
   const step = (hooks: Hooks) => {
-    let inner: Session | undefined;
+    let inner: Connection | undefined;
     let over = false; // closed by the Reconnector
     let budget: ReturnType<typeof setTimeout> | undefined;
-    const closed = (s: Session) => {
+    const closed = (s: Connection) => {
       if (s.notice && !ended) say(s.notice); // after Sign out, "Signing out…" stays until the reload
       hooks.onClose?.();
     };
     const ws = () => {
-      const s: Session = (inner = open(hooks.token, () => hooks.onMessage?.(), () => closed(s)));
+      const s: Connection = (inner = open(hooks.token, () => hooks.onMessage?.(), () => closed(s)));
     };
     const wt = (hashes: readonly string[], only: boolean) => {
-      let w: WtWire | undefined;
+      let w: WtTransport | undefined;
       let authed = false;
       const fail = () => {
         if (inner !== s || over) return;
@@ -392,7 +393,7 @@ export async function mount(env: MountEnv): Promise<void> {
         ws();
         hooks.onMessage?.();
       };
-      const s: Session = (inner = open(hooks.token, () => {
+      const s: Connection = (inner = open(hooks.token, () => {
         if (inner !== s) return;
         if (!authed && s.state !== "connecting" && s.state !== "authenticating" && s.state !== "error") {
           authed = true;
@@ -404,7 +405,7 @@ export async function mount(env: MountEnv): Promise<void> {
         if (inner !== s) return;
         if (!authed && !only) return fail();
         closed(s);
-      }, () => (w = wtWire(`${origin}/wt`, { hashes, make: env.wt }))));
+      }, () => (w = createWtTransport(`${origin}/wt`, { hashes, make: env.wt }))));
       if (!only) budget = setTimeout(fail, WT_BUDGET_MS);
       hooks.onMessage?.(); // after the budget's timer, so at the same deadline the budget fires first
     };
@@ -435,7 +436,7 @@ export async function mount(env: MountEnv): Promise<void> {
     };
   };
   const connect = (token: string) => (rec = new Reconnector({
-    storage: env.storage, token, onReconnecting: overlay(doc),
+    storage: env.storage, token, onReconnecting: reconnectOverlay(doc),
     onGaveUp: (state, notice) => end(state === "superseded" ? "superseded"
       : notice === "disconnected: expired" ? "expired" : notice.replace(/^disconnected: /, "")),
     create: step,
@@ -444,12 +445,12 @@ export async function mount(env: MountEnv): Promise<void> {
   let signing = false;
   const form = signInForm(async (user, password) => {
     gesture(); // the submit is a gesture
-    if (signing) return; // set before login() resolves: a double submit signs in once
+    if (signing) return; // set before signIn() resolves: a double submit signs in once
     signing = true;
     say("");
     let token: string;
     try {
-      token = await login(user, password, env.fetch);
+      token = await signIn(user, password, env.fetch);
     } catch (e) {
       signing = false;
       return say((e as Error).message);

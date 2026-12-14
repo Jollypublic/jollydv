@@ -1,0 +1,16 @@
+[package]
+name = "jdv-clock"
+description = "The host's monotonic clock in microseconds, its trait and a fake for tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# CLOCK_MONOTONIC, read as jdvd, the agent and jdv-capture read it.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "time"] }

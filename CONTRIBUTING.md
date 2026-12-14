@@ -43,8 +43,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p jdv-agent --features tiles-off --locked
-cargo clippy -p jdvd --all-targets --features spike --locked -- -D warnings
-cargo test -p jdvd --features spike --locked
+cargo clippy -p jdvd --all-targets --features no-sign-in --locked -- -D warnings
+cargo test -p jdvd --features no-sign-in --locked
 cargo clippy -p jdv-transport --all-targets --features webtransport --locked -- -D warnings
 cargo test -p jdv-transport --features webtransport --locked
 cargo clippy -p jdvd --all-targets --features webtransport --locked -- -D warnings
@@ -91,7 +91,9 @@ over the whole tree, which finds account IDs, IP addresses, e-mail addresses and
 CI also checks the Windows build (`cargo check`, and `cargo clippy` on the crates that are clean there, for the
 `x86_64-pc-windows-gnu` target), fails on a high or critical advisory in the web client's development dependencies
 unless `web/audit-high.mjs` lists it with a reason, and counts a pull request's changed lines: at most 400, not
-counting documentation and lock files. The H.264 tests run when `JDV_OPENH264_LIB` names an OpenH264 library, as in
+counting documentation and lock files, or lines that git marks as moved (moving code to another file, or
+re-indenting it, counts only what the move changes); a promotion from `develop` to `main` is not counted, since each
+of its changes was counted in its own pull request. The H.264 tests run when `JDV_OPENH264_LIB` names an OpenH264 library, as in
 CI; without it they skip.
 
 ## Building the package
@@ -123,6 +125,7 @@ the script refuses any other.
 - **`unsafe`.** Only in the capture, input and platform crates and in `third_party/`. Every `unsafe` block carries a
   `// SAFETY:` comment.
 - **Tests first.** Write the failing test, then the code that passes it.
+- **Names.** Name things as [docs/NAMING.md](docs/NAMING.md) says, and use its glossary's terms.
 - **Small changes.** Keep a change small enough to review in one sitting. Split a large one.
 - **No secrets.** Never put a credential, token, account ID, instance ID or IP address in the tree.
 - **Nothing from proprietary products.** No code, traffic captures or SDK material from any proprietary

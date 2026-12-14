@@ -4,6 +4,7 @@ This document is for contributors. It explains how JollyDV is put together, so y
 a change belongs. The decisions behind it are in [ADR-001](../spec/adr/ADR-001-architecture.md). The wire protocol is
 in [spec/protocol.md](../spec/protocol.md), and the channel between the daemon and the agent is in
 [spec/local-channel.md](../spec/local-channel.md). Where this document and those files differ, those files win.
+The terms it uses, and the rules for new names, are in [NAMING.md](NAMING.md).
 
 ## The parts at a glance
 
@@ -33,7 +34,7 @@ Xorg (dummy driver) and XFCE, one desktop per user
 - **The `jdv` CLI** (`jdv status`, `jdv session list`, `jdv session close <id>`) talks to jdvd over a Unix socket at
   `/run/jdv/control.sock`. The socket is mode 0600 and owned by root, so only root can use it.
 
-> Each session is a systemd-logind login session (ADR-001, amendment A1). jdvd starts
+> Each session is a logind session, a systemd-logind session (ADR-001, amendment A1). jdvd starts
 > a small root helper per session, `jdv-session-worker`, which opens the PAM session and then starts Xorg, the
 > desktop and the agent inside the session's logind scope. jdvd itself never opens a PAM session.
 > [spec/local-channel.md](../spec/local-channel.md) §1.1 gives the helper's contract.
@@ -46,7 +47,7 @@ a listening path, so no other process can connect to it. The agent gets its end 
 The channel is the privilege boundary. jdvd is root, but the agent runs as the user, who can replace it or attach a
 debugger to it. So **jdvd treats every byte from the agent as untrusted**:
 
-- It checks each message's header against the local channel's own closed table (`jdv_proto::local`) before it reads
+- It checks each message's header against the local channel's own closed table (`jdv_proto::local_channel`) before it reads
   or allocates the body.
 - It decodes every CBOR body, checks it, and **re-encodes** it before passing it on, in both directions. It never
   forwards a client's or the agent's raw bytes, so the two sides can't read one message differently.
@@ -74,7 +75,7 @@ per monitor, so a slow client makes the agent lower its rate or skip to a keyfra
 
 ## Connection sequence and channels
 
-1. **Sign-in.** The page posts the user name and password once, over HTTPS, to `/login`. jdvd checks them with PAM
+1. **Sign-in.** The page posts the user name and password once, over HTTPS, to `/sign-in`. jdvd checks them with PAM
    and returns an opaque random token. It stores only a hash of the token. The token is never put in a URL or a
    cookie. Sign-in is rate-limited.
 2. **Authentication.** The page opens one WebSocket. The first and only message accepted before authentication is
@@ -91,7 +92,7 @@ described in CDDL. Video, tiles and input use fixed binary layouts.
 
 | ID | Channel | Carries |
 |---|---|---|
-| 0 | `control` | sign-in, negotiation, layout, resize, clock, stats, errors, `bye`, acks |
+| 0 | `control` | sign-in, negotiation, layout, resize, `clock_sync`, stats, errors, `bye`, acks |
 | 1 | `video` | encoded frames, server to client |
 | 2 | `tiles` | lossless tiles, server to client |
 | 3 | `input` | keys, pointer, wheel and touch, client to server |
@@ -110,7 +111,7 @@ messages: an eleventh drops the oldest.
 The browser runs a real test decode of each codec with WebCodecs and lists the ones that work, in its order of
 preference: H.264 first, except on Firefox, which puts VP9 first. jdvd picks the first one the host can encode:
 
-- **VP9** is always available on a Linux host, through the system's libvpx. A Windows host has no VP9 in v0.2.0: its
+- **VP9** is always available on a Linux host, through the system's libvpx. A Windows host has no VP9 in v0.3.0: its
   preview is H.264 only.
 - **H.264** is available only when Cisco's OpenH264 library is installed at `/usr/lib/jdv/libopenh264.so` and
   matches its pinned hash. JollyDV never bundles it. jdvd only checks the file; the agent loads it at run time.
@@ -130,11 +131,11 @@ WebSocket when WebTransport is unavailable.
 
 ## Reconnect
 
-A session outlives its connections, so a dropped link or a closed tab never loses work. The server sends a `clock`
+A session outlives its connections, so a dropped link or a closed tab never loses work. The server sends a `clock_sync`
 message every second. If the page hears nothing for about 3 seconds, it shows a reconnecting overlay and retries
 with backoff (from half a second, doubling, up to 5 seconds), with the token it already holds. It repeats the
 authentication, negotiation and session steps, and the same desktop comes back. Video resumes at the next
-keyframe. "Sign out" (`bye logout`) revokes the token and detaches, and the desktop keeps running.
+keyframe. "Sign out" (`bye sign_out`) revokes the token and detaches, and the desktop keeps running.
 
 ## Crate map
 
@@ -142,15 +143,16 @@ The Rust workspace is in `crates/`, and the web client is in `web/`.
 
 | Path | What it is |
 |---|---|
-| `crates/jdvd` | The daemon: listener, TLS, HTTP routes, sign-in, tokens, sessions, the agent relay and the control socket. |
-| `crates/jdv-agent` | The per-session agent: capture, encode, tiles, rate control, input, clipboard, file transfer and the audio bridge. |
-| `crates/jdv-proto` | The wire protocol and the local channel: header, type registry, limits, CBOR profile and bodies. |
-| `crates/jdv-transport` | The `Transport` trait and its WebSocket implementation, with the per-channel queues and video slots. |
+| `crates/jdvd` | The daemon: the listener and TLS (`server.rs`, `tls.rs`), the HTTP routes and sign-in (`sign_in.rs`, with `sign_in_rate_limit.rs` and `failure_budget.rs`), tokens (`tokens.rs`), the sessions (`sessions.rs`, `lifecycle.rs`), the relays between a client and its agent (`agent_relay.rs` and the other `*_relay.rs` files) and the control socket (`control_socket.rs`). Its platform code is in `linux/` and `windows/`. |
+| `crates/jdv-agent` | The per-session agent: its loop (`agent_loop.rs`), capture and encode, the lossless tiles (`tile_router.rs`), bitrate control (`bitrate_control.rs`), input, and the bridges to the OS for sound, the clipboard and files (`audio_bridge.rs`, `clipboard_bridge.rs`, `file_bridge.rs`). Its platform code is in `linux/` and `windows/`. |
+| `crates/jdv-proto` | The wire protocol and the local channel: the message header (`header.rs`), the message types and channels (`message_type.rs`, `channel.rs`, `registry.rs`), the CBOR profile and the bodies, the local channel (`local_channel.rs`), the control socket's messages (`control_socket.rs`), and the checks `jdvd` and the agent share (`rate_window.rs`, `line_throttle.rs`, `geometry.rs`, `closed_map.rs`). |
+| `crates/jdv-clock` | The host's monotonic clock in microseconds: the `MonotonicClock` trait that a time source implements, the read of `CLOCK_MONOTONIC` on Unix, and a fake for tests. |
+| `crates/jdv-transport` | The server's side of a connection: the `Transport` and `ServerConnection` traits, their WebSocket implementation (`ws.rs`) and, behind the Cargo feature `webtransport`, their WebTransport one (`wt.rs`), with the per-channel queues and video slots. |
 | `crates/jdv-capture` | X11 screen capture with MIT-SHM and XDamage, PulseAudio sound capture, and on Windows the Desktop Duplication frame, damage and recovery logic. |
 | `crates/jdv-codec` | The H.264 (OpenH264, loaded at run time) and VP9 (libvpx) encoders, the Opus audio encoder, the tile grid and the lossless tiles. |
 | `crates/jdv-input` | Input injection through XTest, and on Windows through `SendInput` with scancodes, with the held-key and pointer state. |
 | `crates/jdv-platform-linux` | Linux sessions (Xorg with the dummy driver, XFCE), PAM, per-session files, and the `.deb` package in `deb/`. |
-| `crates/jdv-platform-win` | The Windows host's platform code, a preview in v0.2.0: the console session and its desktops, the secure desktop, the clipboard and the probe's checks. |
+| `crates/jdv-platform-win` | The Windows host's platform code, a preview in v0.3.0: the console session and its desktops, the secure desktop, the clipboard and the probe's checks. |
 | `crates/jdv-platform-win-setup` | The Windows installer, `jdv-setup.exe`: its install, upgrade and uninstall steps, tested against a fake system. |
 | `crates/jdv-win-probe` | The Windows probe: it prints what a SYSTEM process on a Windows host can see and do (session, capture and input checks). |
 | `crates/jdv-cli` | The `jdv` command-line tool. |
@@ -163,8 +165,8 @@ other crate forbids it.
 
 ## Where the tests live
 
-- **Unit tests** sit beside the code: in each Rust file's `tests` module, and in `web/src/*.test.ts` for the web
-  client.
+- **Unit tests** sit beside the code: in each Rust file's `tests` module, which moves to a sibling file (the tests of
+  foo.rs go in foo/tests.rs) once it passes 300 lines, and in `web/src/*.test.ts` for the web client.
 - **Integration tests** are in each crate's `tests/` directory. For example, `crates/jdv-agent/tests/` runs the real
   agent binary, and `crates/jdv-platform-linux/tests/` builds and checks the `.deb`.
 - **Golden test vectors** for the protocol are in `crates/jdv-proto/tests/vectors/`. Both the Rust and the

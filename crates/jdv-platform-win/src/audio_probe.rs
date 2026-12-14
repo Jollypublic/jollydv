@@ -1,8 +1,9 @@
 //! The Windows probe's audio checks (AUD-1 to AUD-4, AUD-6, AUD-7): the seam, its fake, and the Win32 calls behind
 //! it; [`read`] tallies a loopback read.
 //!
-//! The trait, its types and [`Fake`] build on every target, so the probe's crate tests its audio lines on Linux; only
-//! `Win32` is `cfg(windows)`. A method fails with the call that failed and its code, as the other probe checks do.
+//! The trait, its types and [`FakeAudioProbe`] build on every target, so the probe's crate tests its audio lines on
+//! Linux; only `Win32AudioProbe` is `cfg(windows)`. A method fails with the call that failed and its code, as the
+//! other probe checks do.
 
 use crate::probe::{Code, Failure};
 
@@ -84,7 +85,7 @@ pub trait AudioProbe {
 /// An [`AudioProbe`] on every target that gives its fields as its answers, for tests and for hosts without the
 /// calls.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Fake {
+pub struct FakeAudioProbe {
     pub services: Result<[Service; 2], Failure>,
     pub default_render: Result<String, Failure>,
     pub render_count: Result<u32, Failure>,
@@ -94,7 +95,7 @@ pub struct Fake {
     pub read: Result<Read, Failure>,
 }
 
-impl Fake {
+impl FakeAudioProbe {
     /// Every call `Unsupported`, each failure naming the call the Win32 implementation would fail at first.
     #[rustfmt::skip]
     pub fn unsupported() -> Self {
@@ -110,7 +111,7 @@ impl Fake {
 }
 
 #[rustfmt::skip] // each answer is its field
-impl AudioProbe for Fake {
+impl AudioProbe for FakeAudioProbe {
     fn services(&mut self) -> Result<[Service; 2], Failure> { self.services }
     fn default_render(&mut self) -> Result<String, Failure> { self.default_render.clone() }
     fn render_count(&mut self) -> Result<u32, Failure> { self.render_count }
@@ -119,7 +120,7 @@ impl AudioProbe for Fake {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::Win32AudioProbe;
 
 #[cfg(windows)]
 #[rustfmt::skip] // laid out by hand, as probe.rs's tables are, to keep the diff within CONTRIBUTING's 400 lines
@@ -145,7 +146,7 @@ mod win32 {
 
     /// The Win32 [`AudioProbe`].
     #[derive(Debug, Default)]
-    pub struct Win32;
+    pub struct Win32AudioProbe;
 
     pub(super) fn failed(call: &'static str) -> impl FnOnce(Error) -> Failure {
         move |error| Failure { call, code: code_of(&error) }
@@ -284,7 +285,7 @@ mod win32 {
         Ok(Stream { client, capture, mix, format, width })
     }
 
-    impl AudioProbe for Win32 {
+    impl AudioProbe for Win32AudioProbe {
         fn services(&mut self) -> Result<[Service; 2], Failure> {
             // SAFETY: two NULLs name the local machine's active database; no memory of ours is written.
             let opened = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) };
@@ -341,10 +342,10 @@ mod tests {
 
     const PCM: Format = Format { rate: 44_100, channels: 6, float: false };
 
-    fn working() -> Fake {
+    fn working() -> FakeAudioProbe {
         let service = |name| Service { name, state: 4, start: 2 };
         let read = Read { packets: 1000, non_silent: 990, frames: 480_000, max_abs: 0.5, ..Read::default() };
-        Fake {
+        FakeAudioProbe {
             services: Ok(SERVICES.map(service)),
             default_render: Ok("Speakers".to_owned()),
             render_count: Ok(1),
@@ -388,7 +389,7 @@ mod tests {
 
     #[test]
     fn the_unsupported_fake_fails_every_call() {
-        let mut fake = Fake::unsupported();
+        let mut fake = FakeAudioProbe::unsupported();
         assert_eq!(shown(fake.services()), "OpenSCManagerW unsupported");
         assert_eq!(shown(fake.default_render()), "GetDefaultAudioEndpoint unsupported");
         assert_eq!(shown(fake.render_count()), "EnumAudioEndpoints unsupported");
@@ -400,7 +401,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn services_answers_on_windows() {
-        match Win32.services() {
+        match Win32AudioProbe.services() {
             Ok(services) => assert_eq!(services.map(|s| s.name), SERVICES),
             Err(failure) => assert!(!failure.call.is_empty(), "{failure}"),
         }

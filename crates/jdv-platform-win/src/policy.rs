@@ -1,10 +1,10 @@
 //! The host's lockout policy and the account lookups by SID (ADR-001 A2 decisions 2 and 3).
 //!
-//! The `Policy` seam, its [`Fake`] and the decisions on what the calls give build on every target, with no OS call;
-//! only `Win32` is `cfg(windows)`.
-//! [`Policy::lockout`] is what `budget_table`'s `set_policy` is fed; [`Policy::account`] and [`Policy::members`] are
+//! The `Policy` seam, its [`FakePolicy`] and the decisions on what the calls give build on every target, with no OS
+//! call; only `Win32Policy` is `cfg(windows)`.
+//! [`Policy::lockout`] is what the sign-in's failure budget is fed; [`Policy::account`] and [`Policy::members`] are
 //! the lookups every attach's [`recheck`](crate::membership::recheck) judges. A group is named only by its SID.
-//! Every failure is returned as its code, and the callers treat any one as `budget::Policy::Unreadable` or refuse
+//! Every failure is returned as its code, and the callers treat any one as `lockout_policy::Policy::Unreadable` or refuse
 //! alike: no failure of these calls is singled out.
 
 use std::collections::VecDeque;
@@ -77,13 +77,13 @@ pub trait Policy {
 /// The seam for tests: each call gives the next answer of its own script, then repeats the last; an empty script
 /// fails every call with [`FAILED`]. It counts the calls of each kind.
 #[derive(Debug)]
-pub struct Fake {
+pub struct FakePolicy {
     lockout: Script<Option<(u32, Duration)>>,
     account: Script<Lookup>,
     members: Script<Vec<Sid>>,
 }
 
-/// How many calls of each kind a [`Fake`] answered.
+/// How many calls of each kind a [`FakePolicy`] answered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Calls {
     pub lockout: usize,
@@ -91,7 +91,7 @@ pub struct Calls {
     pub members: usize,
 }
 
-impl Fake {
+impl FakePolicy {
     pub fn new(
         lockout: impl IntoIterator<Item = Result<Option<(u32, Duration)>, u32>>,
         account: impl IntoIterator<Item = Result<Lookup, u32>>,
@@ -113,7 +113,7 @@ impl Fake {
     }
 }
 
-impl Policy for Fake {
+impl Policy for FakePolicy {
     fn lockout(&self) -> Result<Option<(u32, Duration)>, u32> {
         self.lockout.next()
     }
@@ -155,7 +155,7 @@ impl<T: Clone> Script<T> {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::Win32Policy;
 
 #[cfg(windows)]
 mod win32 {
@@ -175,7 +175,7 @@ mod win32 {
     use windows::core::{PCWSTR, PWSTR};
 
     use super::{DISABLED, NONE_MAPPED, Policy, found, modals, well_formed};
-    use crate::datadir::{code, sid};
+    use crate::data_dir::{code, sid};
     use crate::membership::{Lookup, Sid};
 
     // The decisions' constants are Windows' own.
@@ -193,9 +193,9 @@ mod win32 {
     /// [`NetLocalGroupGetMembers`]: windows::Win32::NetworkManagement::NetManagement::NetLocalGroupGetMembers
     /// [`NetApiBufferFree`]: windows::Win32::NetworkManagement::NetManagement::NetApiBufferFree
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32Policy;
 
-    impl Policy for Win32 {
+    impl Policy for Win32Policy {
         fn lockout(&self) -> Result<Option<(u32, Duration)>, u32> {
             let mut buffer = NetBuffer(null_mut());
             // SAFETY: NULL names the local computer and level 3 asks for a USER_MODALS_INFO_3; the call writes the
@@ -365,19 +365,19 @@ mod win32 {
         }
 
         fn administrators() -> Vec<Sid> {
-            Win32
+            Win32Policy
                 .members(&ADMINISTRATORS)
                 .expect("NetLocalGroupGetMembers")
         }
 
         #[test]
         fn the_policy_read_returns_a_threshold_or_none() {
-            let policy = Win32.lockout().expect("NetUserModalsGet");
+            let policy = Win32Policy.lockout().expect("NetUserModalsGet");
             assert!(
                 policy.is_none_or(|(threshold, _)| threshold > 0),
                 "{policy:?}"
             );
-            assert_eq!(Win32.lockout(), Ok(policy), "a second read agrees");
+            assert_eq!(Win32Policy.lockout(), Ok(policy), "a second read agrees");
         }
 
         #[test]
@@ -392,24 +392,23 @@ mod win32 {
 
         #[test]
         fn an_unknown_sid_is_an_error() {
-            assert!(Win32.members(&nobody()).is_err());
+            assert!(Win32Policy.members(&nobody()).is_err());
             // Revision 1, five sub-authorities, none of them there.
             let cut = Sid::new(vec![1, 5, 0, 0, 0, 0, 0, 5]);
-            assert_eq!(Win32.members(&cut), Err(ERROR_INVALID_SID.0));
-            assert_eq!(Win32.account(&cut), Err(ERROR_INVALID_SID.0));
+            assert_eq!(Win32Policy.members(&cut), Err(ERROR_INVALID_SID.0));
+            assert_eq!(Win32Policy.account(&cut), Err(ERROR_INVALID_SID.0));
         }
 
         #[test]
         fn a_sid_no_account_has_is_missing() {
-            assert_eq!(Win32.account(&nobody()), Ok(Lookup::Missing));
+            assert_eq!(Win32Policy.account(&nobody()), Ok(Lookup::Missing));
             // A group names no user account.
-            assert_eq!(Win32.account(&ADMINISTRATORS), Ok(Lookup::Missing));
+            assert_eq!(Win32Policy.account(&ADMINISTRATORS), Ok(Lookup::Missing));
         }
 
         #[test]
         fn a_member_of_administrators_is_found_by_its_sid() {
-            let found =
-                |m: &Sid| matches!(Win32.account(m), Ok(Lookup::Found { sid, .. }) if sid == *m);
+            let found = |m: &Sid| matches!(Win32Policy.account(m), Ok(Lookup::Found { sid, .. }) if sid == *m);
             let members = administrators();
             assert!(members.iter().any(found), "{members:?}");
         }
@@ -434,7 +433,7 @@ mod tests {
     const CODE: u32 = 7;
     /// `UF_NORMAL_ACCOUNT | UF_SCRIPT`, without [`DISABLED`].
     const NORMAL: u32 = 0x0201;
-    const TEN_MINUTES: Duration = Duration::from_secs(600);
+    const LOCKOUT_DURATION: Duration = Duration::from_secs(600);
 
     fn unread(_: ()) -> Result<(Sid, u32), u32> {
         panic!("read for a SID that names no user")
@@ -447,12 +446,12 @@ mod tests {
             sid: user.clone(),
             enabled: true,
         };
-        let fake = Fake::new(
-            [Ok(Some((10, TEN_MINUTES))), Ok(None), Err(CODE)],
+        let fake = FakePolicy::new(
+            [Ok(Some((10, LOCKOUT_DURATION))), Ok(None), Err(CODE)],
             [Ok(found.clone()), Ok(Lookup::Missing), Err(CODE)],
             [Ok(vec![user.clone()]), Err(CODE)],
         );
-        assert_eq!(fake.lockout(), Ok(Some((10, TEN_MINUTES))));
+        assert_eq!(fake.lockout(), Ok(Some((10, LOCKOUT_DURATION))));
         assert_eq!(fake.lockout(), Ok(None));
         assert_eq!(fake.lockout(), Err(CODE));
         assert_eq!(fake.lockout(), Err(CODE), "the last answer repeats");
@@ -467,7 +466,7 @@ mod tests {
             members: 2,
         };
         assert_eq!(fake.calls(), calls);
-        let empty = Fake::new([], [], []);
+        let empty = FakePolicy::new([], [], []);
         assert_eq!(empty.lockout(), Err(FAILED));
         assert_eq!(empty.account(&account(1001)), Err(FAILED));
         assert_eq!(empty.members(&ADMINISTRATORS), Err(FAILED));
@@ -477,7 +476,7 @@ mod tests {
     fn threshold_0_is_no_lockout() {
         assert_eq!(modals(0, 600), None);
         assert_eq!(modals(0, 0), None);
-        assert_eq!(modals(10, 600), Some((10, TEN_MINUTES)));
+        assert_eq!(modals(10, 600), Some((10, LOCKOUT_DURATION)));
         assert_eq!(modals(3, 900), Some((3, Duration::from_secs(900))));
     }
 

@@ -1,9 +1,9 @@
 //! The leave rule.
 //!
 //! No OS call. The caller feeds [`Leave::on`] each event about the console session's connection with its time
-//! (microseconds on the caller's monotonic clock, as in [`crate::console`]), in time order, and ticks at
+//! (microseconds on the caller's monotonic clock, as in [`crate::console_tracker`]), in time order, and ticks at
 //! [`Leave::deadline`] while one is set. A dropped connection is leaving only when none attached again within
-//! [`GRACE`]; `bye logout` and the token's expiry are leaving at once; a supersede is never leaving. The grace is
+//! [`GRACE`]; `bye sign_out` and the token's expiry are leaving at once; a supersede is never leaving. The grace is
 //! decided by the time an event carries, not by which event the caller handles first: an attach at or after the
 //! deadline, reported before the tick, still gives [`Left`] (for the dropped connection) before it counts. The
 //! caller must therefore feed events in time order, each with the time it happened.
@@ -16,8 +16,8 @@ pub const GRACE: u64 = 30_000_000;
 pub enum Event {
     /// The attached connection ended without a `bye`.
     Dropped,
-    /// The attached client sent `bye logout`.
-    ByeLogout,
+    /// The attached client sent `bye sign_out`.
+    ByeSignOut,
     /// The attached connection's token expired.
     TokenExpired,
     /// A newer connection superseded the attached one.
@@ -78,8 +78,8 @@ impl Leave {
             (State::Attached, Event::Dropped) => {
                 self.state = State::Grace(now.saturating_add(GRACE))
             }
-            // `bye logout` or an expiry during a grace (tolerated: nothing is attached) ends it at once.
-            (State::Attached | State::Grace(_), Event::ByeLogout | Event::TokenExpired) => {
+            // `bye sign_out` or an expiry during a grace (tolerated: nothing is attached) ends it at once.
+            (State::Attached | State::Grace(_), Event::ByeSignOut | Event::TokenExpired) => {
                 self.state = State::Idle;
                 left = Some(Left);
             }
@@ -124,9 +124,9 @@ mod tests {
     }
 
     #[test]
-    fn bye_logout_leaves_at_once() {
+    fn bye_sign_out_leaves_at_once() {
         let mut leave = attached(0);
-        assert_eq!(leave.on(Event::ByeLogout, S), Some(Left));
+        assert_eq!(leave.on(Event::ByeSignOut, S), Some(Left));
         assert_eq!(leave.deadline(), None);
         assert_eq!(leave.on(Event::Tick, 100 * S), None);
     }

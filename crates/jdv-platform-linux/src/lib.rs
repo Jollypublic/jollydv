@@ -1,4 +1,4 @@
-//! Linux virtual sessions (Xvfb/Xorg-dummy), RandR, PAM
+//! logind sessions, Xorg (dummy driver), PAM
 //!
 //! Every module is `cfg(unix)`: on Windows this crate is an empty library, so
 //! `cargo check --workspace` can pass there.
@@ -17,12 +17,12 @@ pub mod session;
 #[cfg(unix)]
 pub mod session_files;
 #[cfg(unix)]
+pub mod session_worker;
+#[cfg(unix)]
+pub mod session_worker_args;
+#[cfg(unix)]
+pub mod session_worker_client;
+#[cfg(unix)]
 pub mod spawn;
-#[cfg(unix)]
-pub mod worker;
-#[cfg(unix)]
-pub mod worker_args;
-#[cfg(unix)]
-pub mod worker_client;
 #[cfg(unix)]
 pub mod xorg;

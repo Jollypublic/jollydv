@@ -9,6 +9,8 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use jdv_clock::monotonic_us;
+
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::context::{Context, FlagSet, State as ContextState};
 use libpulse_binding::def::{BufferAttr, INVALID_INDEX};
@@ -84,7 +86,7 @@ pub fn connect_flags() -> FlagSet {
 }
 
 /// Whether to make the session's sink the default, given the server's current default sink.
-pub fn set_default(current: Option<&str>) -> bool {
+pub fn should_set_default(current: Option<&str>) -> bool {
     match current {
         None => true,
         Some(name) => name == PLACEHOLDER_SINK || name.starts_with(SINK_PREFIX),
@@ -175,7 +177,7 @@ impl Requests {
         let id = &self.sink[SINK_PREFIX.len()..];
         let absent = sinks.iter().all(|s| s.name != self.sink);
         let load = absent.then_some(Step::Load);
-        let default = set_default(default).then_some(Step::SetDefault);
+        let default = should_set_default(default).then_some(Step::SetDefault);
         let unload = stale(sinks, id).into_iter().map(Step::Unload);
         unload.chain(load).chain(default).collect()
     }
@@ -185,11 +187,6 @@ impl Requests {
 const OPEN_WAIT: Duration = Duration::from_secs(2);
 /// How long dropping a [`Sink`] waits for its module's unload.
 const UNLOAD_WAIT: Duration = Duration::from_millis(500);
-
-fn monotonic_us() -> u64 {
-    let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    t.tv_sec as u64 * 1_000_000 + t.tv_nsec as u64 / 1_000
-}
 
 /// A callback that sends its one answer on `tx`.
 fn answer<T: 'static>(tx: Sender<T>) -> impl FnMut(T) + 'static {
@@ -454,6 +451,7 @@ impl Drop for Sink {
 mod tests {
     use super::Step::{Load, SetDefault, Unload};
     use super::*;
+    use jdv_clock::{FakeClock, MonotonicClock};
     use libpulse_binding::time::MicroSeconds;
     use std::sync::mpsc::{RecvTimeoutError, TryRecvError, sync_channel};
 
@@ -538,15 +536,15 @@ mod tests {
 
     #[test]
     fn default_is_taken_only_from_none_the_placeholder_or_a_jdv_sink() {
-        assert!(set_default(None));
-        assert!(set_default(Some("auto_null")));
-        assert!(set_default(Some("jdv-old")));
-        assert!(!set_default(Some(
+        assert!(should_set_default(None));
+        assert!(should_set_default(Some("auto_null")));
+        assert!(should_set_default(Some("jdv-old")));
+        assert!(!should_set_default(Some(
             "alsa_output.pci-0000_00_1f.3.analog-stereo"
         )));
-        assert!(!set_default(Some("jdv")));
-        assert!(!set_default(Some("auto_null.monitor")));
-        assert!(!set_default(Some("")));
+        assert!(!should_set_default(Some("jdv")));
+        assert!(!should_set_default(Some("auto_null.monitor")));
+        assert!(!should_set_default(Some("")));
     }
 
     #[test]
@@ -570,7 +568,8 @@ mod tests {
     fn deliver_sends_one_chunk_of_the_buffer() {
         let (tx, rx) = sync_channel(16);
         let dropped = AtomicU64::new(0);
-        deliver(&le(&[0.5, -0.25, 1.0, -1.0]), 42, &tx, &dropped);
+        let clock = FakeClock::new(42);
+        deliver(&le(&[0.5, -0.25, 1.0, -1.0]), clock.now_us(), &tx, &dropped);
         assert_eq!(
             rx.try_recv().expect("chunk"),
             Chunk {
@@ -587,9 +586,12 @@ mod tests {
         let (tx, rx) = sync_channel(1);
         let dropped = AtomicU64::new(0);
         let buf = le(&[0.1, 0.2]);
-        deliver(&buf, 1, &tx, &dropped);
-        deliver(&buf, 2, &tx, &dropped);
-        deliver(&buf, 3, &tx, &dropped);
+        let clock = FakeClock::new(1);
+        deliver(&buf, clock.now_us(), &tx, &dropped);
+        clock.advance(1);
+        deliver(&buf, clock.now_us(), &tx, &dropped);
+        clock.advance(1);
+        deliver(&buf, clock.now_us(), &tx, &dropped);
         assert_eq!(dropped.load(Ordering::Relaxed), 2);
         assert_eq!(rx.try_recv().expect("first").time_us, 1);
         assert!(rx.try_recv().is_err());
@@ -627,7 +629,8 @@ mod tests {
         // 480 frames (10 ms at 48 kHz) more than a chunk holds.
         let extra = 960;
         let all: Vec<f32> = (0..CHUNK_MAX_SAMPLES + extra).map(|i| i as f32).collect();
-        deliver(&le(&all), 1_000_000, &tx, &dropped);
+        let clock = FakeClock::new(1_000_000);
+        deliver(&le(&all), clock.now_us(), &tx, &dropped);
         let c = rx.try_recv().expect("chunk");
         assert_eq!(c.samples.len(), CHUNK_MAX_SAMPLES);
         assert_eq!(c.samples[..], all[extra..]);

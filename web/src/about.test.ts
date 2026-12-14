@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createAbout } from "./about.ts";
 
 test("the pages' titles say JollyDV", () => {
-  for (const page of ["../index.html", "../spike.html"]) {
+  for (const page of ["../index.html", "../no_sign_in.html"]) {
     const html = readFileSync(new URL(page, import.meta.url), "utf8");
     assert.match(html, /<title>JollyDV<\/title>/, page);
   }

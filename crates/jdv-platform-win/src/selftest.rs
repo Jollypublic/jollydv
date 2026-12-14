@@ -1,78 +1,15 @@
-//! The selftest's line grammar.
+//! The selftest's lines and its report.
 //!
-//! It mirrors the probe's grammar with the word `SELFTEST`. The probe's crate is not a
-//! dependency, so the rules are restated here and a test pins them to the probe's vectors.
+//! A line is [`line_grammar`](crate::line_grammar)'s with the word `SELFTEST`, the grammar the probe's lines use with
+//! the word `PROBE`.
 
-use std::fmt;
+use crate::line_grammar::{SelftestWord, Verdict};
 
 /// The most lines a run prints, the `overflow` line included.
 pub const MAX_LINES: usize = 40;
 
-/// A check's verdict.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    Pass,
-    Fail,
-}
-
 /// One `SELFTEST <name> PASS|FAIL <detail>` line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Line {
-    pub name: String,
-    pub verdict: Verdict,
-    pub detail: String,
-}
-
-impl Line {
-    /// A line, or `None` if `name` is outside `[a-z0-9.-]{1,40}`; the detail is sanitised.
-    pub fn new(name: &str, verdict: Verdict, detail: &str) -> Option<Line> {
-        let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-';
-        let valid = (1..=40).contains(&name.len()) && name.bytes().all(ok);
-        valid.then(|| Line {
-            name: name.to_owned(),
-            verdict,
-            detail: sanitise(detail),
-        })
-    }
-
-    /// The inverse of `Display`: `None` for anything that isn't a line `new` could have made.
-    pub fn parse(text: &str) -> Option<Line> {
-        let (name, rest) = text.strip_prefix("SELFTEST ")?.split_once(' ')?;
-        let (verdict, detail) = match rest.split_once(' ')? {
-            ("PASS", detail) => (Verdict::Pass, detail),
-            ("FAIL", detail) => (Verdict::Fail, detail),
-            _ => return None,
-        };
-        Line::new(name, verdict, detail).filter(|line| line.detail == detail)
-    }
-}
-
-impl fmt::Display for Line {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let verdict = match self.verdict {
-            Verdict::Pass => "PASS",
-            Verdict::Fail => "FAIL",
-        };
-        write!(f, "SELFTEST {} {verdict} {}", self.name, self.detail)
-    }
-}
-
-/// `detail` as printable ASCII: each control character a space, each other non-ASCII character
-/// `?`, and over 160 characters cut to 160 ending `...`.
-pub fn sanitise(detail: &str) -> String {
-    let printable = |c: char| match c {
-        c if c.is_control() => ' ',
-        c if !c.is_ascii() => '?',
-        c => c,
-    };
-    let mut out: String = detail.chars().map(printable).collect();
-    // Every character is ASCII now, so bytes and characters agree.
-    if out.len() > 160 {
-        out.truncate(157);
-        out.push_str("...");
-    }
-    out
-}
+pub type Line = crate::line_grammar::Line<SelftestWord>;
 
 /// The lines of a run, at most [`MAX_LINES`].
 #[derive(Clone, Debug, Default)]
@@ -115,6 +52,7 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::line_grammar::sanitise;
 
     fn pass(name: &str) -> Line {
         Line::new(name, Verdict::Pass, "ok").unwrap()

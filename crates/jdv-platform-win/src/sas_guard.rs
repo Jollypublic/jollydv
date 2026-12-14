@@ -120,7 +120,7 @@ mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     use super::*;
-    use crate::sas_policy::Fake;
+    use crate::sas_policy::FakeSasPolicy;
 
     const SVC: &str = "svc";
 
@@ -133,13 +133,13 @@ mod tests {
     }
 
     /// The value and whether the marker is set, now.
-    fn state(fake: &Fake) -> (Policy, bool) {
+    fn state(fake: &FakeSasPolicy) -> (Policy, bool) {
         (fake.policy(), fake.marked(SVC))
     }
 
     #[test]
     fn the_marker_is_set_first() {
-        let fake = Fake::new(Policy::Absent);
+        let fake = FakeSasPolicy::new(Policy::Absent);
         let written = Written::write(&fake, SVC).unwrap();
         assert_eq!(fake.calls(), [Call::SetMarker(svc()), Call::Write(3)]);
         assert_eq!(state(&fake), (Policy::Value(3), true));
@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_failed_write_clears_the_marker() {
-        let fake = Fake::new(Policy::Absent).failing(Call::Write(3), 5);
+        let fake = FakeSasPolicy::new(Policy::Absent).failing(Call::Write(3), 5);
         let written = Written::write(&fake, SVC).err();
         assert_eq!(written, Some(failed(Call::Write(3), 5)));
         let calls = [
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(state(&fake), (Policy::Absent, false));
 
         // A marker that cannot be set writes nothing, and is cleared again all the same.
-        let fake = Fake::new(Policy::Absent).failing(Call::SetMarker(svc()), 6);
+        let fake = FakeSasPolicy::new(Policy::Absent).failing(Call::SetMarker(svc()), 6);
         let written = Written::write(&fake, SVC).err();
         assert_eq!(written, Some(failed(Call::SetMarker(svc()), 6)));
         let calls = [Call::SetMarker(svc()), Call::ClearMarker(svc())];
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn finish_deletes_and_clears() {
-        let fake = Fake::new(Policy::Absent);
+        let fake = FakeSasPolicy::new(Policy::Absent);
         let written = Written::write(&fake, SVC).unwrap();
         assert_eq!(written.finish(), Ok(()));
         // Read, delete and clear once: the drop after `finish` touches nothing.
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_panic_still_deletes() {
-        let fake = Fake::new(Policy::Absent);
+        let fake = FakeSasPolicy::new(Policy::Absent);
         let run = catch_unwind(AssertUnwindSafe(|| {
             let _written = Written::write(&fake, SVC).unwrap();
             panic!("between the write and the delete");
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn a_changed_value_is_not_deleted() {
         for changed in [Policy::Value(1), Policy::Value(0), Policy::Absent] {
-            let fake = Fake::new(Policy::Absent);
+            let fake = FakeSasPolicy::new(Policy::Absent);
             let written = Written::write(&fake, SVC).unwrap();
             fake.set(changed);
             assert_eq!(written.finish(), Ok(()), "{changed:?}");
@@ -214,14 +214,14 @@ mod tests {
 
     #[test]
     fn a_failed_delete_keeps_the_marker() {
-        let fake = Fake::new(Policy::Absent).failing(Call::Delete, 5);
+        let fake = FakeSasPolicy::new(Policy::Absent).failing(Call::Delete, 5);
         let written = Written::write(&fake, SVC).unwrap();
         assert_eq!(written.finish(), Err(failed(Call::Delete, 5)));
         assert!(!fake.calls().contains(&Call::ClearMarker(svc())));
         assert_eq!(state(&fake), (Policy::Value(3), true));
 
         // A failed clear is returned too, the value already gone.
-        let fake = Fake::new(Policy::Absent).failing(Call::ClearMarker(svc()), 6);
+        let fake = FakeSasPolicy::new(Policy::Absent).failing(Call::ClearMarker(svc()), 6);
         let written = Written::write(&fake, SVC).unwrap();
         let finished = written.finish();
         assert_eq!(finished, Err(failed(Call::ClearMarker(svc()), 6)));
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_value_is_left_with_the_marker() {
-        let fake = Fake::new(Policy::Absent).failing(Call::Read, 5);
+        let fake = FakeSasPolicy::new(Policy::Absent).failing(Call::Read, 5);
         let written = Written::write(&fake, SVC).unwrap();
         assert_eq!(written.finish(), Err(failed(Call::Read, 5)));
         assert_eq!(state(&fake), (Policy::Value(3), true));
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn recover_deletes_our_3() {
-        let fake = Fake::new(Policy::Value(3)).with_marker(SVC);
+        let fake = FakeSasPolicy::new(Policy::Value(3)).with_marker(SVC);
         assert_eq!(recover(&fake, SVC), Ok(Recovered::Restored));
         assert_eq!(state(&fake), (Policy::Absent, false));
     }
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn recover_leaves_a_1() {
         for left in [Policy::Value(1), Policy::Absent] {
-            let fake = Fake::new(left).with_marker(SVC);
+            let fake = FakeSasPolicy::new(left).with_marker(SVC);
             assert_eq!(recover(&fake, SVC), Ok(Recovered::NotOurs), "{left:?}");
             assert!(!fake.calls().contains(&Call::Delete), "{left:?}");
             assert_eq!(state(&fake), (left, false), "{left:?}");
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn no_marker_touches_nothing() {
-        let fake = Fake::new(Policy::Value(3)).with_marker("other");
+        let fake = FakeSasPolicy::new(Policy::Value(3)).with_marker("other");
         assert_eq!(recover(&fake, SVC), Ok(Recovered::Unmarked));
         assert_eq!(fake.calls(), [Call::Marker(svc())]);
         assert_eq!(
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_marker_fails_and_touches_nothing() {
-        let fake = Fake::new(Policy::Value(3)).with_marker(SVC);
+        let fake = FakeSasPolicy::new(Policy::Value(3)).with_marker(SVC);
         let fake = fake.failing(Call::Marker(svc()), 5);
         assert_eq!(recover(&fake, SVC), Err(failed(Call::Marker(svc()), 5)));
         assert_eq!(fake.calls(), [Call::Marker(svc())]);

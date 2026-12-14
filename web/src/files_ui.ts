@@ -1,8 +1,9 @@
 // The Files panel. Every name is set with `textContent` only.
-import { CHANNEL_FILE, createFiles, type FileLike, type Offer, type TransferState } from "./files.ts";
+import { createFiles, type FileLike, type Offer, type TransferState } from "./files.ts";
 import { HEADER_LEN, decodeHeader } from "./proto.ts";
 import type { Toolbar } from "./toolbar.ts";
 import type { Corner } from "./toolbar_geom.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 /** The few DOM members the panel uses; the tests supply a fake. */
 export interface El {
@@ -56,7 +57,7 @@ export const formatSize = (n: number) =>
 export function outcomeText(t: TransferState): string {
   if (t.state === "failed") {
     const w = reasonText(t.reason);
-    return t.reason === "quota" && t.retry_s !== undefined ? `${w}, try again in ${Math.ceil(t.retry_s / 60)} min` : w;
+    return t.reason === "quota" && t.retry_after_s !== undefined ? `${w}, try again in ${Math.ceil(t.retry_after_s / 60)} min` : w;
   }
   if (t.state === "done") return t.name ? `${t.dir === "up" ? "stored" : "saved"} as ${t.name}` : "done";
   if (t.state === "finishing") return "finishing";
@@ -194,7 +195,6 @@ export function createFilesUi(
   return { button, panel, overlay, render };
 }
 
-const TYPE_AUTH_OK = 0x0002;
 
 /** The part of main.ts's `PageEnv` the Files panel needs. */
 export interface FilesEnv {
@@ -219,12 +219,12 @@ export function mountFiles(env: FilesEnv, page: Doc | Document, hookTarget: obje
   env.onRaw((m) => {
     if (m.length < HEADER_LEN) return;
     const h = decodeHeader(m);
-    if (h.channel === 0 && h.type === TYPE_AUTH_OK) files.reset();
-    else if (h.channel === CHANNEL_FILE) files.receive(m);
+    if (h.channel === CHANNEL.control && h.message_type === MESSAGE_TYPE.auth_ok) files.reset();
+    else if (h.channel === CHANNEL.file) files.receive(m);
     else return;
     if (!ui.panel.hidden) ui.render();
   });
-  // The page's stall backstop (STALL_MS), checked once a second: nothing called `tick`, so a download whose agent
+  // The page's stall backstop (STALL_BACKSTOP_MS), checked once a second: nothing called `tick`, so a download whose agent
   // ended without a word stayed `downloading`.
   (env.setInterval ?? setInterval)(() => {
     files.tick();

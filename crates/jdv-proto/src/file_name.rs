@@ -1,15 +1,15 @@
 //! Basename rules: the one name check jdvd and the agent call. The browser's copy is
 //! tested against the same `tests/vectors/file_names.json`.
 
-/// Longest name in bytes.
-pub const MAX_LEN: usize = 255;
+/// Longest file name in bytes, for every check of one.
+pub const MAX_FILE_NAME_BYTES: usize = 255;
 
 /// The rule a name breaks. [`check`] tests them in this order and reports the first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameError {
     /// Zero bytes.
     Empty,
-    /// More than [`MAX_LEN`] bytes.
+    /// More than [`MAX_FILE_NAME_BYTES`] bytes.
     TooLong,
     /// Contains `/`.
     Slash,
@@ -100,7 +100,7 @@ pub fn check(name: &str) -> Result<(), NameError> {
     use NameError::*;
     let fails = [
         (Empty, name.is_empty()),
-        (TooLong, name.len() > MAX_LEN),
+        (TooLong, name.len() > MAX_FILE_NAME_BYTES),
         (Slash, name.contains('/')),
         (Backslash, name.contains('\\')),
         (DotDot, name.contains("..")),
@@ -128,14 +128,14 @@ pub fn check(name: &str) -> Result<(), NameError> {
 }
 
 /// `<stem> (n).<ext>`, the extension being after the last `.` (a leading `.` starts no extension), or
-/// `None` when the result would pass [`MAX_LEN`] bytes. The 1–99 range of `n` is the caller's to apply.
+/// `None` when the result would pass [`MAX_FILE_NAME_BYTES`] bytes. The 1–99 range of `n` is the caller's to apply.
 pub fn suffixed(name: &str, n: u32) -> Option<String> {
     let (stem, ext) = match name.rfind('.') {
         Some(i) if i > 0 => name.split_at(i),
         _ => (name, ""),
     };
     let out = format!("{stem} ({n}){ext}");
-    (out.len() <= MAX_LEN).then_some(out)
+    (out.len() <= MAX_FILE_NAME_BYTES).then_some(out)
 }
 
 #[cfg(test)]
@@ -202,8 +202,12 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 12, "one refused name per rule: {seen:?}");
-        assert!(accept.iter().any(|n| n.as_str().unwrap().len() == MAX_LEN));
-        assert!(too_long.contains(&(MAX_LEN + 1)));
+        assert!(
+            accept
+                .iter()
+                .any(|n| n.as_str().unwrap().len() == MAX_FILE_NAME_BYTES)
+        );
+        assert!(too_long.contains(&(MAX_FILE_NAME_BYTES + 1)));
     }
 
     #[test]
@@ -229,7 +233,10 @@ mod tests {
         let n = "a".repeat(251) + ".txt";
         assert_eq!(suffixed(&n, 1), None);
         let fits = "a".repeat(247) + ".txt";
-        assert_eq!(suffixed(&fits, 1).map(|s| s.len()), Some(MAX_LEN));
+        assert_eq!(
+            suffixed(&fits, 1).map(|s| s.len()),
+            Some(MAX_FILE_NAME_BYTES)
+        );
     }
 
     /// The Cf ranges, inclusive.

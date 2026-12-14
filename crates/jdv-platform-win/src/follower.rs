@@ -50,7 +50,7 @@ pub struct Follower {
 }
 
 impl Follower {
-    /// A follower that attaches only to the desktops in `allowed`: `["Default"]`, or `desktops::FOLLOWED`.
+    /// A follower that attaches only to the desktops in `allowed`: `["Default"]`, or `followed_desktops::FOLLOWED`.
     pub fn new(allowed: &[&str]) -> Self {
         Self {
             allowed: allowed.iter().map(|&name| name.to_owned()).collect(),

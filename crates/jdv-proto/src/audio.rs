@@ -123,12 +123,12 @@ mod tests {
 
     #[test]
     fn golden_header_matches() {
-        use crate::frame::Header;
+        use crate::header::Header;
         let h = vector(include_str!("../tests/vectors/header_audio.hex"));
         let body = vector(include_str!("../tests/vectors/body_audio.hex"));
         let want = Header {
             channel: 7,
-            msg_type: 0x0600,
+            message_type: 0x0600,
             flags: 0,
             length: body.len() as u32,
         };

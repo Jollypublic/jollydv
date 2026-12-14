@@ -1,12 +1,12 @@
-//! `jdv-session-worker` in a real login session for jdvtest, with
-//! `--rhost 127.0.0.1` and a stand-in agent (`cat`). Root only; skipped as below, and inside a login session
+//! `jdv-session-worker` in a real logind session for jdvtest, with
+//! `--rhost 127.0.0.1` and a stand-in agent (`cat`). Root only; skipped as below, and inside a logind session
 //! (pam_systemd makes no nested one).
 #![cfg(target_os = "linux")]
 
 use jdv_platform_linux::session_files::SessionFiles;
+use jdv_platform_linux::session_worker_args as checks;
+use jdv_platform_linux::session_worker_client::{End, SessionWorkerClient, SessionWorkerSpec};
 use jdv_platform_linux::spawn::SpawnSpec;
-use jdv_platform_linux::worker_args as checks;
-use jdv_platform_linux::worker_client::{End, WorkerClient, WorkerSpec};
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -57,7 +57,7 @@ fn one(user: &SpawnSpec, target: &str, sig: i32, want: End) {
     let agent_path = Path::new("/run/jdv").join(&sid).join("agent.sh");
     fs::write(&agent_path, "#!/bin/sh\nexec /bin/cat\n").unwrap();
     fs::set_permissions(&agent_path, fs::Permissions::from_mode(0o755)).unwrap();
-    let spec = WorkerSpec {
+    let spec = SessionWorkerSpec {
         path: WORKER.into(),
         session_id: sid,
         user: "jdvtest".into(),
@@ -69,7 +69,7 @@ fn one(user: &SpawnSpec, target: &str, sig: i32, want: End) {
         open_timeout: Duration::from_secs(30),
         stop_timeout: TEN,
     };
-    let (c, status, io) = WorkerClient::spawn(&spec).unwrap();
+    let (c, status, io) = SessionWorkerClient::spawn(&spec).unwrap();
     // The worker is this thread's only child; its scope names the logind session.
     let pid: u32 = read("/proc/thread-self/children".into()).parse().unwrap();
     let cgroup = read(format!("/proc/{pid}/cgroup"));
@@ -170,7 +170,7 @@ fn the_worker_runs_a_login_session_and_reports_each_end() {
     if !root || !logind.is_ok_and(|s| s.success()) || !pam || !stack || nested || user.is_err() {
         let line =
             "needs root, logind, pam_systemd in /etc/pam.d/jdv, user jdvtest, the desktop stack";
-        return eprintln!("skipped: {line} and no enclosing login session");
+        return eprintln!("skipped: {line} and no enclosing logind session");
     }
     // One at a time: one session per user, as in jdvd.
     for (target, sig, want) in [

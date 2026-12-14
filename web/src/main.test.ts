@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decode, encode, type Value } from "./cbor.ts";
 import {
-  FLAG_CBOR, TYPE_AUDIO, TYPE_AUDIO_REQUEST, TYPE_FRAME_ACK, TYPE_VIDEO_FRAME, decodeHeader, encodeMessage, type AudioBody,
+  FLAG_CBOR, decodeHeader, encodeMessage, type AudioBody,
   type Codec,
 } from "./proto.ts";
-import { TYPE_TILE_ACK } from "./tiles.ts";
 import { OTHER_DESKTOP_TEXT, REASON_TEXT } from "./console_state.ts";
 import { ENDED_KEY, HIDDEN_KEY, RELOAD_MS, mount, type MountEnv, type PageEnv } from "./main.ts";
+import { MESSAGE_TYPE } from "./protocol_constants.ts";
 
 const TOKEN = Buffer.alloc(32, 7).toString("base64url");
 const T = { auth_ok: 2, welcome: 4, layout: 6, stats: 9, bye: 0xf };
@@ -55,7 +55,7 @@ class Ws {
   failSend = false;
   send(b: Uint8Array) {
     if (this.failSend) throw new Error("send failed");
-    this.sent.push(decodeHeader(b).type);
+    this.sent.push(decodeHeader(b).message_type);
     this.msgs.push(b);
   }
   close() { if (!this.closed) (this.closed = true), this.onclose?.(); }
@@ -64,9 +64,9 @@ class Ws {
   /** Drives the session to `active`: auth, welcome with `codec` (and `more`), layout. */
   up(codec = "vp9", more: { [k: string]: Value } = {}) {
     this.onopen!();
-    this.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
-    this.cbor(T.welcome, { proto: 1, codecs: [codec], default_codec: codec, extensions: {}, ...more });
-    this.cbor(T.layout, { session: "a", kind: "virtual", monitors: [] });
+    this.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
+    this.cbor(T.welcome, { protocol_version: 2, codecs: [codec], default_codec: codec, extensions: {}, ...more });
+    this.cbor(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   }
 }
 
@@ -75,7 +75,7 @@ const video = (seq: number, key: boolean) => {
   const b = new Uint8Array(23);
   new DataView(b.buffer).setBigUint64(0, BigInt(seq), true);
   [b[18], b[19]] = [2, key ? 1 : 0];
-  return encodeMessage(1, TYPE_VIDEO_FRAME, b);
+  return encodeMessage(1, MESSAGE_TYPE.video_frame, b);
 };
 /** A 1×1 tile, tile_seq 1 over frame_seq 2, as a raw-block zstd frame. */
 const tile = encodeMessage(2, 0x0200, Uint8Array.from([
@@ -104,7 +104,7 @@ class FakeWt {
   async createBidirectionalStream() {
     return {
       readable: new ReadableStream<Uint8Array>({ start: (c) => { this.live = c; } }),
-      writable: new WritableStream<Uint8Array>({ write: (m) => void this.sent.push(decodeHeader(m).type) }),
+      writable: new WritableStream<Uint8Array>({ write: (m) => void this.sent.push(decodeHeader(m).message_type) }),
     };
   }
   close() {
@@ -119,9 +119,9 @@ class FakeWt {
   async up() {
     this.open();
     await flush();
-    this.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
-    this.cbor(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-    this.cbor(T.layout, { session: "a", kind: "virtual", monitors: [] });
+    this.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
+    this.cbor(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+    this.cbor(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
     await flush();
   }
 }
@@ -185,7 +185,7 @@ function rig(t: TestContext, o: {
     prefs: o.prefs,
     probe: async () => o.codecs ?? ["vp9", "h264"],
     hookTarget,
-    maxRes: [1920, 1080],
+    maxResolution: [1920, 1080],
     surface: (_c: unknown, w: number, h: number) => ({ w, h, put() {}, clear() {}, draw() {} }),
     mounted: (p: PageEnv) => void hooks.push(p),
   } as unknown as MountEnv;
@@ -240,16 +240,16 @@ test("sign-in, then the first layout mounts the canvas, decoder and tiles once, 
   assert.equal(r.hookTarget.__jdv?.state, "active");
 
   ws.recv(video(1, false)); // before any keyframe: the gate drops it
-  assert.ok(!ws.sent.includes(TYPE_FRAME_ACK));
+  assert.ok(!ws.sent.includes(MESSAGE_TYPE.frame_ack));
   ws.recv(video(2, true));
   ws.recv(tile);
-  assert.deepEqual(ws.sent.slice(-2), [TYPE_FRAME_ACK, TYPE_TILE_ACK]);
+  assert.deepEqual(ws.sent.slice(-2), [MESSAGE_TYPE.frame_ack, MESSAGE_TYPE.tile_ack]);
 
   const raws: Uint8Array[] = [];
   r.hooks[0].onRaw((m) => raws.push(m));
-  ws.cbor(T.layout, { session: "a", kind: "virtual", monitors: [1] });
+  ws.cbor(T.layout, { session_id: "a", kind: "virtual", monitors: [1] });
   assert.equal(raws.length, 1);
-  assert.deepEqual(r.hooks[0].layout(), { session: "a", kind: "virtual", monitors: [1] });
+  assert.deepEqual(r.hooks[0].layout(), { session_id: "a", kind: "virtual", monitors: [1] });
   assert.equal(r.app.children[0], canvas);
   assert.equal(r.decoders.length, 1);
   assert.equal(r.hooks.length, 1);
@@ -269,9 +269,9 @@ test("a reconnect remounts nothing, needs no second sign-in, resets the gate and
   assert.equal(r.hooks.length, 1);
   assert.deepEqual(r.decoders.map((d) => [d.codec, d.state]), [["vp09.00.10.08", "closed"], ["avc1.42E01F", "configured"]]);
   assert.equal(r.hookTarget.__jdv?.state, "active");
-  assert.deepEqual(r.hooks[0].layout(), { session: "a", kind: "virtual", monitors: [] });
-  r.hooks[0].sendRaw(encodeMessage(0, TYPE_FRAME_ACK, new Uint8Array(16)));
-  assert.equal(ws.sent.at(-1), TYPE_FRAME_ACK); // sendRaw follows the current session
+  assert.deepEqual(r.hooks[0].layout(), { session_id: "a", kind: "virtual", monitors: [] });
+  r.hooks[0].sendRaw(encodeMessage(0, MESSAGE_TYPE.frame_ack, new Uint8Array(16)));
+  assert.equal(ws.sent.at(-1), MESSAGE_TYPE.frame_ack); // sendRaw follows the current session
 });
 
 test("the hook counts painted frames and drawn tiles for the life of the page", async (t) => {
@@ -289,7 +289,7 @@ test("the hook counts painted frames and drawn tiles for the life of the page", 
   t.mock.timers.tick(5000);
   const ws = r.sockets[1];
   ws.up();
-  assert.deepEqual(hook(), [1, 1]); // a second Session keeps the counts
+  assert.deepEqual(hook(), [1, 1]); // a second Connection keeps the counts
   ws.recv(video(3, true));
   assert.deepEqual(hook(), [2, 1]);
 });
@@ -366,7 +366,7 @@ test("a prefs that throws still mounts the toolbar at bottom-right", async (t) =
   assert.deepEqual([bar.style.bottom, bar.style.right, bar.style.top], ["8px", "8px", ""]);
 });
 
-test("one sign-out button from the first layout; a click sends bye logout, says so and stays signed out", async (t) => {
+test("one sign-out button from the first layout; a click sends bye sign_out, says so and stays signed out", async (t) => {
   const r = rig(t);
   await mount(r.env);
   assert.equal(signOut(r.app).length, 0);
@@ -383,7 +383,7 @@ test("one sign-out button from the first layout; a click sends bye logout, says 
   b.onclick!();
   assert.equal(r.sockets[1].sent.at(-1), T.bye);
   assert.ok(r.sockets[1].closed);
-  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["logout", 1]); // the close that follows is the same end
+  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["sign_out", 1]); // the close that follows is the same end
   assert.equal(r.store.has("jdv.token"), false);
   b.onclick!(); // a second click does nothing
   t.mock.timers.tick(30000);
@@ -400,7 +400,7 @@ test("a Sign out click whose socket's send throws still stores the notice and re
   r.sockets[1].onopen!(); // the revoke on a socket of its own: no auth_ok, so it times out
   t.mock.timers.tick(3000);
   await flush();
-  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads(), r.store.has("jdv.token")], ["logout", 1, false]);
+  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads(), r.store.has("jdv.token")], ["sign_out", 1, false]);
   t.mock.timers.tick(30000);
   await flush();
   assert.deepEqual([r.sockets.length, r.reloads()], [2, 1]);
@@ -415,7 +415,7 @@ test("a Sign out with bytes buffered also revokes on one new socket, and shows S
   assert.deepEqual([r.sockets[0].sent.at(-1), r.sockets.length, r.reloads()], [T.bye, 2, 0]);
   const ws = r.sockets[1];
   ws.onopen!();
-  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
+  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
   await flush();
   assert.equal(r.reloads(), 1);
 });
@@ -437,10 +437,10 @@ test("signing out while a reconnect is pending stops it and revokes on one new s
   const r = await pending(t);
   const ws = r.sockets[1];
   ws.onopen!();
-  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
-  assert.deepEqual([ws.sent, ws.closed], [[1, T.bye], true]); // auth, then bye logout: no hello
+  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
+  assert.deepEqual([ws.sent, ws.closed], [[1, T.bye], true]); // auth, then bye sign_out: no hello
   await flush();
-  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["logout", 1]);
+  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["sign_out", 1]);
   t.mock.timers.tick(30000);
   await flush();
   assert.deepEqual([r.sockets.length, r.reloads()], [2, 1]); // no retry follows
@@ -454,7 +454,7 @@ test("signing out while a reconnect is pending reloads after 3 s with no auth_ok
   assert.equal(r.reloads(), 0);
   t.mock.timers.tick(1);
   await flush();
-  assert.deepEqual([r.sockets[1].sent, r.sockets[1].closed, r.store.get(ENDED_KEY), r.reloads()], [[1], true, "logout", 1]);
+  assert.deepEqual([r.sockets[1].sent, r.sockets[1].closed, r.store.get(ENDED_KEY), r.reloads()], [[1], true, "sign_out", 1]);
   t.mock.timers.tick(30000);
   await flush();
   assert.deepEqual([r.sockets.length, r.reloads()], [2, 1]);
@@ -470,7 +470,7 @@ for (const [why, after] of [
     ws.onopen!();
     after(ws);
     await flush();
-    assert.deepEqual([ws.sent, ws.closed, r.store.get(ENDED_KEY), r.reloads()], [[1], true, "logout", 1]);
+    assert.deepEqual([ws.sent, ws.closed, r.store.get(ENDED_KEY), r.reloads()], [[1], true, "sign_out", 1]);
     t.mock.timers.tick(30000);
     await flush();
     assert.deepEqual([r.sockets.length, r.reloads()], [2, 1]);
@@ -488,10 +488,10 @@ test("a Sign out clicked while a reconnect attempt is connecting stops it and re
   assert.equal(r.sockets.length, 3); // one new socket for the revoke
   const ws = r.sockets[2];
   ws.onopen!();
-  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
+  ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
   assert.deepEqual([ws.sent, ws.closed], [[1, T.bye], true]);
   await flush();
-  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["logout", 1]);
+  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["sign_out", 1]);
   t.mock.timers.tick(30000);
   await flush();
   assert.deepEqual([r.sockets.length, r.reloads()], [3, 1]);
@@ -593,7 +593,7 @@ test("a stored end notice shows the card even after a fresh reload with a saved 
 });
 
 for (const [ended, text] of [
-  ["logout", "You signed out. Your desktop should still be running: sign in to return to it."],
+  ["sign_out", "You signed out. Your desktop should still be running: sign in to return to it."],
   ["superseded", "This desktop was opened in another browser window. Sign in to use it here."],
   ["expired", "Your sign-in expired. Sign in again to return to your desktop."],
   ["ended", "Your desktop session ended. Sign in to start a new one."],
@@ -786,10 +786,10 @@ const audioMsg = (seq: number) => {
   const b = new Uint8Array(19);
   new DataView(b.buffer).setBigUint64(0, BigInt(seq), true);
   [b[16], b[17]] = [1, 1];
-  return encodeMessage(7, TYPE_AUDIO, b);
+  return encodeMessage(7, MESSAGE_TYPE.audio, b);
 };
-const bodies = (ws: Ws, type: number) => ws.msgs.filter((m) => decodeHeader(m).type === type).map((m) => decode(m.subarray(8)));
-const requests = (ws: Ws) => bodies(ws, TYPE_AUDIO_REQUEST);
+const bodies = (ws: Ws, type: number) => ws.msgs.filter((m) => decodeHeader(m).message_type === type).map((m) => decode(m.subarray(8)));
+const requests = (ws: Ws) => bodies(ws, MESSAGE_TYPE.audio_request);
 const sounds = (app: El) => signOut(app).flatMap((b) => b.befores.filter((c) => c.className === "jdv-sound"));
 
 async function audioIn(t: TestContext, probe: "opus"[] = ["opus"], starts = true) {

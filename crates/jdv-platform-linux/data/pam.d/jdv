@@ -1,5 +1,5 @@
-# Installed as /etc/pam.d/jdv: jdvd's sign-in check, then the login session's stack.
-# nodelay: jdvd rate-limits logins itself. pam_nologin refuses non-root users while /etc/nologin exists.
+# Installed as /etc/pam.d/jdv: jdvd's sign-in check, then the logind session's stack.
+# nodelay: jdvd rate-limits sign-ins itself. pam_nologin refuses non-root users while /etc/nologin exists.
 auth required pam_unix.so nodelay
 account required pam_nologin.so
 account required pam_unix.so

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Reconnector, KeyframeGate, backoffMs, SILENCE_MS } from "./reconnect.ts";
-import { TOKEN_KEY, type Options } from "./session.ts";
+import { TOKEN_KEY, type Options } from "./connection.ts";
 
 const TOKEN = "tok";
 type Hooks = Pick<Options, "token" | "onMessage" | "onClose">;
@@ -113,7 +113,7 @@ test("a socket close reconnects; superseded and a dropped token stop the loop", 
 
   const b = setup();
   b.r.start();
-  b.store.delete(TOKEN_KEY); // bye logout / expired
+  b.store.delete(TOKEN_KEY); // bye sign_out / expired
   b.made[0].close();
   t.mock.timers.tick(60000);
   assert.equal(b.made.length, 1);
@@ -249,10 +249,10 @@ test("without onGaveUp the old overlay text is shown on the error give-up and su
 
 test("video is discarded until a keyframe", () => {
   const g = new KeyframeGate();
-  assert.equal(g.accept(false), false);
-  assert.equal(g.accept(true), true);
-  assert.equal(g.accept(false), true);
+  assert.equal(g.admits(false), false);
+  assert.equal(g.admits(true), true);
+  assert.equal(g.admits(false), true);
   g.reset();
-  assert.equal(g.accept(false), false);
-  assert.equal(g.accept(true), true);
+  assert.equal(g.admits(false), false);
+  assert.equal(g.admits(true), true);
 });

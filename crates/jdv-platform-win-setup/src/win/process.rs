@@ -202,8 +202,8 @@ fn image(process: HANDLE) -> SysResult<String> {
     ))
 }
 
-/// The system directory (`%SystemRoot%\System32`).
-fn system_dir() -> SysResult<String> {
+/// The system directory (`%SystemRoot%\System32`), from `GetSystemDirectoryW`.
+pub(super) fn system_dir() -> SysResult<String> {
     let mut buffer = [0u16; MAX_PATH as usize + 1];
     // SAFETY: the slice is live and writable; the wrapper passes its length.
     let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;

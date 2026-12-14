@@ -57,12 +57,12 @@ while IFS= read -r t; do
   artifacts="$tmp/artifacts/$t"
   mkdir -p "$corpus" "$artifacts"
   case "$t" in
-    client_frame | agent_to_jdvd) seed "$corpus" "$vectors"/header_*.hex ;;
+    client_header | agent_to_jdvd) seed "$corpus" "$vectors"/header_*.hex ;;
     # control_*.hex: control bodies whose CBOR is all printable (audio_request), kept as hex.
     cbor_profile) seed "$corpus" "$vectors"/control_*.cbor "$vectors"/control_*.hex ;;
     control_bodies)
       seed "$corpus" "$vectors"/control_*.cbor "$vectors"/control_*.hex
-      # Inline bodies from ctl.rs's test vectors: the status and session_close requests, the error response.
+      # Inline bodies from control_socket.rs's test vectors: the status and session_close requests, the error response.
       n=0
       for h in \
         a1626f7066737461747573 \
@@ -74,7 +74,7 @@ while IFS= read -r t; do
       ;;
     binary_bodies) seed "$corpus" "$vectors"/body_*.hex ;;
     local_bodies)
-      # Inline bodies: `started` (epoch 1) from local.rs's golden vectors, and a 24-byte `ack`.
+      # Inline bodies: `started` (epoch 1) from local_channel.rs's golden vectors, and a 24-byte `relayed_frame_ack`.
       n=0
       for h in \
         a16565706f636801 \
@@ -89,8 +89,8 @@ while IFS= read -r t; do
       seed "$corpus" "$vectors"/local_*.cbor "$vectors"/local_*.hex
       : >"$corpus/local_client_alive"
       ;;
-    login_body)
-      # Inline bodies, login.rs's seeds(): plain, every one-letter escape, a \u surrogate pair
+    sign_in_body)
+      # Inline bodies, sign_in_body.rs's seeds(): plain, every one-letter escape, a \u surrogate pair
       # (U+1F600), and two 1024-byte fields.
       printf -v f '%1024s' ''
       f="${f// /x}"

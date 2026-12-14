@@ -38,8 +38,8 @@ test("encodes match the pointer_move, pointer_button and wheel golden vectors", 
 
 test("messages are framed on the input channel", () => {
   const h = decodeHeader(p.wheelMessage({ monitorId: 0, dx: 0, dy: 120, mode: 0 }));
-  assert.deepEqual([h.channel, h.type, h.length], [3, 0x0303, 11]);
-  assert.equal(decodeHeader(p.pointerMoveMessage({ monitorId: 0, x: 1, y: 2 })).type, 0x0301);
+  assert.deepEqual([h.channel, h.message_type, h.length], [3, 0x0303, 11]);
+  assert.equal(decodeHeader(p.pointerMoveMessage({ monitorId: 0, x: 1, y: 2 })).message_type, 0x0301);
   assert.equal(p.pointerButtonMessage({ monitorId: 0, button: 0, pressed: true, x: 0, y: 0 }).length, HEADER_LEN + 12);
 });
 
@@ -76,7 +76,7 @@ class Target extends EventTarget {
   requestPointerLock() { this.locks++; }
 }
 
-const decodeBody = (m: Uint8Array) => ({ type: decodeHeader(m).type, body: m.subarray(HEADER_LEN) });
+const decodeBody = (m: Uint8Array) => ({ type: decodeHeader(m).message_type, body: m.subarray(HEADER_LEN) });
 
 test("attachPointer scales client coordinates, requests lock on click and detaches", () => {
   const t = new Target();

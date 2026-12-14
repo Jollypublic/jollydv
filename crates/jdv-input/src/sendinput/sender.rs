@@ -1,4 +1,4 @@
-//! The Win32 sender: [`Win32`] turns [`Record`]s into `INPUT` structures for
+//! The Win32 sender: [`Win32Sender`] turns [`Record`]s into `INPUT` structures for
 //! one `SendInput` call, [`screen`] reads the virtual screen and [`dpi_aware`] makes the
 //! process per-monitor DPI aware (v2).
 
@@ -22,9 +22,9 @@ use super::record::{Record, Sent};
 /// The sender over `SendInput`. It holds nothing: the input goes to the calling thread's
 /// desktop, which the caller compares with the input desktop before each batch.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct Win32;
+pub struct Win32Sender;
 
-impl Sender for Win32 {
+impl Sender for Win32Sender {
     /// One `SendInput` call for the batch (none for an empty one). Only a short count means
     /// something; a full one proves nothing.
     fn send(&mut self, records: &[Record]) -> Sent {
@@ -135,7 +135,7 @@ mod tests {
         };
         assert!(insert(&[still, still]) <= 2);
         assert!(matches!(
-            Win32.send(&[still, still]),
+            Win32Sender.send(&[still, still]),
             Sent::Sent | Sent::Short(0 | 1)
         ));
     }

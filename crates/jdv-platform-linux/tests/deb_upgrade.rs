@@ -327,17 +327,17 @@ fn sign_in_checks_the_answer_it_is_told_to_expect() {
     };
     assert_eq!(check("", "200", r#"{"token":"t"}"#), "0:\n");
     assert_eq!(check("401", "401", r#"{"error":"auth_failed"}"#), "0:\n");
-    let why = "POST /login returned 200, not 401";
+    let why = "POST /sign-in returned 200, not 401";
     assert_eq!(
         check("401", "200", r#"{"token":"t"}"#),
         format!("1:{why}\n")
     );
-    let why = "POST /login returned 401, not 200";
+    let why = "POST /sign-in returned 401, not 200";
     assert_eq!(
         check("", "401", r#"{"error":"auth_failed"}"#),
         format!("1:{why}\n")
     );
-    let why = "POST /login's 401 isn't auth_failed";
+    let why = "POST /sign-in's 401 isn't auth_failed";
     assert_eq!(
         check("401", "401", r#"{"error":"internal"}"#),
         format!("1:{why}\n")
@@ -479,16 +479,46 @@ fn alone_finds_the_removal_warning_on_stderr_where_apt_get_puts_it() {
     }
 }
 
-/// #1783: `/login` only returns a token; a session exists once a client sent `session_select`.
+/// The four scripts take what they share from `test-lib.sh`, and the protocol client is `test_client.py` alone: no
+/// script holds a second copy of it.
 #[test]
-fn attach_is_test_installs_attach_byte_for_byte() {
-    let function = |text: &str| {
-        let start = text.find("\nattach() {\n").expect("no attach") + 1;
-        let end = start + text[start..].find("\n}\n").unwrap() + 3;
-        text[start..end].to_string()
-    };
-    let install = fs::read_to_string(deb_dir().join("test-install.sh")).unwrap();
-    assert_eq!(function(&script()), function(&install));
+fn the_scripts_share_one_library_and_one_client() {
+    let read = |name: &str| fs::read_to_string(deb_dir().join(name)).unwrap();
+    for name in [
+        "run-install-test.sh",
+        "run-upgrade-test.sh",
+        "test-install.sh",
+        "test-upgrade.sh",
+    ] {
+        let text = read(name);
+        assert!(
+            text.contains("source \"$here/test-lib.sh\"\n"),
+            "{name} doesn't source test-lib.sh"
+        );
+        for copy in ["def cbor(", "Sec-WebSocket-Key", "GET /ws"] {
+            assert!(!text.contains(copy), "{name} holds {copy:?}");
+        }
+    }
+    let lib = read("test-lib.sh");
+    assert!(
+        lib.contains("python3 \"$test_lib_dir/test_client.py\" \"$log\""),
+        "{lib}"
+    );
+    assert!(!lib.contains("def cbor("), "{lib}");
+    let client = read("test_client.py");
+    assert!(client.contains("def cbor(") && client.contains("Sec-WebSocket-Key"));
+}
+
+/// The client compiles; `compile` writes no `__pycache__` into the source tree, as `py_compile` would.
+#[test]
+fn the_client_compiles() {
+    let compile = "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], 'exec')";
+    let out = Command::new("python3")
+        .args(["-I", "-c", compile])
+        .arg(deb_dir().join("test_client.py"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
 }
 
 /// Runs `live_session` with fakes; `jdv session list` prints `list`. Returns the call log, stdout and status.
@@ -595,6 +625,8 @@ fn the_driver_starts_the_container_copies_the_files_and_runs_the_test() {
         "new.deb fakecid:/tmp/jdv-upgrade/new.deb",
         "trans.deb fakecid:/tmp/jdv-upgrade/trans.deb",
         "/test-upgrade.sh fakecid:/tmp/jdv-upgrade/test-upgrade.sh",
+        "/test-lib.sh fakecid:/tmp/jdv-upgrade/test-lib.sh",
+        "/test_client.py fakecid:/tmp/jdv-upgrade/test_client.py",
     ] {
         assert!(log.contains(want), "no {want:?} in:\n{log}");
     }

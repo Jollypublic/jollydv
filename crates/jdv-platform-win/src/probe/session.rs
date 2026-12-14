@@ -31,14 +31,14 @@ use crate::text;
 
 /// The probe's checks as Win32 calls.
 #[derive(Debug)]
-pub struct Win32 {
+pub struct Win32Probe {
     /// Whether the process was made per-monitor DPI aware (v2); a failure fails the `gdi` check.
     dpi: Result<(), Failure>,
     /// PA-49's listener, from the first `clip_heard` on.
     listener: Option<clip::Listener>,
 }
 
-impl Win32 {
+impl Win32Probe {
     /// Makes the process per-monitor DPI aware first, before any call reads a pixel.
     pub fn new() -> Self {
         Self {
@@ -48,13 +48,13 @@ impl Win32 {
     }
 }
 
-impl Default for Win32 {
+impl Default for Win32Probe {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Probe for Win32 {
+impl Probe for Win32Probe {
     fn identity(&mut self) -> Result<Identity, Failure> {
         let mut session = 0;
         // SAFETY: `session` is a live u32 the call writes.
@@ -64,7 +64,7 @@ impl Probe for Win32 {
             .map_err(failed("ProcessIdToSessionId"));
         // SAFETY: the call takes no argument and can't fail; 0xFFFFFFFF means no session is on the console.
         let console = unsafe { WTSGetActiveConsoleSessionId() };
-        let desk = desktop::Win32;
+        let desk = desktop::Win32Desktop;
         Ok(Identity {
             session,
             console: Ok((console != u32::MAX).then_some(console)),
@@ -75,11 +75,13 @@ impl Probe for Win32 {
     }
 
     fn attach(&mut self) -> Result<String, Failure> {
-        desktop::Win32.attach().map_err(seam("OpenInputDesktop"))
+        desktop::Win32Desktop
+            .attach()
+            .map_err(seam("OpenInputDesktop"))
     }
 
     fn attach_with(&mut self, rights: Rights) -> Result<String, Failure> {
-        desktop::Win32
+        desktop::Win32Desktop
             .attach_with(rights)
             .map_err(seam("OpenInputDesktop"))
     }
@@ -123,7 +125,7 @@ impl Probe for Win32 {
     }
 
     fn send_sas(&mut self) -> Result<(), Failure> {
-        sas::Win32.send().map_err(seam("SendSAS"))
+        sas::Win32Sas.send().map_err(seam("SendSAS"))
     }
 
     fn damage(&mut self, adapter: usize, output: usize, frames: u32) -> Result<Damage, Failure> {
@@ -366,7 +368,7 @@ mod tests {
     /// On Windows only: whoever runs it, this process's own identity can be read.
     #[test]
     fn identity_reads_this_process() {
-        let identity = Win32::new().identity().unwrap();
+        let identity = Win32Probe::new().identity().unwrap();
         assert!(identity.session.is_ok());
         assert!(identity.thread_desktop.unwrap().contains('\\'));
         let token = identity.token.unwrap();

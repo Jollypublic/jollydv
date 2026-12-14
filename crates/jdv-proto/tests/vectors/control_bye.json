@@ -1,6 +1,6 @@
 {
-  "cbor_b64": "oWZyZWFzb25nbG9nb3V0Cg==",
+  "cbor_b64": "oWZyZWFzb25pc2lnbl9vdXQK",
   "value": {
-    "reason": "logout\n"
+    "reason": "sign_out\n"
   }
 }

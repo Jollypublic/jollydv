@@ -9,7 +9,7 @@
 
 /// How one key is injected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Key {
+pub enum InjectedKey {
     /// A set-1 make code, with `KEYEVENTF_EXTENDEDKEY` when it carries the 0xE0 prefix.
     Scan { byte: u8, extended: bool },
     /// A virtual key, injected with no scan-code flag (the exception list: `Pause` alone).
@@ -19,22 +19,22 @@ pub enum Key {
 /// `VK_PAUSE`, from Microsoft's *Virtual-Key Codes* page.
 pub const VK_PAUSE: u16 = 0x13;
 
-const fn s(byte: u8) -> Key {
-    Key::Scan {
+const fn s(byte: u8) -> InjectedKey {
+    InjectedKey::Scan {
         byte,
         extended: false,
     }
 }
 
-const fn e(byte: u8) -> Key {
-    Key::Scan {
+const fn e(byte: u8) -> InjectedKey {
+    InjectedKey::Scan {
         byte,
         extended: true,
     }
 }
 
 /// (`code`, key), in the order of `KEY_CODES`.
-const TABLE: &[(&str, Key)] = &[
+const TABLE: &[(&str, InjectedKey)] = &[
     ("Escape", s(0x01)),
     ("Digit1", s(0x02)),
     ("Digit2", s(0x03)),
@@ -144,14 +144,14 @@ const TABLE: &[(&str, Key)] = &[
     ("NumpadEqual", s(0x59)),
     // gate: PA-42. The only virtual-key exception: E1 1D 45 has no scan-code form in
     // KEYBDINPUT.
-    ("Pause", Key::Virtual(VK_PAUSE)),
+    ("Pause", InjectedKey::Virtual(VK_PAUSE)),
     ("MetaLeft", e(0x5B)),
     ("MetaRight", e(0x5C)),
     ("ContextMenu", e(0x5D)),
 ];
 
 /// How to inject `code`, or `None` for a code outside the allowed list.
-pub fn lookup(code: &str) -> Option<Key> {
+pub fn lookup(code: &str) -> Option<InjectedKey> {
     TABLE.iter().find(|(c, _)| *c == code).map(|&(_, k)| k)
 }
 
@@ -180,7 +180,7 @@ mod tests {
     fn no_two_codes_share_a_scan_pair() {
         let mut seen = HashSet::new();
         for (code, key) in TABLE {
-            if let Key::Scan { .. } = key {
+            if let InjectedKey::Scan { .. } = key {
                 assert!(seen.insert(*key), "{code} shares {key:?}");
             }
         }
@@ -190,7 +190,7 @@ mod tests {
     fn right_shift_is_not_extended() {
         assert_eq!(
             lookup("ShiftRight"),
-            Some(Key::Scan {
+            Some(InjectedKey::Scan {
                 byte: 0x36,
                 extended: false
             })
@@ -201,11 +201,11 @@ mod tests {
     fn pause_is_the_only_virtual_key() {
         let virt: Vec<_> = TABLE
             .iter()
-            .filter(|(_, k)| matches!(k, Key::Virtual(_)))
+            .filter(|(_, k)| matches!(k, InjectedKey::Virtual(_)))
             .map(|(c, _)| *c)
             .collect();
         assert_eq!(virt, ["Pause"]);
-        assert_eq!(lookup("Pause"), Some(Key::Virtual(VK_PAUSE)));
+        assert_eq!(lookup("Pause"), Some(InjectedKey::Virtual(VK_PAUSE)));
         assert_eq!(VK_PAUSE, 0x13);
     }
 
@@ -238,7 +238,7 @@ mod tests {
         let got: BTreeSet<(&str, u8)> = TABLE
             .iter()
             .filter_map(|(c, k)| match k {
-                Key::Scan {
+                InjectedKey::Scan {
                     byte,
                     extended: true,
                 } => Some((*c, *byte)),
@@ -259,7 +259,7 @@ mod tests {
             let byte = u8::try_from(evdev).unwrap();
             assert_eq!(
                 lookup(code),
-                Some(Key::Scan {
+                Some(InjectedKey::Scan {
                     byte,
                     extended: false
                 }),
@@ -274,7 +274,7 @@ mod tests {
     fn numpad_equal_is_its_hardware_value() {
         assert_eq!(
             lookup("NumpadEqual"),
-            Some(Key::Scan {
+            Some(InjectedKey::Scan {
                 byte: 0x59,
                 extended: false
             })

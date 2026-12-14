@@ -1,13 +1,13 @@
 # Roadmap
 
-What the v0.2 series of JollyDV holds, and what may come after it. Nothing here is a promise or a date. What each
+What JollyDV's releases hold, and what may come after them. Nothing here is a promise or a date. What each
 release changed is in the [changelog](CHANGELOG.md), and the rules a change follows are in
 [CONTRIBUTING.md](CONTRIBUTING.md). To suggest something for this page, open an issue.
 
 ## Where it stands
 
-`v0.2.0` is the current release. It followed a security review of what it adds: the Windows host's service and agent,
-WebTransport, sound and the clipboard. Releases are tagged on the `main` branch, and pre-releases on `develop`.
+`v0.3.0` is the current release. The release before it, v0.2.0, followed a security review of what it added: the
+Windows host's service and agent, WebTransport, sound and the clipboard. Releases are tagged on the `main` branch, and pre-releases on `develop`.
 
 ## v0.2.0
 
@@ -27,14 +27,19 @@ On a Windows Server 2025 host, as a preview:
 - text clipboard and file transfer;
 - H.264 only, through OpenH264, tested in Chrome, and unsigned, with published checksums.
 
-## Later in the v0.2 series
+## v0.3.0
+
+This release. It renames what an operator sees and adds a protocol version check; both are under "Upgrading" in
+the [changelog](CHANGELOG.md).
+
+## After v0.3.0
 
 - A signed Windows build.
 - Sound kept in step with the picture, and no second sound server installed on a host that uses PipeWire.
 - A text input path for input methods (IME), phones and tablets, with Safari on macOS and iOS.
 - A signed apt repository, for automatic updates.
 - The binaries, paths, service and command renamed `jollydv`, the old names kept for one release (this may wait for
-  v0.3.0). The transitional `jdv` package ships in every v0.2 release and goes in v0.3.0.
+  a later release). The transitional `jdv` package ships in v0.3.0 too and goes in a later release.
 
 ## After that, in no fixed order
 

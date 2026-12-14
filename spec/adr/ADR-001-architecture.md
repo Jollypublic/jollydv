@@ -1,4 +1,4 @@
-# ADR-001: jdv architecture
+# ADR-001: JollyDV architecture
 
 Status: **accepted (6 Nov 2026)**, with the conditions recorded under each decision, and amended six times:
 A1 (12 Nov 2026: Linux login sessions), A2 (14 Nov 2026: the Windows host), A3 (16 Nov 2026: a session belongs to
@@ -34,8 +34,8 @@ the parts so per-crate specs can be written.
    - **The agent owns the encoder's rate controller and the drop-to-keyframe logic.** `jdvd` relays `frame_ack`
      and a backpressure signal to the agent. It never holds more than **one unsent frame per client per channel**,
      so a slow client makes the agent adapt rather than letting `jdvd` queue.
-   - The extra hop is **measured in the spine spike**. If it costs anything, the escape hatch is a shared-memory
-     ring: `memfd` plus fd passing on Linux, a file mapping on Windows.
+   - The extra hop is **measured in the first end-to-end prototype**. If it costs anything, the escape hatch is a
+     shared-memory ring: `memfd` plus fd passing on Linux, a file mapping on Windows.
    - **`jdv-transport` is a dependency of `jdvd` only**, never of `jdv-agent`.
 
 3. **One WebSocket, several channels.**
@@ -90,7 +90,7 @@ the parts so per-crate specs can be written.
 
 6. **Timing and coordinates.**
    - Every frame carries `frame_seq` (u64), a capture timestamp (server monotonic µs) and `monitor_id`.
-   - `clock` request and response pairs estimate the offset and RTT.
+   - `clock_sync` request and response pairs estimate the offset and RTT.
    - Coordinates are per monitor, in physical pixels, with a scale factor per monitor sent in `layout`.
    - Input and later metadata use the same space.
 
@@ -101,7 +101,7 @@ the parts so per-crate specs can be written.
      with the v0.2 broker.
    - jdvd stores only a hash of the token and compares it in constant time. Expiry slides, with an absolute maximum
      lifetime.
-   - `/login` and the WebSocket upgrade check `Origin`, and `/login` is rate-limited from the first build. On
+   - `/sign-in` and the WebSocket upgrade check `Origin`, and `/sign-in` is rate-limited from the first build. On
      Windows `jdvd` also keeps a per-account failure budget, and every attach re-checks the account (A2). On Linux
      only an allowed group signs in, a failure budget applies, and every attach re-checks membership (A6).
    - The token is sent in **the first and only message accepted before authentication**: a fixed 32-byte binary
@@ -120,7 +120,7 @@ the parts so per-crate specs can be written.
 
 9. **Session model.**
    - Linux: one **virtual session per user**. Plan on **Xorg-dummy**, because live resize needs RandR;
-     Xvfb is fine for the spike. Each one is a **systemd-logind login session** (A1).
+     Xvfb is fine for the first prototype. Each one is a **systemd-logind login session** (A1).
    - Windows: the console session, whichever Windows session holds the console at the time (A2).
    - In v0.1.0 every session just has a **`kind`** (`virtual` or `console`). Linux console capture moves to the
      v0.2 roadmap.
@@ -150,7 +150,7 @@ From v0.1.0 a Linux session is a real login session. It changes §1
 `/run/jdv/<id>/runtime`, in a cgroup inside `jdvd.service`, and `/etc/pam.d/jdv` had no session stack. With no logind
 session there is no user manager (`systemd --user`) and no user bus, so a snap application, Ubuntu 24.04's Firefox
 among them, can't create its scope and doesn't start (#893). polkit, gvfs, keyrings and notifications find no session.
-And jdvd watched only the agent, so an XFCE logout left a JDV session with no desktop.
+And jdvd watched only the agent, so an XFCE logout left a JollyDV session with no desktop.
 
 **Decision.**
 1. **A per-session worker opens the PAM session.** For each session jdvd spawns `jdv-session-worker`, a root binary
@@ -174,8 +174,8 @@ And jdvd watched only the agent, so an XFCE logout left a JDV session with no de
    its scope. The per-session cgroup under `jdvd.service` is no longer used (its code and the unit's `Delegate=yes` are
    removed after v0.1.0). Ending a
    session: the worker stops its programs and closes the PAM session; once it has exited, jdvd runs `loginctl
-   kill-session --signal=SIGKILL` and `loginctl terminate-session` on it, which a `setsid` can't escape either. JDV
-   doesn't rely on logind's `KillUserProcesses` and never enables lingering, so neither setting changes a JDV end.
+   kill-session --signal=SIGKILL` and `loginctl terminate-session` on it, which a `setsid` can't escape either. JollyDV
+   doesn't rely on logind's `KillUserProcesses` and never enables lingering, so neither setting changes a JollyDV end.
 5. **The worker supervises the session, and jdvd supervises the worker.** The worker waits on pidfds of Xorg, the
    desktop and the agent, on its control pipe from jdvd and on SIGTERM, SIGHUP and SIGINT, and reports the first end
    on its status pipe. jdvd learns every end from the worker (its `ended` line, or the pipe closing if the worker
@@ -187,11 +187,11 @@ And jdvd watched only the agent, so an XFCE logout left a JDV session with no de
 7. **The session bus is the user bus** of the user manager (`dbus-user-session`), not `dbus-run-session`. The desktop
    starts as `/etc/X11/Xsession /usr/bin/xfce4-session` (Debian's `Xsession(5)`), which exports `DISPLAY` and
    `XAUTHORITY` to the user manager for bus activation and adds the snap paths, as a display manager's session does.
-8. **The desktop's exit ends the JDV session.** An XFCE logout, or logind terminating the session, ends it: the
+8. **The desktop's exit ends the JollyDV session.** An XFCE logout, or logind terminating the session, ends it: the
    attached client gets `bye ended`, its token is revoked, and the page shows its end card (`spec/protocol.md` §3
    step 5). `jdv session close` ends a session the same way.
-9. **One JDV session per user stays (§9).** `/run/user/<uid>`, the user manager and the user bus are the user's, so
-   the user's other logins (SSH, a local desktop) share them. Linux multi-session (v0.2) inherits this: two JDV
+9. **One JollyDV session per user stays (§9).** `/run/user/<uid>`, the user manager and the user bus are the user's, so
+   the user's other logins (SSH, a local desktop) share them. Linux multi-session (v0.2) inherits this: two JollyDV
    desktops of one user would share one bus and one activation environment.
 
 **Rejected.** jdvd calling `pam_open_session` itself (item 1). The desktop as a `systemd-run --user` unit: it needs a
@@ -249,7 +249,7 @@ NEW-3:
    that option's documented cost. It binds what the configuration says, as on Linux.
    - *Gate:* NEW-5. If the frame age at the 2 Mbit profile is worse than the Linux host's by more than the agreed
      tolerance, a fixed send buffer is set, and then the ideal-send-backlog query if that isn't enough.
-2. **§7 on Windows: JDV's failures alone never reach the lockout threshold.** On a Windows host the rule
+2. **§7 on Windows: JollyDV's failures alone never reach the lockout threshold.** On a Windows host the rule
    that nobody can lock a user out (`spec/protocol.md` §3, the per-user limit) yields to this one, and `jdvd` owns a
    per-account failure budget.
    - Before each `LogonUserW` call `jdvd` checks a budget of the failures it has itself caused for that account.
@@ -262,21 +262,21 @@ NEW-3:
      minutes.
    - The budget applies from the first attempt, before the per-user rule of 5 failures a minute. Its table is bounded
      and errs towards refusing.
-   - The cost: an unauthenticated client can deny one named account JDV sign-in for a window at a time; the account
+   - The cost: an unauthenticated client can deny one named account JollyDV sign-in for a window at a time; the account
      itself stays unlocked, for RDP and the console. So the guide leads with restricting who can reach port 8443.
    - *Conditions added with these calls (14 Nov 2026):*
      - **How the window is counted.** How Windows counts failures over its window is unconfirmed. Two
        readings stand: a sliding window, where each failure stops counting a window after it happened; and a counter
        that clears only when a whole window passes with no failure. The budget uses the second, which refuses sooner:
-       its count of JDV failures for a name clears only after a whole observation window with no JDV failure for it.
-     - **What the budget guarantees.** JDV's failures alone never reach the threshold. It doesn't guarantee that JDV
+       its count of JollyDV failures for a name clears only after a whole observation window with no JollyDV failure for it.
+     - **What the budget guarantees.** JollyDV's failures alone never reach the threshold. It doesn't guarantee that JollyDV
        never locks an account: Windows also counts failures over RDP, file sharing and other channels, which the
-       budget can't see, so when such failures already sit in the window a JDV failure can be the one that locks the
+       budget can't see, so when such failures already sit in the window a JollyDV failure can be the one that locks the
        account.
    - *Why:* ten failures fit in 10 to 12 s and three arrive before the per-user rule engages. Windows 11 locks at 10 by
      its documented default; Server 2025's default is undocumented (PA-26 is the check); and
      Microsoft's Server 2025 baseline locks at 3.
-     A locked built-in Administrator loses every network logon, RDP included; a spent JDV budget loses only JDV. The
+     A locked built-in Administrator loses every network logon, RDP included; a spent JollyDV budget loses only JollyDV. The
      figures (9 in 10 minutes by default, 2 in 15 under the baseline) are reached by reading the
      policy instead of assuming it; the fallback is the fixed budget below.
    - *Gate:* PA-26 (the image's values), PA-27 (a failed check counts towards lockout, and the console stays open) and
@@ -285,7 +285,7 @@ NEW-3:
      unchanged on Windows. If NEW-4 fails, the fixed budget of 2 in 15 minutes is the only one, and the operator can
      configure it.
 3. **§7 on Windows: every attach re-checks the token's account.** Membership is fixed when a Windows token
-   is minted, so a 12 h JDV token would outlive a disabled account or a removal from the group; Linux re-checks the
+   is minted, so a 12 h JollyDV token would outlive a disabled account or a removal from the group; Linux re-checks the
    account at session start (A1, item 1), and a Windows attach has no such step (an inference). So on Windows
    every attach (`spec/protocol.md` §3 step 4) re-checks the account without the password: the account, by the SID
    recorded at sign-in, still exists, is enabled, and is still a member of the group. A failed re-check
@@ -296,9 +296,9 @@ NEW-3:
    - *Gate:* NEW-4. If the lookups don't work from the service, v0.2.0 has no re-check and documents the gap, and that
      restarting the service revokes every token.
 4. **§9 on Windows: one console session.** The console session is whichever Windows session holds the
-   console terminal at the moment `jdvd` asks, never a remembered ID. The JDV session of kind `console` is one per
+   console terminal at the moment `jdvd` asks, never a remembered ID. The JollyDV session of kind `console` is one per
    host and outlives every Windows session behind it. "No console session" is a transient state that is retried.
-   When the console's user connects by RDP, JDV shows what the console then shows, the logon screen; it doesn't
+   When the console's user connects by RDP, JollyDV shows what the console then shows, the logon screen; it doesn't
    follow that user into the RDP session.
    - *Why:* the session behind the console changes on an RDP takeover, on a fast user switch and
      at sign-out, so the live value is compared each time. Following the user
@@ -344,9 +344,9 @@ session off the console, and fast user switching (Windows 11). Power events and 
 completion-port notifications. The ideal-send-backlog query, and a dual-stack listener by default.
 
 **Not decided here.**
-- What `session_select` without a `session` key means on a Windows host: the Windows host's protocol change. (The wire for
-  decision 5, that an agent exit is not by itself a session end on Windows, is recorded in `spec/protocol.md` §3
-  step 5, #1051.)
+- What `session_select` without a `session_id` key means on a Windows host: the Windows host's protocol change. (The
+  wire for decision 5, that an agent exit is not by itself a session end on Windows, is recorded in `spec/protocol.md`
+  §3 step 5, #1051.)
 - For the budget: the `Retry-After` value; what happens at a host threshold of 1, where the budget is 0; how a domain
   account's `DOMAIN\user` and `user@<DNS domain>` forms count as one name; and whether a success clears the count.
 - The retry bound for "no console session", the agent's back-off and its bound (PA-33, PA-34), and the
@@ -420,14 +420,14 @@ apply to both hosts.
   account below the first ordinary uid is refused whatever its groups and flags, and root stays under `--allow-root`
   alone. A refused account takes the unknown-name path, so a refusal looks like a wrong password and PAM never sees the
   name. Membership is checked again at every attach, as the Windows host re-checks the account (A2).
-- **A failure budget (Linux).** §7's "`/login` is rate-limited" gains, on a Linux host, a budget of the failures `jdvd`
+- **A failure budget (Linux).** §7's "`/sign-in` is rate-limited" gains, on a Linux host, a budget of the failures `jdvd`
   sees from addresses outside the trusted sources: ten failures against a bucket of names, cleared only by an hour with
   none. A spent bucket answers 429 with `Retry-After` before PAM is called. Buckets are a keyed hash of the name as
   typed, lowercased, so the answer is the same for a name that exists and one that doesn't. An attempt in flight holds a
   reservation, so parallel attempts can't pass the budget together.
   - **What it costs.** From outside the trusted sources, ten wrong passwords lock a name out of `jdvd`, and only out of
     `jdvd`, an hour at a time, and anyone who knows the name can repeat it. It doesn't lock the account. That is the
-    trade for bounding how fast a name can be guessed; `jdv unlock` clears a bucket.
+    trade for bounding how fast a name can be guessed; `jdv sign-in reset` clears a bucket.
 - **Trusted sources.** The operator can name trusted networks (`--trusted-source`). Their connections get a higher cap
   and are never evicted; they skip the per-source rates and, on a Linux host, the budget, and their failures don't count
   towards it. The per-user delay between attempts still applies to them. They exist so that a classroom or office behind

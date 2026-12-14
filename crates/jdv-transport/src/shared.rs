@@ -1,21 +1,55 @@
-//! The send-side state both transports use: the queues, the slots, the close.
+//! The send-side state both transports use: the queues, the slots, the close, and the writer's
+//! loop.
 
 use std::sync::Mutex;
 use std::time::Duration;
 
-use jdv_proto::frame::{Dir, FrameError, HEADER_LEN, Header};
+use jdv_proto::header::{HEADER_LEN, Header, HeaderError};
 use jdv_proto::media::VideoFrame;
+use jdv_proto::message_type;
+use jdv_proto::registry::Direction;
 use jdv_proto::tiles::Tile;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
-use crate::queues::{Entry, Make, Queues};
+use crate::queues::{Entry, LinkState, Make, Queues};
 use crate::slots::{SendVideo, Slots};
-use crate::ws::{CloseReason, TYPE_CURSOR, TYPE_LAYOUT};
-use crate::{SendOutcome, TransportError};
+use crate::{Incoming, SendOutcome, TransportError};
 
 /// The whole close, from the `close` call (or the stall or error) to the socket being released.
 pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The WebSocket close code to send for a transport error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseReason {
+    Normal,
+    BadMessage,
+    NotBinary,
+    ControlStall,
+    TooLarge,
+}
+
+impl CloseReason {
+    pub fn code(self) -> u16 {
+        match self {
+            Self::Normal => 1000,
+            Self::BadMessage => 1002,
+            Self::NotBinary => 1003,
+            Self::ControlStall => 1008,
+            Self::TooLarge => 1009,
+        }
+    }
+
+    pub fn for_error(e: &TransportError) -> Self {
+        match e {
+            TransportError::Closed => Self::Normal,
+            TransportError::Full => Self::ControlStall,
+            TransportError::NotBinary => Self::NotBinary,
+            TransportError::Header(HeaderError::TooLarge) => Self::TooLarge,
+            TransportError::Header(_) | TransportError::WebSocket(_) => Self::BadMessage,
+        }
+    }
+}
 
 /// Why and when the connection is ending locally. `drain`: send what control holds first.
 #[derive(Clone, Copy)]
@@ -35,7 +69,7 @@ pub(crate) enum Turn {
     Audio,
 }
 
-pub(crate) struct Shared {
+pub struct Shared {
     /// Lock order: `q`, then `slots`.
     pub(crate) q: Mutex<Queues>,
     pub(crate) slots: Mutex<Slots>,
@@ -44,8 +78,25 @@ pub(crate) struct Shared {
     pub(crate) wake: Notify,
     /// Set once, by whoever ends the connection first; the first reason and time win.
     pub(crate) close: watch::Sender<Option<Closing>>,
-    pub(crate) own: Dir,
+    pub(crate) own: Direction,
     pub(crate) ext_limit: Option<u32>,
+}
+
+/// A transport whose send side is a [`Shared`], as both are. [`Transport`](crate::Transport) and
+/// [`ServerConnection`](crate::ServerConnection) are written once, in lib.rs, for every such
+/// transport, over `shared()`; this is what each transport does its own way. Public in a private
+/// module, so no other crate can name or implement it.
+pub trait SharedTransport: Send {
+    fn shared(&self) -> &Shared;
+    /// The reader's receiver of the control-queue state.
+    fn control_queue_receiver(&self) -> &watch::Receiver<LinkState>;
+    /// Lifts the pre-auth read cap (`auth_done`).
+    fn lift_pre_auth_cap(&self);
+    /// `recv` ended the connection itself by returning an error.
+    fn set_failed(&mut self);
+    /// The next message as read, before `recv` acts on an error.
+    fn read_one(&mut self)
+    -> impl Future<Output = Result<Option<Incoming>, TransportError>> + Send;
 }
 
 impl Shared {
@@ -66,8 +117,9 @@ impl Shared {
         };
         let m = make();
         let h = self.check(&m).ok()?;
-        let queued =
-            h.channel == 3 || (h.channel == 0 && !matches!(h.msg_type, TYPE_LAYOUT | TYPE_CURSOR));
+        let queued = h.channel == 3
+            || (h.channel == 0
+                && !matches!(h.message_type, message_type::LAYOUT | message_type::CURSOR));
         queued.then_some(m)
     }
 
@@ -87,7 +139,7 @@ impl Shared {
     /// body, never from the caller. The caller holds the `q` lock.
     fn put_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
         let f = VideoFrame::decode(&msg[HEADER_LEN..])
-            .map_err(|_| TransportError::Frame(FrameError::Short))?;
+            .map_err(|_| TransportError::Header(HeaderError::Short))?;
         let (monitor, keyframe) = (f.monitor_id, f.keyframe);
         Ok(self
             .slots
@@ -99,7 +151,7 @@ impl Shared {
     pub(crate) fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
         let h = self.check(&msg)?;
         if h.channel != 1 {
-            return Err(TransportError::Frame(FrameError::BadChannel));
+            return Err(TransportError::Header(HeaderError::BadChannel));
         }
         let q = self.q.lock().unwrap();
         if self.close.borrow().is_some() {
@@ -117,25 +169,25 @@ impl Shared {
         if self.close.borrow().is_some() {
             return Err(TransportError::Closed);
         }
-        let replaced_unsent = match (h.channel, h.msg_type) {
+        let replaced_unsent = match (h.channel, h.message_type) {
             // A dropped frame tells the caller the client can't keep up, as a replaced one does.
             (1, _) => self.put_video(msg)? != SendVideo::Sent,
-            (0, TYPE_LAYOUT) => {
+            (0, message_type::LAYOUT) => {
                 self.slots.lock().unwrap().set_layout(msg);
                 false
             }
-            (0, TYPE_CURSOR) => {
+            (0, message_type::CURSOR) => {
                 self.slots.lock().unwrap().set_cursor(msg);
                 false
             }
             // Audio drops its own oldest and is never `replaced_unsent`.
             (7, _) => {
-                self.slots.lock().unwrap().push_audio(msg);
+                self.slots.lock().unwrap().pushes_out_oldest_audio(msg);
                 false
             }
             (2, _) => {
                 let monitor = Tile::decode(&msg[HEADER_LEN..])
-                    .map_err(|_| TransportError::Frame(FrameError::Short))?
+                    .map_err(|_| TransportError::Header(HeaderError::Short))?
                     .monitor_id;
                 self.slots.lock().unwrap().push_tile(monitor, msg)?;
                 false
@@ -211,9 +263,98 @@ impl Shared {
     }
 }
 
+enum Step {
+    Sent,
+    Failed,
+    Stalled,
+    /// The close was started without a drain, or its 2 s have run out.
+    Abort,
+}
+
+async fn sleep_opt(t: Option<Instant>) {
+    match t {
+        Some(t) => tokio::time::sleep_until(t).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// One write (`send`: true once written whole), raced against the control stall deadline and
+/// the close deadline, so neither a full control queue nor a `close` waits for a peer that has
+/// stopped reading.
+async fn send_one(
+    s: &Shared,
+    link: &mut watch::Receiver<LinkState>,
+    close: &mut watch::Receiver<Option<Closing>>,
+    send: impl Future<Output = bool>,
+) -> Step {
+    tokio::pin!(send);
+    loop {
+        let stall = s.q.lock().unwrap().stall_deadline();
+        let c = *close.borrow();
+        if c.is_some_and(|c| !c.drain) {
+            return Step::Abort;
+        }
+        tokio::select! {
+            r = &mut send => return if r { Step::Sent } else { Step::Failed },
+            () = sleep_opt(stall) => {}
+            _ = link.changed() => {}
+            () = sleep_opt(c.map(|c| c.at + CLOSE_TIMEOUT)) => return Step::Abort,
+            _ = close.changed() => {}
+        }
+        s.q.lock().unwrap().tick(Instant::now());
+        if link.borrow().stalled {
+            return Step::Stalled;
+        }
+    }
+}
+
+/// Where a writer puts one whole message; the future is true once it is written.
+pub(crate) trait WriteMsg {
+    fn writes(&mut self, m: Vec<u8>) -> impl Future<Output = bool> + Send;
+}
+
+/// The writer's loop, both transports': it takes [`Shared::next`] and hands each whole message
+/// to `write` until a close reason is set, and returns that reason.
+pub(crate) async fn write_loop(s: &Shared, write: &mut impl WriteMsg) -> Closing {
+    let mut link = s.q.lock().unwrap().subscribe();
+    let mut close = s.close.subscribe();
+    let mut turn = Turn::default();
+    loop {
+        let c = *close.borrow();
+        if let Some(c) = c {
+            return c;
+        }
+        let next = s.next(&mut turn, Instant::now());
+        match next {
+            Some((e, is_layout)) => {
+                let step = match s.build(e) {
+                    Some(m) => send_one(s, &mut link, &mut close, write.writes(m)).await,
+                    None => Step::Failed, // a stamped message failing `check`: as a bad write
+                };
+                match step {
+                    Step::Sent => {
+                        if is_layout {
+                            s.slots.lock().unwrap().layout_written();
+                        }
+                    }
+                    Step::Abort => {}
+                    Step::Failed => s.end(CloseReason::BadMessage, false),
+                    Step::Stalled => s.end(CloseReason::ControlStall, false),
+                }
+            }
+            None => tokio::select! {
+                () = s.wake.notified() => {}
+                _ = close.changed() => {}
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jdv_proto::encode_message;
+    use jdv_proto::testing::message;
 
     fn bare() -> Shared {
         Shared {
@@ -222,29 +363,17 @@ mod tests {
             ended: watch::channel(None).0,
             wake: Notify::new(),
             close: watch::channel(None).0,
-            own: Dir::ServerToClient,
+            own: Direction::ServerToClient,
             ext_limit: None,
         }
-    }
-
-    fn msg(channel: u8, msg_type: u16, body: &[u8]) -> Vec<u8> {
-        let h = Header {
-            channel,
-            msg_type,
-            flags: 1,
-            length: body.len() as u32,
-        };
-        let mut v = h.encode().to_vec();
-        v.extend_from_slice(body);
-        v
     }
 
     #[test]
     fn next_orders_video_control_bulk() {
         let s = bare();
         let now = Instant::now();
-        let bulk = msg(4, 0x0400, b"\xa0");
-        let control = msg(0, 0x0004, b"\xa0");
+        let bulk = message(0x0400, b"\xa0");
+        let control = message(0x0004, b"\xa0");
         let video = crate::video_msg(0, true, b"v");
         // queued bulk first, video last: the order out is `next`'s, not the order in
         s.q.lock().unwrap().push(4, bulk.clone(), now).unwrap();
@@ -261,7 +390,7 @@ mod tests {
 
     // Audio in `next`'s order.
     fn audio(n: u8) -> Vec<u8> {
-        let mut m = msg(7, 0x0600, &[n; 20]);
+        let mut m = encode_message(7, 0x0600, 1, &[n; 20]);
         m[3] = 0; // a binary body: flags 0
         m
     }
@@ -270,9 +399,9 @@ mod tests {
     /// in an order unlike `next`'s, and the order `next` gives them.
     fn audio_mix() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         let video = crate::video_msg(0, true, b"v");
-        let (c1, c2) = (msg(0, 0x0004, b"\xa0"), msg(0, 0x0009, b"\xa0"));
+        let (c1, c2) = (message(0x0004, b"\xa0"), message(0x0009, b"\xa0"));
         let tile = crate::ws::tests::tile_for(0, 100);
-        let chunk = msg(5, 0x0502, b"\xa0");
+        let chunk = message(0x0502, b"\xa0");
         let a: Vec<_> = (1..=3).map(audio).collect();
         let sent = [&chunk, &tile, &a[0], &c1, &a[1], &c2, &a[2], &video];
         let sent = sent.into_iter().cloned().collect();
@@ -318,7 +447,7 @@ mod tests {
             crate::video_msg(0, true, b"v"),
             crate::ws::tests::tile_for(0, 100),
         );
-        let layout = msg(0, TYPE_LAYOUT, b"\xa0");
+        let layout = message(message_type::LAYOUT, b"\xa0");
         for m in [video.clone(), tile.clone(), layout.clone(), audio(1)] {
             s.send(m).unwrap();
         }
@@ -349,7 +478,7 @@ mod tests {
     mod ws_pair {
         use super::*;
         use crate::ws::WsTransport;
-        use crate::{Session, Transport};
+        use crate::{ServerConnection, Transport};
         use futures_util::SinkExt;
         use tokio::io::duplex;
         use tokio_tungstenite::WebSocketStream;
@@ -358,9 +487,10 @@ mod tests {
         #[tokio::test]
         async fn ws_delivers_audio_in_next_order() {
             let (a, b) = duplex(1 << 16);
-            let server = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+            let server =
+                WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
             let mut client =
-                WsTransport::from_raw(b, Role::Client, Dir::ClientToServer, None).await;
+                WsTransport::from_raw(b, Role::Client, Direction::ClientToServer, None).await;
             assert!(server.carries_audio());
             let (sent, want) = audio_mix();
             // every send lands before the writer runs (single-threaded runtime)
@@ -375,10 +505,10 @@ mod tests {
                 out.push(m);
             }
             assert_eq!(out, want);
-            assert_eq!(Session::audio_dropped(&server), 0);
+            assert_eq!(ServerConnection::audio_dropped(&server), 0);
             assert_eq!(
                 client.send(audio(1)),
-                Err(TransportError::Frame(FrameError::WrongChannelOrDir))
+                Err(TransportError::Header(HeaderError::WrongChannelOrDir))
             );
         }
 
@@ -386,18 +516,18 @@ mod tests {
         async fn server_refuses_a_clients_channel_7_before_and_after_auth() {
             let (a, b) = duplex(1 << 16);
             let mut server =
-                WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+                WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
             let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
-            let wrong = Err(TransportError::Frame(FrameError::WrongChannelOrDir));
+            let wrong = Err(TransportError::Header(HeaderError::WrongChannelOrDir));
             peer.send(Message::Binary(audio(1).into())).await.unwrap();
             assert_eq!(server.recv().await, wrong);
             server.auth_done();
             peer.send(Message::Binary(audio(2).into())).await.unwrap();
             assert_eq!(server.recv().await, wrong);
             // an unknown type on channel 7 from a client has a body limit of 0
-            let unknown = msg(7, 0x00F0, b"x");
+            let unknown = encode_message(7, 0x00F0, 1, b"x");
             peer.send(Message::Binary(unknown.into())).await.unwrap();
-            let too_large = Err(TransportError::Frame(FrameError::TooLarge));
+            let too_large = Err(TransportError::Header(HeaderError::TooLarge));
             assert_eq!(server.recv().await, too_large);
         }
     }
@@ -405,10 +535,10 @@ mod tests {
     #[test]
     fn send_after_close_is_closed() {
         let s = bare();
-        s.send(msg(0, 0x0004, b"\xa0")).unwrap();
+        s.send(message(0x0004, b"\xa0")).unwrap();
         s.end(CloseReason::Normal, true);
         let closed = TransportError::Closed;
-        assert_eq!(s.send(msg(0, 0x0004, b"\xa0")).unwrap_err(), closed);
+        assert_eq!(s.send(message(0x0004, b"\xa0")).unwrap_err(), closed);
         let video = crate::video_msg(0, true, b"v");
         assert_eq!(s.send_video(video).unwrap_err(), closed);
         assert_eq!(s.send_stamped(Box::new(Vec::new)).unwrap_err(), closed);
@@ -446,8 +576,8 @@ mod tests {
         assert!(!s.send(a.clone()).unwrap().replaced_unsent);
         assert_eq!(s.send_video(b.clone()), Ok(SendVideo::Sent));
         assert_eq!(
-            s.send_video(msg(0, 0x0004, b"\xa0")),
-            Err(TransportError::Frame(FrameError::BadChannel))
+            s.send_video(message(0x0004, b"\xa0")),
+            Err(TransportError::Header(HeaderError::BadChannel))
         );
         let mut out = Vec::new();
         while let Some(v) = s.slots.lock().unwrap().pop_video() {

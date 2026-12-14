@@ -1,6 +1,6 @@
 [package]
 name = "jdv-proto"
-description = "Wire protocol (versioned), shared by server and tests"
+description = "JollyDV's wire protocol and local channel: the message header, the type registry and the bodies"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -27,3 +27,8 @@ zeroize = "1"
 base64 = "0.22"
 proptest = "1.12.0"
 serde_json = "1"
+
+# Writes web/src/protocol_constants.ts; its test, which fails when the committed file differs, runs with the suite.
+[[example]]
+name = "protocol_constants"
+test = true

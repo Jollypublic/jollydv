@@ -85,6 +85,9 @@ jobs:
       # change's size in full. It counts insertions plus deletions against the merge base, leaving out generated lock
       # files and binary files, and the spec and doc trees and Markdown files (the `:(exclude)` lines below), whose
       # size the reviewer judges. PRs only; pushes skip it.
+      # Moved lines are not counted: the lines git marks as moved (`--color-moved=blocks`, indentation may change), so
+      # moving code, or a module's tests to their own file, counts only what the move changes. A moved line that was
+      # edited is not marked as moved, so it is counted. The step's log gives the changed, moved and counted lines.
       # One-off: the six files the verbatim vendored import added under third_party/vpx-encode/ are not counted; every
       # later modification to them is (the second git diff below), as is any new file there, and docs/THIRD_PARTY.md
       # records it. One-off: the same for the 32 files the verbatim openh264 0.9.9 import added under
@@ -94,6 +97,8 @@ jobs:
       # Reviewed PR stacks: a PR whose body has `Stack: #A #B` (its lower layers, lowest first), from any branch of
       # this repository, passes when each layer's own diff and the top's are at most 400 and each layer merges cleanly
       # onto the base (.github/scripts/stack-size.sh, which reads the PR through the API: `pull-requests: read`).
+      # A promotion, this repository's develop into main (by the API's base and head, not the PR's text), is not
+      # sized: each change on develop was sized in its own PR.
       # `counted` is the rule above over any git diff range; the script's test (`stack-size.sh test`, below) reads it
       # from this step, between `counted() {` and its `}`.
       - name: diff size (at most 400 lines)
@@ -106,10 +111,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           counted() {
-          local apache=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 n m # the Apache-2.0 text
-          local -a lic=()
+          local apache=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 # the Apache-2.0 text
+          local n m v e=$'\e'
+          local -a lic=() paths
           if [[ -f LICENSE && $(sha256sum LICENSE | cut -d' ' -f1) == "$apache" ]]; then lic=(':(exclude,literal)LICENSE'); fi
-          n=$(set -o pipefail; git diff --numstat "$@" -- . "${lic[@]}" \
+          paths=(. "${lic[@]}" \
                 ':(exclude)Cargo.lock' ':(exclude)**/Cargo.lock' ':(exclude)**/package-lock.json' \
                 ':(exclude)spec/**' ':(exclude)docs/**' ':(exclude)*.md' \
                 ':(exclude,literal)third_party/vpx-encode/Cargo.toml' \
@@ -149,8 +155,23 @@ jobs:
                 ':(exclude,literal)third_party/openh264/tests/encode.rs' \
                 ':(exclude,literal)third_party/openh264/tests/formats.rs' \
                 ':(exclude,literal)third_party/openh264/tests/traits.rs' \
-                ':(exclude,literal)third_party/openh264/tests/utils.rs' \
+                ':(exclude,literal)third_party/openh264/tests/utils.rs')
+          n=$(set -o pipefail; git diff --numstat "$@" -- "${paths[@]}" \
               | awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }') || return 1
+          # moved lines aren't counted: the lines git marks as moved (blocks of 20 or more letters and digits, the
+          # indentation may change), in the same range, paths and rename detection as the count above. A moved line
+          # that was edited is not marked, so it is counted. Each line's text (its indentation aside) counts as moved
+          # only as often as it both left one place and arrived in another: a block removed once and pasted twice
+          # counts its second copy, whatever else moved. The colours are set here, so a user's config can't change them
+          v=$(set -o pipefail; git -c color.diff.old=red -c color.diff.new=green -c color.diff.meta=bold \
+                -c color.diff.oldMoved=magenta -c color.diff.oldMovedAlternative=magenta \
+                -c color.diff.newMoved=cyan -c color.diff.newMovedAlternative=cyan \
+                diff --color=always --color-moved=blocks --color-moved-ws=allow-indentation-change \
+                --ws-error-highlight=none --no-ext-diff --no-textconv "$@" -- "${paths[@]}" \
+              | awk -v e="$e" '
+                  function key(s) { s = substr(s, 7); sub(e "\\[m$", "", s); sub(/^[ \t]+/, "", s); return s }
+                  substr($0, 1, 6) == e "[35m-" { o[key($0)]++ } substr($0, 1, 6) == e "[36m+" { p[key($0)]++ }
+                  END { for (k in o) if (k in p) c += o[k] < p[k] ? o[k] : p[k]; print 2 * c + 0 }') || return 1
           # one-off import: the six files the vendored vpx-encode import added aren't counted when added; any later
           # change to them is (new files in that directory are always counted by the first diff)
           m=$(set -o pipefail; git diff --numstat --diff-filter=a "$@" -- \
@@ -193,7 +214,9 @@ jobs:
                 ':(literal)third_party/openh264/tests/traits.rs' \
                 ':(literal)third_party/openh264/tests/utils.rs' \
               | awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }') || return 1
-          echo $((n + m))
+          if (( v > n )); then echo "diff size: $v moved lines but $n changed: the count is wrong" >&2; return 1; fi
+          echo "$((n + m)) changed, $v moved, $((n + m - v)) counted" >&2
+          echo $((n + m - v))
           }
           export -f counted
           .github/scripts/stack-size.sh
@@ -201,11 +224,15 @@ jobs:
         run: git ls-files -z '*.sh' | xargs -0 -r shellcheck -S warning
       - name: JSON is valid
         run: git ls-files -z '*.json' | xargs -0 -r -n1 jq -e . > /dev/null
-      # Every action a workflow uses is pinned by a full commit SHA, its version in a comment.
+      # Spelling, by the words and exclusions of _typos.toml.
+      - name: Run crate-ci/typos@v1.53.0
+        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+      # Every action a workflow or one of this repository's composite actions (.github/actions/) uses is pinned by a
+      # full commit SHA, its version in a comment, or is one of those composite actions, by its path.
       - name: actions pinned by SHA
         run: |
-          bad=$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/*.yml \
-            | grep -vE 'uses:[[:space:]]*[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)' || true)
+          bad=$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/*.yml .github/actions/*/action.yml \
+            | grep -vE 'uses:[[:space:]]*([^@[:space:]]+@[0-9a-f]{40}|\./\.github/actions/[a-z0-9-]+)([[:space:]]|$)' || true)
           if [ -n "$bad" ]; then
             echo "::error::actions not pinned by a full commit SHA:"
             echo "$bad"
@@ -242,10 +269,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # A pinned toolchain: a new stable's lints must not turn every PR red for a reason no contributor can reproduce.
-      # Bump it by a PR of its own.
-      - name: "[rust] Run dtolnay/rust-toolchain@1.99.1"
-        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      # The pinned toolchain (.github/actions/pinned-toolchain), which CI builds the workspace with.
+      - name: "[rust] pinned toolchain"
+        uses: ./.github/actions/pinned-toolchain
         with:
           components: clippy, rustfmt
       # The Rust build cache (registry, git and the dependencies in target/; rust-cache drops the workspace's own
@@ -260,21 +286,13 @@ jobs:
         with:
           prefix-key: v0-rust-${{ steps.week.outputs.week }}
           save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      # jdv-codec links the system libvpx (vpx-encode, ffi-generate runs bindgen); ubuntu-24.04 has neither header nor lib.
-      # xauth: the jdv-agent real-binary test starts Xvfb with a cookie.
-      - name: "[rust] system libvpx"
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libvpx-dev libclang-dev pkg-config xauth libpulse-dev cmake
-      # The OpenH264 tests (jdv-agent's codec probe, jdv-codec's h264 tests) skip without
-      # JDV_OPENH264_LIB. Cisco's prebuilt library, from Cisco's own host (its patent licence requires that), checked
-      # against the SHA-256 pinned in jdvd's capability.rs and the .deb's jdv-openh264.sh. None of the cases needs Xvfb.
-      - name: "[rust] OpenH264 (Cisco's binary, pinned SHA-256)"
-        run: |
-          d="$RUNNER_TEMP/openh264"
-          mkdir -p "$d"
-          curl -fsSL --retry 3 -o "$d/lib.so.bz2" https://ciscobinary.openh264.org/libopenh264-2.6.0-linux64.8.so.bz2
-          bzip2 -d "$d/lib.so.bz2"
-          echo "2f0cde7c6a6abcf5cae76942894ea42897fa677bce4ed6c91a24dd1b041d5f04  $d/lib.so" | sha256sum -c -
-          echo "JDV_OPENH264_LIB=$d/lib.so" >> "$GITHUB_ENV"
+      # The build dependencies and Cisco's OpenH264 library (.github/actions/build-dependencies). xauth: the jdv-agent
+      # real-binary test starts Xvfb with a cookie. None of the OpenH264 cases needs Xvfb.
+      - name: "[rust] build dependencies and OpenH264"
+        uses: ./.github/actions/build-dependencies
+        with:
+          extra-packages: xauth
+          openh264: "true"
       - name: "[rust] cargo fmt"
         run: cargo fmt --all --check
       - name: "[rust] cargo clippy"
@@ -285,9 +303,9 @@ jobs:
       # tests run here too.
       - name: "[rust] cargo test (jdv-agent, tiles-off)"
         run: cargo test -p jdv-agent --features tiles-off --locked
-      # jdvd's spike (`jdvd --spike`) is a development build; release builds leave it out.
-      - name: "[rust] cargo clippy and test (jdvd, spike)"
-        run: cargo clippy -p jdvd --all-targets --features spike --locked -- -D warnings && cargo test -p jdvd --features spike --locked
+      # jdvd's no-sign-in mode (`jdvd --no-sign-in`) is a development build; release builds leave it out.
+      - name: "[rust] cargo clippy and test (jdvd, no-sign-in)"
+        run: cargo clippy -p jdvd --all-targets --features no-sign-in --locked -- -D warnings && cargo test -p jdvd --features no-sign-in --locked
       # WebTransport is behind the `webtransport` feature of jdv-transport and jdvd, which the packages and the release
       # build leave out. So the default jdvd must not hold the wtransport crate, and the feature's own code, which the
       # workspace steps above no longer build, is linted and tested here.
@@ -310,11 +328,12 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
           cargo check --locked --target x86_64-pc-windows-gnu -p jdv-proto -p jdv-transport -p jdv-capture \
             -p jdv-codec -p jdv-input -p jdv-cli -p jdv-platform-linux -p jdv-platform-win -p jdv-win-probe \
-            -p jdv-platform-win-setup -p jdvd -p jdv-agent
+            -p jdv-platform-win-setup -p jdvd -p jdv-agent -p jdv-clock
           # Clippy for Windows, test code included, on every crate that is clean today, so Win32 lines are linted as
           # they merge. jdv-transport, jdv-platform-linux, jdv-agent and jdvd join once their Windows lints are fixed.
           cargo clippy --locked --target x86_64-pc-windows-gnu -p jdv-platform-win -p jdv-win-probe -p jdv-input \
-            -p jdv-capture -p jdv-proto -p jdv-codec -p jdv-cli -p jdv-platform-win-setup --all-targets -- -D warnings
+            -p jdv-capture -p jdv-proto -p jdv-codec -p jdv-cli -p jdv-platform-win-setup -p jdv-clock --all-targets \
+            -- -D warnings
       - name: "[rust] cargo deny"
         uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
         with:

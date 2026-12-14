@@ -17,7 +17,7 @@
 // canvas (`#app canvas`) has the box 100,50 1000x600, so its centre is 600,350. Each
 // `setInputFiles` of a named buffer appends `<name> <bytes>` to $FAKE_PW_UPLOAD_LOG and is an upload; a page
 // function reading `__jdvFiles` and the rows' `textContent` gets the Files state, the first $FAKE_PW_QUOTA (3)
-// uploads done and listed and the rest failed `quota` with `retry_s` $FAKE_PW_RETRY_S (3600).
+// uploads done and listed and the rest failed `quota` with `retry_after_s` $FAKE_PW_RETRY_S (3600).
 // Sound: a click on the control named "Sound" toggles its `aria-pressed` and, unless
 // $FAKE_PW_NOMUTE names the browser, the sound, and leaves focus in the toolbar, where typed keys are lost until a
 // `blur()` or a click on the stream. Enter on a typed line holding `paplay` plays the tone for 5 s (scaled by
@@ -98,7 +98,7 @@ function browser(engine: string) {
       const filesSeen = () => {
         const quota = Number(process.env.FAKE_PW_QUOTA ?? 3), retry = Number(process.env.FAKE_PW_RETRY_S ?? 3600);
         const transfers = uploads.map((name, id) => id < quota ? { id, name, state: "done", bytes: 1024 }
-          : { id, name, state: "failed", bytes: 0, reason: "quota", retry_s: retry });
+          : { id, name, state: "failed", bytes: 0, reason: "quota", retry_after_s: retry });
         return { files: { offers: transfers.filter((t) => t.state === "done").map((t) => ({ name: t.name, size: 1024 })),
           transfers }, rows: transfers.map((t) => `${t.name}: ${t.state === "done" ? "done"
           : `refused: hourly limit reached, try again in ${Math.ceil(retry / 60)} min`}`) };

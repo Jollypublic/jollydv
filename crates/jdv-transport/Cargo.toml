@@ -1,6 +1,6 @@
 [package]
 name = "jdv-transport"
-description = "Transport trait; WebSocket (v0.1.0) and WebTransport (flagged)"
+description = "The server's side of a client connection: WebSocket, and WebTransport behind a feature"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,15 +17,11 @@ webtransport = ["dep:wtransport"]
 
 [dependencies]
 futures-util = "0.3.34"
-jdv-proto = { version = "0.2.0", path = "../jdv-proto" }
+jdv-proto = { version = "0.3.0", path = "../jdv-proto" }
 socket2 = { version = "0.6.5", features = ["all"] }
 tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "net", "io-util", "time"] }
 tokio-tungstenite = "0.30.0"
 wtransport = { version = "0.7", features = ["self-signed", "quinn"], optional = true }
-
-[[example]]
-name = "wt_echo"
-required-features = ["webtransport"]
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["test-util"] }

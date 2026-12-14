@@ -9,7 +9,7 @@
 //! decides or orders the calls: `sas_guard` sets the marker, writes, deletes and clears it, and recovers at service
 //! start. Nothing is cached, and each call opens its key and closes it before it returns.
 //!
-//! The seam and its fake build on every target; only `Win32` is `cfg(windows)`.
+//! The seam and its fake build on every target; only `Win32SasPolicy` is `cfg(windows)`.
 //!
 //! [`decide`]: crate::sas_plan::decide
 
@@ -36,7 +36,7 @@ pub trait SasPolicy {
     fn clear_marker(&self, service: &str) -> Result<(), u32>;
 }
 
-/// One call of the seam, with its argument, as [`Fake`] records it and as its script names a failure.
+/// One call of the seam, with its argument, as [`FakeSasPolicy`] records it and as its script names a failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
     Read,
@@ -51,7 +51,7 @@ pub enum Call {
 /// would. A call equal to one [`failing`](Fake::failing) names returns that code and changes nothing (a read gives
 /// `Unreadable` with it); every call is recorded.
 #[derive(Debug)]
-pub struct Fake(Mutex<State>);
+pub struct FakeSasPolicy(Mutex<State>);
 
 #[derive(Debug)]
 struct State {
@@ -61,7 +61,7 @@ struct State {
     calls: Vec<Call>,
 }
 
-impl Fake {
+impl FakeSasPolicy {
     /// The value starts as `policy`, with no marker set.
     pub fn new(policy: Policy) -> Self {
         let markers = BTreeSet::new();
@@ -119,7 +119,7 @@ impl Fake {
     }
 }
 
-impl SasPolicy for Fake {
+impl SasPolicy for FakeSasPolicy {
     fn read(&self) -> Policy {
         self.call(Call::Read)
             .map_or_else(|code| Policy::Unreadable(Code::Win32(code)), |s| s.policy)
@@ -157,7 +157,7 @@ impl SasPolicy for Fake {
 }
 
 #[cfg(windows)]
-pub use win32::Win32;
+pub use win32::Win32SasPolicy;
 
 #[cfg(windows)]
 mod win32 {
@@ -194,9 +194,9 @@ mod win32 {
     /// [`RegDeleteValueW`]: windows::Win32::System::Registry::RegDeleteValueW
     /// [`RegCreateKeyExW`]: windows::Win32::System::Registry::RegCreateKeyExW
     #[derive(Clone, Copy, Debug, Default)]
-    pub struct Win32;
+    pub struct Win32SasPolicy;
 
-    impl SasPolicy for Win32 {
+    impl SasPolicy for Win32SasPolicy {
         fn read(&self) -> Policy {
             read_at(HKEY_LOCAL_MACHINE, POLICY)
         }
@@ -513,7 +513,7 @@ mod tests {
     fn the_fake_scripts_each_state() {
         let svc = || "svc".to_owned();
         // Absent: written, read back, deleted, and deleted again; the marker set and cleared, per service.
-        let fake = Fake::new(Policy::Absent);
+        let fake = FakeSasPolicy::new(Policy::Absent);
         assert_eq!(fake.read(), Policy::Absent);
         assert_eq!(fake.set_marker("svc"), Ok(()));
         assert_eq!(
@@ -543,7 +543,7 @@ mod tests {
 
         // An unreadable value and a marker left set; a scripted failure changes nothing, and fails only that call.
         let unreadable = Policy::Unreadable(Code::Win32(1630));
-        let fake = Fake::new(unreadable).with_marker("svc");
+        let fake = FakeSasPolicy::new(unreadable).with_marker("svc");
         let fake = fake.failing(Call::Write(3), 5).failing(Call::Delete, 6);
         let fake = fake
             .failing(Call::ClearMarker(svc()), 7)
@@ -563,14 +563,14 @@ mod tests {
 
         // A value changed from outside, as a Group Policy refresh would, is what the next read gives; a failed read
         // is unreadable with its code.
-        let fake = Fake::new(Policy::Value(2)).failing(Call::SetMarker(svc()), 5);
+        let fake = FakeSasPolicy::new(Policy::Value(2)).failing(Call::SetMarker(svc()), 5);
         assert_eq!(
             (fake.set_marker("svc"), fake.marked("svc")),
             (Err(5), false)
         );
         fake.set(Policy::Value(3));
         assert_eq!(fake.read(), Policy::Value(3));
-        let fake = Fake::new(Policy::Value(3)).failing(Call::Read, 2);
+        let fake = FakeSasPolicy::new(Policy::Value(3)).failing(Call::Read, 2);
         assert_eq!(fake.read(), Policy::Unreadable(Code::Win32(2)));
     }
 }

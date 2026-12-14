@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use jdv_proto::frame::HEADER_LEN;
+use jdv_proto::header::HEADER_LEN;
 use tokio::sync::watch;
 
 use crate::TransportError;
@@ -216,7 +216,7 @@ impl Slots {
     }
 
     /// Queues an `audio` message; true if that dropped the oldest. Touches no video state.
-    pub fn push_audio(&mut self, msg: Vec<u8>) -> bool {
+    pub fn pushes_out_oldest_audio(&mut self, msg: Vec<u8>) -> bool {
         self.audio.push_back(msg);
         if self.audio.len() <= AUDIO_CAP {
             return false;
@@ -426,7 +426,7 @@ mod tests {
     fn audio_queue_is_fifo_of_ten() {
         let mut s = Slots::new();
         for i in 0..AUDIO_CAP as u8 {
-            assert!(!s.push_audio(vec![i]));
+            assert!(!s.pushes_out_oldest_audio(vec![i]));
         }
         for i in 0..AUDIO_CAP as u8 {
             assert_eq!(s.pop_audio(), Some(vec![i]));
@@ -439,9 +439,9 @@ mod tests {
     fn eleventh_audio_drops_the_oldest() {
         let mut s = Slots::new();
         for i in 0..AUDIO_CAP as u8 {
-            s.push_audio(vec![i]);
+            s.pushes_out_oldest_audio(vec![i]);
         }
-        assert!(s.push_audio(vec![10]));
+        assert!(s.pushes_out_oldest_audio(vec![10]));
         assert_eq!(s.audio_dropped(), 1);
         for i in 1..=AUDIO_CAP as u8 {
             assert_eq!(s.pop_audio(), Some(vec![i]));
@@ -453,9 +453,9 @@ mod tests {
     fn audio_is_not_behind_the_layout_barrier() {
         let mut s = Slots::new();
         s.set_layout(vec![7]);
-        s.push_audio(vec![1]);
+        s.pushes_out_oldest_audio(vec![1]);
         assert_eq!(s.pop_audio(), Some(vec![1])); // layout unsent
-        s.push_audio(vec![2]);
+        s.pushes_out_oldest_audio(vec![2]);
         s.take_layout();
         assert_eq!(s.pop_audio(), Some(vec![2])); // layout in flight
     }
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn discard_monitor_keeps_audio() {
         let mut s = Slots::new();
-        s.push_audio(vec![1]);
+        s.pushes_out_oldest_audio(vec![1]);
         s.send_video(0, true, m(1));
         s.discard_monitor(0);
         assert_eq!(s.pop_audio(), Some(vec![1]));
@@ -479,7 +479,7 @@ mod tests {
         let before = *rx.borrow_and_update();
         assert!(before.full);
         for i in 0..=AUDIO_CAP as u8 {
-            s.push_audio(vec![i]); // the last one drops
+            s.pushes_out_oldest_audio(vec![i]); // the last one drops
         }
         while s.pop_audio().is_some() {}
         assert!(!rx.has_changed().unwrap());

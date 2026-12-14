@@ -1,6 +1,6 @@
 //! The secure attention sequence (Ctrl+Alt+Del), sent from the service.
 //!
-//! The `Sas` trait and its `Fake` build on every target; only `Win32`, its `windows` imports and the loader are
+//! The `Sas` trait and its `FakeSas` build on every target; only `Win32Sas`, its `windows` imports and the loader are
 //! `cfg(windows)`.
 
 use std::io;
@@ -45,15 +45,15 @@ pub trait Sas {
 }
 
 /// A sender for tests: both answers scripted, each `send` counted. A scripted failure is carried in the
-/// `io::Error`, as `Win32`'s are.
+/// `io::Error`, as `Win32Sas`'s are.
 #[derive(Debug)]
-pub struct Fake {
+pub struct FakeSas {
     pub availability: Availability,
     pub send: Result<(), Failure>,
     pub sends: AtomicUsize,
 }
 
-impl Sas for Fake {
+impl Sas for FakeSas {
     fn send(&self) -> io::Result<()> {
         self.sends.fetch_add(1, Ordering::Relaxed);
         self.send.map_err(io::Error::other)
@@ -71,14 +71,14 @@ impl Sas for Fake {
 /// [`GetProcAddress`]: windows::Win32::System::LibraryLoader::GetProcAddress
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Win32;
+pub struct Win32Sas;
 
 /// `SendSAS`'s documented signature: `VOID SendSAS(BOOL AsUser)`.
 #[cfg(windows)]
 type SendSas = unsafe extern "system" fn(BOOL);
 
 #[cfg(windows)]
-impl Sas for Win32 {
+impl Sas for Win32Sas {
     fn send(&self) -> io::Result<()> {
         // SAFETY: `send` is sas.dll's `SendSAS`, loaded while the closure runs, so it points into the library; the
         // call takes one BOOL by value and returns nothing.
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn availability_is_present_or_names_the_call() {
-        if let Availability::Missing(failure) = Win32.availability() {
+        if let Availability::Missing(failure) = Win32Sas.availability() {
             let calls = ["GetSystemDirectoryW", "LoadLibraryExW", "GetProcAddress"];
             assert!(calls.contains(&failure.call), "{failure}");
         }
@@ -201,7 +201,7 @@ mod every_target {
             call: "LoadLibraryExW",
             code: Code::Win32(126),
         };
-        let fake = Fake {
+        let fake = FakeSas {
             availability: Availability::Missing(failure),
             send: Err(failure),
             sends: 0.into(),
@@ -211,7 +211,7 @@ mod every_target {
             fake.send().err().map(|e| Failure::from_io("none", &e)),
             Some(failure)
         );
-        let fake = Fake {
+        let fake = FakeSas {
             availability: Availability::Present,
             send: Ok(()),
             sends: 0.into(),

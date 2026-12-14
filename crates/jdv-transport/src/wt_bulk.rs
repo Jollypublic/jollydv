@@ -4,7 +4,7 @@
 
 use std::future::pending;
 
-use jdv_proto::frame::Dir;
+use jdv_proto::registry::Direction;
 use jdv_proto::stream::{StreamFramer, StreamMode};
 use wtransport::error::StreamReadError;
 use wtransport::{Connection, RecvStream};
@@ -37,7 +37,7 @@ pub(crate) struct Bulk {
 
 /// A stream rule broken: the connection ends as `BadMessage`.
 fn violation(what: &str) -> TransportError {
-    TransportError::Ws(what.into())
+    TransportError::WebSocket(what.into())
 }
 
 impl Bulk {
@@ -87,7 +87,7 @@ impl Bulk {
         };
         *slot = Some(Reader {
             stream,
-            framer: StreamFramer::new(Dir::ClientToServer, StreamMode::Bulk, false),
+            framer: StreamFramer::new(Direction::ClientToServer, StreamMode::Bulk, false),
             buf: vec![0; READ_BUF].into_boxed_slice(),
             start: 0,
             end: 0,
@@ -110,7 +110,7 @@ async fn fill(slot: &mut Option<Reader>) -> Result<bool, TransportError> {
         Ok(None) => Err(violation("bulk stream finished")),
         Err(StreamReadError::Reset(_)) => Err(violation("bulk stream reset")),
         Err(StreamReadError::NotConnected) => Ok(false),
-        Err(e) => Err(TransportError::Ws(e.to_string())),
+        Err(e) => Err(TransportError::WebSocket(e.to_string())),
     }
 }
 
@@ -119,17 +119,18 @@ mod tests {
     use super::*;
     use crate::CloseReason;
     use crate::wt::WtTransport;
-    use crate::wt::tests::{LONG, Live, WAIT, auth, fill_control, key, live, msg, next, next_msg};
-    use jdv_proto::frame::FrameError;
+    use crate::wt::tests::{LONG, Live, WAIT, auth, fill_control, key, live, next, next_msg};
+    use jdv_proto::header::HeaderError;
+    use jdv_proto::testing::message;
     use tokio::time::{Instant, sleep, timeout};
     use wtransport::{SendStream, VarInt};
 
     fn clip(n: usize) -> Vec<u8> {
-        msg(4, 0x0400, 1, &vec![0xa0; n])
+        message(0x0400, &vec![0xa0; n])
     }
 
     fn file(n: usize) -> Vec<u8> {
-        msg(5, 0x0502, 1, &vec![0xa0; n])
+        message(0x0502, &vec![0xa0; n])
     }
 
     /// A transport past `auth_done`.
@@ -151,7 +152,7 @@ mod tests {
     }
 
     fn bad(r: Result<Option<Incoming>, TransportError>, t: &WtTransport) {
-        assert!(matches!(r, Err(TransportError::Ws(_))), "{r:?}");
+        assert!(matches!(r, Err(TransportError::WebSocket(_))), "{r:?}");
         assert_eq!(t.close_reason(), Some(CloseReason::BadMessage));
     }
 
@@ -244,8 +245,8 @@ mod tests {
     #[tokio::test]
     async fn bulk_first_message_on_channel_0_is_bad_message() {
         let mut l = authed().await;
-        let _s = uni(&l.c, &msg(0, 0x0003, 1, &[0xa0])).await;
-        let bad_channel = TransportError::Frame(FrameError::BadChannel);
+        let _s = uni(&l.c, &message(0x0003, &[0xa0])).await;
+        let bad_channel = TransportError::Header(HeaderError::BadChannel);
         assert_eq!(next(&mut l.t).await, Err(bad_channel));
         assert_eq!(l.t.close_reason(), Some(CloseReason::BadMessage));
     }

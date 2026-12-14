@@ -1,5 +1,5 @@
 {
-  "cbor_b64": "pGVwcm90bwFmY29kZWNzgWN2cDltZGVmYXVsdF9jb2RlY2N2cDlqZXh0ZW5zaW9uc6FpY2xpcGJvYXJkpWd2ZXJzaW9uAWdjaGFubmVsEGV0eXBlc4IZEAAZEAFocHJpb3JpdHlkYnVsa2htYXhfYm9keRoAAQAA",
+  "cbor_b64": "pHBwcm90b2NvbF92ZXJzaW9uAmZjb2RlY3OBY3ZwOW1kZWZhdWx0X2NvZGVjY3ZwOWpleHRlbnNpb25zoWljbGlwYm9hcmSlZ3ZlcnNpb24BZ2NoYW5uZWwQZXR5cGVzghkQABkQAWhwcmlvcml0eWRidWxraG1heF9ib2R5GgABAAA=",
   "value": {
     "codecs": [
       "vp9"
@@ -17,6 +17,6 @@
         "version": 1
       }
     },
-    "proto": 1
+    "protocol_version": 2
   }
 }

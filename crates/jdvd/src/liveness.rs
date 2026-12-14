@@ -4,11 +4,12 @@
 
 use std::time::Duration;
 
-use jdv_proto::control::{Clock, Control, DecodeError};
-use jdv_proto::frame::{FLAG_CBOR, Header};
+use jdv_proto::control::{ClockSync, Control, DecodeError};
+use jdv_proto::header::FLAG_CBOR;
+use jdv_proto::{channel, encode_message, message_type};
 use jdv_transport::queues::Make;
 use jdv_transport::ws::WsTransport;
-use jdv_transport::{Session, TransportError};
+use jdv_transport::{ServerConnection, TransportError};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at};
 
@@ -24,8 +25,8 @@ impl<S> SendStamped for WsTransport<S> {
 }
 
 /// A client connection as jdvd's connection code takes it, whatever carries it. No
-/// `'static` bound: [`crate::tx_count::Counted`] borrows its client.
-pub(crate) trait Client: Session + SendStamped + Send {
+/// `'static` bound: [`crate::sent_message_count::Counted`] borrows its client.
+pub(crate) trait Client: ServerConnection + SendStamped + Send {
     /// The transport's name for audit lines: `websocket` or `webtransport`.
     fn transport(&self) -> &'static str;
 }
@@ -36,8 +37,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Client for WsTransport<
     }
 }
 
-/// `clock` message type (registry, channel 0, both directions).
-pub const TYPE_CLOCK: u16 = 0x0008;
 const PERIOD: Duration = Duration::from_secs(1);
 /// Silence after which the connection is dead.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -45,11 +44,11 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// What [`Liveness::answered`] made of an incoming message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
-    /// A `clock` echoing a sent `seq`: the deadline moved.
+    /// A `clock_sync` echoing a sent `seq`: the deadline moved.
     Counted,
-    /// Not a `clock`, or an echo of a `seq` never sent: nothing changed.
+    /// Not a `clock_sync`, or an echo of a `seq` never sent: nothing changed.
     Ignored,
-    /// A `clock` body that fails the strict CBOR profile or schema: send `error` `bad_message`.
+    /// A `clock_sync` body that fails the strict CBOR profile or schema: send `error` `bad_message`.
     Malformed,
 }
 
@@ -85,7 +84,7 @@ impl From<Instant> for Origin {
     }
 }
 
-/// Periodic `clock` probes and the 10 s answer deadline for one connection.
+/// Periodic `clock_sync` probes and the 10 s answer deadline for one connection.
 pub struct Liveness {
     origin: Origin,
     ticker: Interval,
@@ -105,7 +104,7 @@ impl Liveness {
         l
     }
 
-    /// `(rtt_us, offset_us)` from the latest answered `clock`, for `stats`.
+    /// `(rtt_us, offset_us)` from the latest answered `clock_sync`, for `stats`.
     pub fn estimate(&self) -> Option<(u64, i64)> {
         self.estimate
     }
@@ -125,7 +124,7 @@ impl Liveness {
         }
     }
 
-    /// The `seq` of the next `clock` to send, or `None` once 10 s passed without an answer. The
+    /// The `seq` of the next `clock_sync` to send, or `None` once 10 s passed without an answer. The
     /// caller sends [`Self::clock`] of it through `send_stamped`. Cancel-safe.
     pub async fn next(&mut self) -> Option<u64> {
         tokio::select! {
@@ -138,38 +137,30 @@ impl Liveness {
         }
     }
 
-    /// The framed `clock` `seq`, made when the writer takes it: `t1_us` is read from the origin
+    /// The framed `clock_sync` `seq`, made when the writer takes it: `t1_us` is read from the origin
     /// then, when the message is written rather than queued (protocol §4.2).
     pub fn clock(&self, seq: u64) -> Make {
         let origin = self.origin;
         Box::new(move || {
             let t1_us = origin.now_us();
-            let body = Clock {
+            let body = ClockSync {
                 seq,
                 t1_us,
                 t2_us: None,
                 t3_us: None,
             }
             .encode();
-            let h = Header {
-                channel: 0,
-                msg_type: TYPE_CLOCK,
-                flags: FLAG_CBOR,
-                length: body.len() as u32,
-            };
-            let mut out = h.encode().to_vec();
-            out.extend_from_slice(&body);
-            out
+            encode_message(channel::CONTROL, message_type::CLOCK_SYNC, FLAG_CBOR, &body)
         })
     }
 
-    /// Feed a received control message. Only a decodable `clock` echoing an already sent `seq`
+    /// Feed a received control message. Only a decodable `clock_sync` echoing an already sent `seq`
     /// counts as an answer.
-    pub fn answered(&mut self, msg_type: u16, body: &[u8]) -> Answer {
-        if msg_type != TYPE_CLOCK {
+    pub fn answered(&mut self, message_type: u16, body: &[u8]) -> Answer {
+        if message_type != message_type::CLOCK_SYNC {
             return Answer::Ignored;
         }
-        match Clock::decode(body) {
+        match ClockSync::decode(body) {
             Ok(c) if c.seq < self.next_seq => {
                 self.deadline = Instant::now() + TIMEOUT;
                 if let (Some(t2), Some(t3)) = (c.t2_us, c.t3_us) {
@@ -190,7 +181,7 @@ impl Liveness {
 }
 
 /// When a Windows host sends the agent `client_alive` (spec/local-channel.md §1.2): one for each
-/// counted `clock` echo of the attached client, at most one a second, and none while no agent runs.
+/// counted `clock_sync` echo of the attached client, at most one a second, and none while no agent runs.
 #[derive(Debug, Default)]
 pub struct AlivePacer {
     last: Option<Instant>,
@@ -210,23 +201,26 @@ impl AlivePacer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jdv_proto::frame::HEADER_LEN;
+    use jdv_proto::header::{HEADER_LEN, Header};
 
-    fn parse(frame: &[u8]) -> Clock {
+    fn parse(frame: &[u8]) -> ClockSync {
         let h = Header::decode(frame).unwrap();
-        assert_eq!((h.channel, h.msg_type, h.flags), (0, TYPE_CLOCK, FLAG_CBOR));
+        assert_eq!(
+            (h.channel, h.message_type, h.flags),
+            (channel::CONTROL, message_type::CLOCK_SYNC, FLAG_CBOR)
+        );
         assert_eq!(h.length as usize, frame.len() - HEADER_LEN);
-        Clock::decode(&frame[HEADER_LEN..]).unwrap()
+        ClockSync::decode(&frame[HEADER_LEN..]).unwrap()
     }
 
-    /// The next `clock`, made as soon as it is due.
-    async fn made_at_once(l: &mut Liveness) -> Clock {
+    /// The next `clock_sync`, made as soon as it is due.
+    async fn made_at_once(l: &mut Liveness) -> ClockSync {
         let seq = l.next().await.unwrap();
         parse(&l.clock(seq)())
     }
 
     fn echo(seq: u64) -> Vec<u8> {
-        Clock {
+        ClockSync {
             seq,
             t1_us: 0,
             t2_us: Some(1),
@@ -247,19 +241,18 @@ mod tests {
         }
     }
 
-    /// A `clock` the writer takes late carries the time it is written, not the time it was due.
+    /// A `clock_sync` the writer takes late carries the time it is written, not the time it was due.
     #[tokio::test(start_paused = true)]
     async fn t1_is_stamped_when_the_clock_is_written() {
         use futures_util::StreamExt;
-        use jdv_proto::frame::Dir;
-        use jdv_proto::local::encode_message;
         use jdv_proto::media::{Codec, VideoFrame};
+        use jdv_proto::registry::Direction;
         use jdv_transport::Transport;
         use tokio_tungstenite::WebSocketStream;
         use tokio_tungstenite::tungstenite::{Message, protocol::Role};
 
         let (a, b) = tokio::io::duplex(64 * 1024);
-        let ws = WsTransport::from_raw(a, Role::Server, Dir::ServerToClient, None).await;
+        let ws = WsTransport::from_raw(a, Role::Server, Direction::ServerToClient, None).await;
         ws.auth_done();
         let mut peer = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
         let origin = Instant::now();
@@ -275,8 +268,13 @@ mod tests {
             regions: vec![],
             payload: &payload,
         };
-        ws.send(encode_message(0x0100, 1, false, &f.encode().unwrap()))
-            .unwrap();
+        let video = encode_message(
+            channel::VIDEO,
+            message_type::VIDEO_FRAME,
+            0,
+            &f.encode().unwrap(),
+        );
+        ws.send(video).unwrap();
         let seq = l.next().await.unwrap();
         let due = origin.elapsed().as_micros() as u64;
         ws.send_stamped(l.clock(seq)).unwrap();
@@ -310,7 +308,10 @@ mod tests {
         let mut l = Liveness::new(start);
         while start.elapsed() < Duration::from_secs(30) {
             let seq = l.next().await.expect("alive");
-            assert_eq!(l.answered(TYPE_CLOCK, &echo(seq)), Answer::Counted);
+            assert_eq!(
+                l.answered(message_type::CLOCK_SYNC, &echo(seq)),
+                Answer::Counted
+            );
         }
     }
 
@@ -320,7 +321,10 @@ mod tests {
         let mut l = Liveness::new(start);
         l.next().await.unwrap(); // seq 0 at 0 s
         tokio::time::sleep(Duration::from_secs(9)).await;
-        assert_eq!(l.answered(TYPE_CLOCK, &echo(500)), Answer::Ignored);
+        assert_eq!(
+            l.answered(message_type::CLOCK_SYNC, &echo(500)),
+            Answer::Ignored
+        );
         while l.next().await.is_some() {}
         assert_eq!(start.elapsed(), Duration::from_secs(10));
     }
@@ -331,13 +335,16 @@ mod tests {
         l.next().await.unwrap(); // seq 0, t1 0
         assert_eq!(l.estimate(), None);
         tokio::time::sleep(Duration::from_millis(40)).await; // t4: 40 ms
-        let c = Clock {
+        let c = ClockSync {
             seq: 0,
             t1_us: 0,
             t2_us: Some(1_010_000),
             t3_us: Some(1_030_000),
         };
-        assert_eq!(l.answered(TYPE_CLOCK, &c.encode()), Answer::Counted);
+        assert_eq!(
+            l.answered(message_type::CLOCK_SYNC, &c.encode()),
+            Answer::Counted
+        );
         assert_eq!(l.estimate(), Some((20_000, 1_000_000)));
     }
 
@@ -345,8 +352,14 @@ mod tests {
     async fn malformed_reply_is_reported() {
         let mut l = Liveness::new(Instant::now());
         l.next().await.unwrap();
-        assert_eq!(l.answered(TYPE_CLOCK, &[0xff, 0x00]), Answer::Malformed);
-        assert_eq!(l.answered(TYPE_CLOCK, &[0xa0]), Answer::Malformed); // {}: missing keys
+        assert_eq!(
+            l.answered(message_type::CLOCK_SYNC, &[0xff, 0x00]),
+            Answer::Malformed
+        );
+        assert_eq!(
+            l.answered(message_type::CLOCK_SYNC, &[0xa0]),
+            Answer::Malformed
+        ); // {}: missing keys
     }
 
     #[tokio::test(start_paused = true)]
@@ -384,13 +397,16 @@ mod tests {
         let mut l = Liveness::new(based(Instant::now()));
         let first = made_at_once(&mut l).await;
         tokio::time::sleep(Duration::from_millis(40)).await;
-        let c = Clock {
+        let c = ClockSync {
             seq: 0,
             t1_us: first.t1_us,
             t2_us: Some(1_010_000),
             t3_us: Some(1_030_000),
         };
-        assert_eq!(l.answered(TYPE_CLOCK, &c.encode()), Answer::Counted);
+        assert_eq!(
+            l.answered(message_type::CLOCK_SYNC, &c.encode()),
+            Answer::Counted
+        );
         let base = i64::try_from(BASE).unwrap();
         assert_eq!(l.estimate(), Some((20_000, 1_000_000 - base)));
     }

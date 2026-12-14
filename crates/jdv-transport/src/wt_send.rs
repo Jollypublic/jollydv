@@ -1,23 +1,17 @@
-//! WebTransport transport: the writer and the traits. One writer
+//! WebTransport transport: the writer. One writer
 //! task takes `Shared::next` as the WebSocket writer does and writes each whole message to the
 //! live stream, or to its channel's unidirectional stream (4 and 5), opened on first use.
 //! Audio (channel 7) goes to the live stream in `Shared::next`'s order.
 
 use std::sync::Arc;
 
-use jdv_proto::frame::Header;
-use tokio::sync::watch;
+use jdv_proto::header::Header;
 use wtransport::{Connection, SendStream};
 
-use crate::queues::{LinkState, Make};
-use crate::shared::Shared;
-use crate::slots::{SendVideo, SlotState};
-use crate::ws::{WriteMsg, write_loop};
-use crate::wt::WtTransport;
+use crate::shared::{Shared, WriteMsg, write_loop};
 use crate::wt_bulk::BULK_STREAMS;
 use crate::wt_close;
 use crate::wt_pace::Pacer;
-use crate::{CloseReason, Incoming, SendOutcome, Session, Transport, TransportError};
 
 /// The live stream's send priority, above the bulk streams', so QUIC schedules and
 /// retransmits live bytes first.
@@ -47,7 +41,7 @@ impl Streams {
 
 impl WriteMsg for Streams {
     /// Writes the whole message `m` (already checked) to its stream, paced; false if it can't.
-    async fn write(&mut self, m: Vec<u8>) -> bool {
+    async fn writes(&mut self, m: Vec<u8>) -> bool {
         let stream = match Header::decode(&m).map(|h| h.channel) {
             Ok(4) => 0,
             Ok(5) => 1,
@@ -78,95 +72,28 @@ pub(crate) async fn writer(s: Arc<Shared>, mut st: Streams) {
     wt_close::close(&s, &mut st, end).await;
 }
 
-impl WtTransport {
-    /// As [`WsTransport::send_stamped`](crate::ws::WsTransport::send_stamped).
-    pub fn send_stamped(&self, make: Make) -> Result<(), TransportError> {
-        self.shared.send_stamped(make)
-    }
-
-    /// The QUIC send window last set; 0 before the first write.
-    pub fn send_window(&self) -> u64 {
-        self.pacer.last()
-    }
-}
-
-impl Drop for WtTransport {
-    fn drop(&mut self) {
-        self.shared.end(CloseReason::Normal, true);
-    }
-}
-
-impl Transport for WtTransport {
-    fn send(&self, msg: Vec<u8>) -> Result<SendOutcome, TransportError> {
-        self.shared.send(msg)
-    }
-
-    async fn recv(&mut self) -> Result<Option<Incoming>, TransportError> {
-        WtTransport::recv(self).await
-    }
-}
-
-impl Session for WtTransport {
-    fn send_video(&self, msg: Vec<u8>) -> Result<SendVideo, TransportError> {
-        self.shared.send_video(msg)
-    }
-
-    fn auth_done(&self) {
-        WtTransport::auth_done(self);
-    }
-
-    fn close(&self, reason: CloseReason) {
-        WtTransport::close(self, reason);
-    }
-
-    fn close_reason(&self) -> Option<CloseReason> {
-        WtTransport::close_reason(self)
-    }
-
-    fn link(&self) -> watch::Receiver<LinkState> {
-        WtTransport::link(self)
-    }
-
-    fn slot_events(&self) -> watch::Receiver<SlotState> {
-        self.shared.slots.lock().unwrap().subscribe()
-    }
-
-    fn discard_monitor(&self, monitor: u16) {
-        self.shared.slots.lock().unwrap().discard_monitor(monitor);
-    }
-
-    fn connection(&self) -> watch::Receiver<Option<CloseReason>> {
-        self.shared.ended.subscribe()
-    }
-
-    fn audio_dropped(&self) -> u64 {
-        self.shared.audio_dropped()
-    }
-
-    /// Channel 7 rides the live stream, which the stream framers read.
-    fn carries_audio(&self) -> bool {
-        true
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::slots::SendVideo;
     use crate::video_msg;
     use crate::ws::tests::tile_for;
-    use crate::wt::tests::{LONG, Live, WAIT, auth, live, msg, next, next_msg};
-    use jdv_proto::frame::{FrameError, HEADER_LEN};
+    use crate::wt::tests::{LONG, Live, WAIT, auth, live, next, next_msg};
+    use crate::{CloseReason, ServerConnection, Transport, TransportError};
+    use jdv_proto::encode_message;
+    use jdv_proto::header::{HEADER_LEN, HeaderError};
+    use jdv_proto::testing::message;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::time::Duration;
     use tokio::time::{Instant, sleep, sleep_until, timeout};
     use wtransport::RecvStream;
 
     fn ctrl() -> Vec<u8> {
-        msg(0, 0x0004, 1, b"\xa0")
+        message(0x0004, b"\xa0")
     }
 
     fn big_ctrl() -> Vec<u8> {
-        msg(0, 0x6FFF, 0, &[0; 8192])
+        encode_message(0, 0x6FFF, 0, &[0; 8192])
     }
 
     /// A keyframe larger than the client's stream window: the writer blocks in it until the
@@ -200,7 +127,7 @@ pub(crate) mod tests {
             l.t.send(m.clone()).unwrap();
             assert_eq!(read_msg(&mut l.rx).await, m);
         }
-        let (clip, file) = (msg(4, 0x0400, 1, b"\xa0"), msg(5, 0x0502, 1, b"\xa0"));
+        let (clip, file) = (message(0x0400, b"\xa0"), message(0x0502, b"\xa0"));
         l.t.send(clip.clone()).unwrap();
         l.t.send(file.clone()).unwrap();
         let mut got = Vec::new();
@@ -217,7 +144,7 @@ pub(crate) mod tests {
     async fn layout_goes_before_video() {
         let mut l = authed().await;
         let mut ev = l.t.slot_events();
-        let (video, layout) = (video_msg(0, true, b"v"), msg(0, 0x0006, 1, b"\xa0"));
+        let (video, layout) = (video_msg(0, true, b"v"), message(0x0006, b"\xa0"));
         l.t.send(video.clone()).unwrap();
         l.t.send(layout.clone()).unwrap();
         assert_eq!(read_msg(&mut l.rx).await, layout);
@@ -250,7 +177,7 @@ pub(crate) mod tests {
             l.t.send(big_ctrl()).unwrap();
         }
         let filled = Instant::now();
-        assert!(l.t.link().borrow().paused);
+        assert!(l.t.control_queue_state().borrow().paused);
         tokio::time::pause();
         // Datagrams keep QUIC's idle timer from ending the connection first.
         let at = |ms| filled + Duration::from_millis(ms);
@@ -276,7 +203,7 @@ pub(crate) mod tests {
         l.t.send(video.clone()).unwrap();
         sleep(WAIT).await; // the writer blocks in the video
         let ran = Arc::new(AtomicUsize::new(0));
-        let (r, stamped) = (ran.clone(), msg(0, 0x6FFF, 0, b"stamped"));
+        let (r, stamped) = (ran.clone(), encode_message(0, 0x6FFF, 0, b"stamped"));
         let want = stamped.clone();
         let make = move || {
             r.fetch_add(1, Relaxed);
@@ -300,7 +227,7 @@ pub(crate) mod tests {
         let video = big_video();
         l.t.send(video.clone()).unwrap();
         sleep(WAIT).await; // the writer blocks in the video
-        let clip = msg(4, 0x0400, 1, b"\xa0");
+        let clip = message(0x0400, b"\xa0");
         l.t.send(clip.clone()).unwrap();
         l.t.send(ctrl()).unwrap();
         assert!(timeout(WAIT, l.c.accept_uni()).await.is_err(), "bulk waits");
@@ -312,7 +239,7 @@ pub(crate) mod tests {
 
     // Channel 7 rides the live stream, in `Shared::next`'s order.
     fn audio(n: u8) -> Vec<u8> {
-        msg(7, 0x0600, 0, &[n; 20])
+        message(0x0600, &[n; 20])
     }
 
     #[tokio::test]
@@ -322,14 +249,14 @@ pub(crate) mod tests {
         l.t.send(audio(1)).unwrap();
         assert_eq!(read_msg(&mut l.rx).await, audio(1));
         assert!(timeout(WAIT, l.c.accept_uni()).await.is_err(), "no stream");
-        assert_eq!(Session::audio_dropped(&l.t), 0);
+        assert_eq!(ServerConnection::audio_dropped(&l.t), 0);
     }
 
     #[tokio::test]
     async fn wt_writer_keeps_audio_order() {
         let mut l = authed().await;
         let (video, c1, tile) = (video_msg(0, true, b"v"), ctrl(), tile_for(0, 100));
-        let chunk = msg(5, 0x0502, 1, b"\xa0");
+        let chunk = message(0x0502, b"\xa0");
         let a: Vec<_> = (1..=3).map(audio).collect();
         // every send lands before the writer runs (single-threaded runtime)
         for m in [&chunk, &tile, &a[0], &c1, &a[1], &a[2], &video] {
@@ -355,7 +282,7 @@ pub(crate) mod tests {
         for n in 0..=10 {
             assert!(!l.t.send(audio(n)).unwrap().replaced_unsent);
         }
-        assert_eq!(Session::audio_dropped(&l.t), 1);
+        assert_eq!(ServerConnection::audio_dropped(&l.t), 1);
         assert_eq!(read_msg(&mut l.rx).await, video);
         for n in 1..=10 {
             assert_eq!(read_msg(&mut l.rx).await, audio(n));
@@ -364,7 +291,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn clients_audio_is_refused_before_and_after_auth() {
-        let wrong = Err(TransportError::Frame(FrameError::WrongChannelOrDir));
+        let wrong = Err(TransportError::Header(HeaderError::WrongChannelOrDir));
         let mut l = live(&audio(1)).await;
         assert_eq!(next(&mut l.t).await, wrong, "before auth_done");
         assert_eq!(l.t.close_reason(), None, "open for the one reply");

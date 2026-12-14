@@ -184,7 +184,7 @@ fn attached<T: Send + 'static>(
     read: impl FnOnce() -> Result<T, Failure> + Send + 'static,
 ) -> Result<T, Failure> {
     let on_input = move || {
-        let attach = desktop::Win32.attach();
+        let attach = desktop::Win32Desktop.attach();
         attach.map_err(|e| Failure::from_io("OpenInputDesktop", &e))?;
         read()
     };

@@ -7,14 +7,10 @@ import { decode, encode } from "./cbor.ts";
 import { comboBodies, keyMessage } from "./keyboard.ts";
 import { MAX_BUFFERED } from "./files.ts";
 import type { ConsoleState } from "./proto.ts";
+import { CHANNEL, MAX_CLIPBOARD_BYTES, MESSAGE_TYPE } from "./protocol_constants.ts";
 
-export const CHANNEL_CLIPBOARD = 4;
-export const TYPE_CLIP_OFFER = 0x0400;
-export const TYPE_CLIP_REQUEST = 0x0401;
-export const TYPE_CLIP_DATA = 0x0402;
 export const MIME = "text/plain;charset=utf-8";
-/** Policy maximum per clipboard transfer (§4.1) and largest `clip_data` chunk (§4). */
-export const MAX_CLIP = 16 << 20;
+/** The largest `clipboard_data` chunk (§4). */
 export const CHUNK = 32768;
 /** How long after Ctrl+C the arriving text may still be written (transient user activation). */
 export const ACTIVATION_MS = 4000;
@@ -29,7 +25,7 @@ const isCtrl = (e: ClipKey, code: string) => e.code === code && !!(e.ctrlKey || 
 export const skipForClipboard = (e: ClipKey): boolean => isCtrl(e, "KeyV");
 
 const cbor = (type: number, v: Record<string, number | boolean | string | string[] | Uint8Array>) =>
-  encodeMessage(CHANNEL_CLIPBOARD, type, encode(v), FLAG_CBOR);
+  encodeMessage(CHANNEL.clipboard, type, encode(v), FLAG_CBOR);
 
 /** Cmd reaches the remote as these; they are released before the agent's Ctrl+V. */
 const META_CODES = ["MetaLeft", "MetaRight"] as const;
@@ -95,9 +91,9 @@ export function createClipboard(
     const { id, mime, size } = b;
     inbound = undefined; // a new offer replaces the previous one
     if (typeof id !== "number" || typeof size !== "number" || !Array.isArray(mime)) return;
-    if (!mime.includes(MIME) || size > MAX_CLIP) return;
+    if (!mime.includes(MIME) || size > MAX_CLIPBOARD_BYTES) return;
     inbound = { id, size, chunks: [], got: 0 };
-    queue.unshift({ m: cbor(TYPE_CLIP_REQUEST, { id, mime: MIME }), chunk: false, paste: false }); // ahead of a paste
+    queue.unshift({ m: cbor(MESSAGE_TYPE.clipboard_request, { id, mime: MIME }), chunk: false, paste: false }); // ahead of a paste
     pump();
   };
 
@@ -129,7 +125,7 @@ export function createClipboard(
     /** One server → client message on the clipboard channel; anything else is ignored. */
     receive(msg: Uint8Array) {
       const h = decodeHeader(msg);
-      if (h.channel !== CHANNEL_CLIPBOARD || h.length !== msg.length - HEADER_LEN) return;
+      if (h.channel !== CHANNEL.clipboard || h.length !== msg.length - HEADER_LEN) return;
       let body: unknown;
       try {
         body = decode(msg.subarray(HEADER_LEN));
@@ -137,8 +133,8 @@ export function createClipboard(
         return;
       }
       if (body === null || typeof body !== "object" || Array.isArray(body) || body instanceof Uint8Array) return;
-      if (h.type === TYPE_CLIP_OFFER) onOffer(body as Record<string, unknown>);
-      else if (h.type === TYPE_CLIP_DATA) onData(body as Record<string, unknown>);
+      if (h.message_type === MESSAGE_TYPE.clipboard_offer) onOffer(body as Record<string, unknown>);
+      else if (h.message_type === MESSAGE_TYPE.clipboard_data) onData(body as Record<string, unknown>);
     },
     /** Call from the keydown listener: Ctrl+C opens the window in which arriving text is written. */
     onKeydown(e: ClipKey) {
@@ -165,19 +161,19 @@ export function createClipboard(
       const d = cs?.desktop;
       if (cs?.locked || d === "secure" || d === "screensaver" || d === "other") return void pacing.onPasteBlocked?.();
       const data = new TextEncoder().encode(t);
-      if (data.length > MAX_CLIP) return;
+      if (data.length > MAX_CLIPBOARD_BYTES) return;
       // Cmd+V: lift the remote Super at once, inside Ctrl down/up so Super is never tapped alone (it opens a menu).
       const [ctrlDown, ctrlUp] = comboBodies(["ControlLeft"]);
       if (releaseHeld(META_CODES, () => send(keyMessage(ctrlDown))) > 0) send(keyMessage(ctrlUp));
       const id = nextId;
       nextId += 2;
       queue = queue.filter((it) => !it.paste);
-      queue.push({ m: cbor(TYPE_CLIP_OFFER, { id, mime: [MIME], size: data.length }), chunk: false, paste: true });
+      queue.push({ m: cbor(MESSAGE_TYPE.clipboard_offer, { id, mime: [MIME], size: data.length }), chunk: false, paste: true });
       for (let o = 0; o < data.length; o += CHUNK) {
         const end = Math.min(o + CHUNK, data.length);
         const last = end === data.length;
         const body = { id, offset: o, last, data: data.subarray(o, end) };
-        queue.push({ m: cbor(TYPE_CLIP_DATA, last ? { ...body, paste: true } : body), chunk: true, paste: true });
+        queue.push({ m: cbor(MESSAGE_TYPE.clipboard_data, last ? { ...body, paste: true } : body), chunk: true, paste: true });
       }
       pump();
     },

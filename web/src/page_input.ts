@@ -1,20 +1,20 @@
 // The page's input: keyboard with Keyboard Lock and the key menu, pointer and the
 // remote cursor, clipboard, resize and the stats overlay, attached once in main.ts's `mounted` hook.
-// Everything sends through `page.sendRaw`, which follows the current Session across reconnects.
+// Everything sends through `page.sendRaw`, which follows the current Connection across reconnects.
 import type { Value } from "./cbor.ts";
 import { HEADER_LEN, decodeHeader } from "./proto.ts";
 import type { PageEnv } from "./main.ts";
-import { attachKeyboard, keyMenu, lockOnFullscreen, type KeyboardLock } from "./keyboard.ts";
+import { attachKeyboard, keyMenu, locksOnFullscreen, type KeyboardLock } from "./keyboard.ts";
 import { PointerTracker, attachPointer, decodeCursor, drawCursor, type CursorCtx, type CursorShape } from "./pointer.ts";
-import { CHANNEL_CLIPBOARD, createClipboard, skipForClipboard, type ClipboardEnv } from "./clipboard.ts";
-import { createOverlay, createResizer } from "./stats.ts";
+import { createClipboard, skipForClipboard, type ClipboardEnv } from "./clipboard.ts";
+import { createResizer } from "./resize.ts";
+import { createStatsOverlay } from "./stats.ts";
 import type { Toolbar } from "./toolbar.ts";
 import { createLockHint } from "./lock_hint.ts";
+import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 /** Shows or hides the stats overlay; left to the browser, never sent to the remote. */
 export const OVERLAY_KEY = "F9";
-const TYPE_STATS = 0x0009;
-const TYPE_CURSOR = 0x000b;
 
 export interface InputEnv {
   window: EventTarget & { innerWidth: number; innerHeight: number; devicePixelRatio?: number };
@@ -70,7 +70,7 @@ export function inputMounted(env: InputEnv) {
     };
     canvas.style.cursor = "none";
 
-    const overlay = createOverlay(doc);
+    const overlay = createStatsOverlay(doc);
     const refresh = () => overlay.update(page.stats(), page.transport?.(), page.audioLines?.());
     app.append(layer, overlay.el);
     // Fullscreen, then the key menu, in the toolbar. The menu's own box goes (`display: contents`), so its
@@ -81,7 +81,7 @@ export function inputMounted(env: InputEnv) {
     page.toolbar.add(menu);
     // The menu stays shown while locked (the local OS keeps Ctrl+Alt+Del from every page); the locking is unchanged.
     let kbLocked = false;
-    lockOnFullscreen({ doc, keyboard: env.keyboard }, (l) => void (kbLocked = l));
+    locksOnFullscreen({ doc, keyboard: env.keyboard }, (l) => void (kbLocked = l));
     // A brief hint at the first 3 pointer locks, beside the handle.
     createLockHint(doc, canvas, page.toolbar.el, { set: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id as number) }, () => kbLocked);
 
@@ -147,17 +147,17 @@ export function inputMounted(env: InputEnv) {
     page.onRaw((m) => {
       if (m.length < HEADER_LEN) return;
       const h = decodeHeader(m);
-      if (h.channel === CHANNEL_CLIPBOARD) return clipOff() ? undefined : clip.receive(m);
+      if (h.channel === CHANNEL.clipboard) return clipOff() ? undefined : clip.receive(m);
       if (h.channel !== 0) return;
-      if (h.type === TYPE_CURSOR) {
+      if (h.message_type === MESSAGE_TYPE.cursor) {
         try {
           shape = decodeCursor(m.subarray(HEADER_LEN));
         } catch {
           return; // a bad shape keeps the current one
         }
         redraw();
-      } else if (h.type === TYPE_STATS) {
-        queueMicrotask(refresh); // the Session stores it after the raw tap
+      } else if (h.message_type === MESSAGE_TYPE.stats) {
+        queueMicrotask(refresh); // the Connection stores it after the raw tap
       }
     });
 

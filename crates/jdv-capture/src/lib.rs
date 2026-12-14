@@ -1,4 +1,4 @@
-//! Thin wrappers over the vendored capture organs (X11, DXGI)
+//! Screen and sound capture: X11 (MIT-SHM, XDamage) and PulseAudio on Linux, Desktop Duplication on Windows
 // unsafe is allowed only in the capture, input and platform crates; every unsafe block needs a // SAFETY: comment.
 
 #[cfg(target_os = "linux")]
@@ -11,7 +11,7 @@ pub mod x11;
 
 /// A damaged rectangle in screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rect {
+pub struct DamageRect {
     pub x: u16,
     pub y: u16,
     pub w: u16,
@@ -20,27 +20,27 @@ pub struct Rect {
 
 /// One captured frame: tightly packed BGRA (alpha forced to 255) and the damage since the last frame.
 #[derive(Debug, Clone)]
-pub struct Frame {
+pub struct CapturedFrame {
     pub width: u16,
     pub height: u16,
     pub bgra: Vec<u8>,
     /// Empty when nothing changed; the whole screen on the first frame.
-    pub damage: Vec<Rect>,
+    pub damage: Vec<DamageRect>,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, Rect};
+    use super::{CapturedFrame, DamageRect};
 
     #[test]
     fn frame_builds_through_the_crate_root() {
-        let full = Rect {
+        let full = DamageRect {
             x: 0,
             y: 0,
             w: 2,
             h: 1,
         };
-        let f = Frame {
+        let f = CapturedFrame {
             width: 2,
             height: 1,
             bgra: vec![0, 0, 0, 255, 0, 0, 0, 255],
@@ -56,13 +56,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn x11_re_exports_the_root_types() {
-        let r: crate::x11::Rect = Rect {
+        let r: crate::x11::DamageRect = DamageRect {
             x: 1,
             y: 2,
             w: 3,
             h: 4,
         };
-        let f: crate::x11::Frame = Frame {
+        let f: crate::x11::CapturedFrame = CapturedFrame {
             width: 0,
             height: 0,
             bgra: Vec::new(),

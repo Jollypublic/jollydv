@@ -1,0 +1,11 @@
+# Spelling, checked by `typos` in CI. Vendored code and the golden protocol vectors are left out.
+[files]
+extend-exclude = ["third_party/", "crates/jdv-proto/tests/vectors/"]
+
+[default]
+extend-ignore-words-re = [
+  # the abbreviations docs/NAMING.md allows (R5)
+  "(?i)^(ws|wt|tls|pam|sas|vdd|scm|dxgi|x11|cbor|bgra|id|seq|ack|max|min)$",
+  # real words of the tree: Win32 and SDDL names, flags, test helpers and possessives in test names
+  "(?i)^(aimd|ba|befores|caf|childs|directorys|exced|fo|inpu|mis|pn|signins|wronly)$",
+]

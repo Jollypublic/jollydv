@@ -4,7 +4,7 @@
 //! `win`, releases every COM object, every map and the frame itself on every path, and returns
 //! a failing call's `HRESULT` as it is, with the call, for the recovery table (`recovery::on`).
 
-use super::damage::{Info, Move, RectI32};
+use super::damage::{Info, Move, Win32Rect};
 #[cfg(any(windows, test))]
 use super::{Failure, recovery::*};
 
@@ -17,7 +17,7 @@ pub struct Raw {
     /// The frame info fields `damage` reads. The capture timestamp is the caller's.
     pub info: Info,
     pub moves: Vec<Move>,
-    pub dirty: Vec<RectI32>,
+    pub dirty: Vec<Win32Rect>,
     /// The image's size in pixels, as the acquired surface describes itself.
     pub width: u32,
     pub height: u32,
@@ -29,7 +29,7 @@ pub struct Raw {
 }
 
 /// `h` rows of `w` BGRA pixels, `pitch` bytes apart in `src`, as tightly packed BGRA with alpha
-/// forced to 255, which is how the crate's `Frame` holds an image. It panics when `src` is
+/// forced to 255, which is how the crate's `CapturedFrame` holds an image. It panics when `src` is
 /// shorter than `pitch * (h - 1) + 4 * w` bytes: the last row needs no padding.
 pub fn pack(src: &[u8], pitch: usize, w: usize, h: usize) -> Vec<u8> {
     let row = 4 * w;
@@ -131,7 +131,7 @@ mod win {
         })?;
         let pointer = dup.pointer(info)?;
         let (width, height, bgra) = image(dup, frame.ok_or(NO_IMAGE)?)?;
-        let rect = |r: &RECT| RectI32 {
+        let rect = |r: &RECT| Win32Rect {
             left: r.left,
             top: r.top,
             right: r.right,

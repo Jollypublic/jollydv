@@ -125,24 +125,24 @@ class SelftestClient(unittest.TestCase):
                 self.assertEqual(calls, expected + [["ip", "link", "show", "dev", "missing"]])
                 self.log.unlink()
 
-    def test_step_2_runs_login_and_sound(self):
+    def test_step_2_runs_sign_in_and_audio(self):
         # A browser asks for sound before the server step's audio check, and both results are fatal
-        self.check_run("2", [["--only", "login,sound"]])
+        self.check_run("2", [["--only", "sign-in,audio"]])
 
-    def test_step_2_sound_failure_is_fatal(self):
-        # The client plays sound, so a sound FAIL fails the step
+    def test_step_2_audio_failure_is_fatal(self):
+        # The client plays sound, so an audio FAIL fails the step
         r, calls = self.go("2", FAKE_NODE_RC="1")
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(len([c for c in calls if c[0] == "node"]), 1)
 
     def test_step_2_runs_selftest_only_when_set(self):
         # JDV_SELFTEST_ONLY picks step 2's test; empty reads as unset
-        self.check_run("2", [["--only", "login,sound"]], JDV_SELFTEST_ONLY="")
+        self.check_run("2", [["--only", "sign-in,audio"]], JDV_SELFTEST_ONLY="")
         self.log.unlink()
         self.check_run("2", [["--only", "file-quota"]], JDV_SELFTEST_ONLY="file-quota")
 
     def test_step_4_runs_the_whole_suite(self):
-        # No --skip, sound included
+        # No --skip, audio included
         self.check_run("4", [[]])
         self.log.unlink()
         self.check_run("4", [[]], JDV_SELFTEST_ONLY="file-quota")  # step 2's only
