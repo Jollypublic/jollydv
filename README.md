@@ -4,11 +4,11 @@ JollyDV is a self-hosted remote desktop. You install it on an Ubuntu machine or 
 Server 2025. That machine serves the web client and streams the desktop straight to your browser, with no server in
 the middle.
 
-This is the `v0.2.0` release.
+This is the `v0.3.0` release.
 
 JollyDV is free software under the Apache-2.0 licence. The running server names its own source at `/source`.
 
-## What v0.2.0 does
+## What v0.3.0 does
 
 - Runs on an Ubuntu 24.04 host (amd64) with Xorg and XFCE, each desktop in its own login session.
 - Signs users in with their system accounts.

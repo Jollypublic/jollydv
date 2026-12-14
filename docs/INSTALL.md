@@ -22,8 +22,8 @@ sudo apt update
 sudo apt install ./jollydv_<version>_amd64.deb
 ```
 
-The file's name carries the release's version: this release's is `jollydv_0.2.0_amd64.deb`. The package inside it is
-version `0.2.0`, which is what `dpkg -l jollydv` shows.
+The file's name carries the release's version: this release's is `jollydv_0.3.0_amd64.deb`. The package inside it is
+version `0.3.0`, which is what `dpkg -l jollydv` shows.
 
 0.2.0-beta.2 recommended `firefox`, which on Ubuntu installs a snap. If an install of it stopped with an error from
 `firefox`, run `sudo apt remove firefox`, then install this release as above.
@@ -352,7 +352,7 @@ same addresses and ports.
 ### WebTransport
 
 WebTransport is a second way for the browser to talk to `jdvd`, over UDP instead of TCP. A stalled file transfer or
-a lost packet then holds up less of the desktop. It is off by default, and in v0.2.0 it works on Linux only.
+a lost packet then holds up less of the desktop. It is off by default, and in v0.3.0 it works on Linux only.
 
 Its listener in `jdvd` has had a security review, but the QUIC and HTTP/3 libraries under it have not been reviewed by
 this project, so the `jollydv` package and the release builds are made without it: there `--webtransport on` is refused
@@ -500,8 +500,9 @@ sudo apt install ./jollydv_<version>_amd64.deb
   [Let other machines in](#let-other-machines-in), then restart `jdvd`. The first start after the upgrade makes a new
   self-signed pair, and the start after you set `--listen` makes another, because the names change. So note the
   fingerprint after your last change of `--listen`, not before; browsers warn again for each new pair.
-- **Over an internal development build.** Development builds are versioned `0.2.0~git…`, or a release's version
-  followed by `~git…`. Each sorts below `0.2.0`, so apt upgrades it as it upgrades an earlier release.
+- **Over an internal development build.** Development builds are versioned `0.3.0~git…`, or a release's version
+  followed by `~git…`. Each sorts above `0.2.0` and below `0.3.0`, so apt upgrades it as it upgrades an earlier release,
+  and the `0.3.0` release replaces it.
 
 Remove the package over SSH, **never from inside a JollyDV session**. The removal ends that session, and the removal with
 it.
