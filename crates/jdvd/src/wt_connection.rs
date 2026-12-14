@@ -127,7 +127,7 @@ pub(crate) mod tests {
             self.tx.write_all(&m).await.unwrap();
         }
 
-        /// Skips `clock`: no test here runs long enough to need an answer.
+        /// Skips `clock_sync`: no test here runs long enough to need an answer.
         async fn get(&mut self) -> Option<(u16, Vec<u8>)> {
             loop {
                 let mut h = [0; HEADER_LEN];
@@ -165,9 +165,9 @@ pub(crate) mod tests {
             message_type::AUTH_OK
         );
         let hello = Hello {
-            proto: 1,
+            protocol_version: 2,
             codecs: vec![Codec::Vp9],
-            max_res: [1920, 1080],
+            max_resolution: [1920, 1080],
             transport: vec!["webtransport".into()],
             extensions: Default::default(),
             audio: vec![],
@@ -216,9 +216,9 @@ pub(crate) mod tests {
             Fx { sh, port, client }
         }
 
-        /// alice's token from `POST /login`.
+        /// alice's token from `POST /sign-in`.
         async fn login(&self) -> [u8; 32] {
-            let req = http::Request::post("/login")
+            let req = http::Request::post("/sign-in")
                 .header("host", "localhost")
                 .header("origin", "https://localhost")
                 .header("content-type", "application/json")

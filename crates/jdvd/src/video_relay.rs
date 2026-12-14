@@ -3,7 +3,7 @@
 //! within an open epoch, the monitor, its regions, `region_count` and the epoch's codec, each
 //! failure fatal (§2) and returned for `attach`'s fatal path. A monitor's frames are dropped until
 //! its first keyframe of the epoch; the rest go to the client's `send_video`. A client's
-//! `keyframe_request` becomes the local one (0x7F04), at most one outstanding per monitor.
+//! `keyframe_request` becomes `local_keyframe_request` (0x7F04), at most one outstanding per monitor.
 
 use std::collections::VecDeque;
 
@@ -137,7 +137,7 @@ impl Video {
         Ok(sent)
     }
 
-    /// A client `keyframe_request` body: the local `keyframe_request` to queue for the agent, or
+    /// A client `keyframe_request` body: the `local_keyframe_request` to queue for the agent, or
     /// `None` when it doesn't decode, names a monitor not in `monitors`, or one is outstanding.
     pub fn on_client_request(
         &mut self,
@@ -145,7 +145,7 @@ impl Video {
         monitors: &[ReportedMonitor],
     ) -> Option<Vec<u8>> {
         let r = ClientRequest::decode(body).ok()?;
-        let id = u16::try_from(r.monitor).ok()?;
+        let id = u16::try_from(r.monitor_id).ok()?;
         if !monitors.iter().any(|m| m.id == id) {
             return None;
         }
@@ -191,7 +191,7 @@ impl Video {
         std::mem::take(&mut self.ready)
     }
 
-    /// A local `keyframe_request` for `id`, or `None` if one is outstanding (coalesced).
+    /// A `local_keyframe_request` for `id`, or `None` if one is outstanding (coalesced).
     pub fn request_keyframe(&mut self, id: u16) -> Option<Vec<u8>> {
         if self.outstanding.contains(&id) {
             return None;

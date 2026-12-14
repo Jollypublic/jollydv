@@ -343,13 +343,13 @@ impl<P: Platform> Registry<P> {
         // under `CONSOLE` with uid 0, so each user attaches to the one session and the newest connection
         // supersedes. A key that is not its id gets the unknown-session answer.
         let console = self.platform.console();
-        if console && req.session.as_deref().is_some_and(|id| id != CONSOLE) {
+        if console && req.session_id.as_deref().is_some_and(|id| id != CONSOLE) {
             return Some(Err(SelectError::Forbidden));
         }
         let (user, uid, session) = if console {
             (CONSOLE, 0, &None)
         } else {
-            (user, uid, &req.session)
+            (user, uid, &req.session_id)
         };
         if let Some(id) = session
             && st.sessions.get(id).is_none_or(|e| e.owner != user)
@@ -746,7 +746,7 @@ fn refused<C: Client>(ws: &C, e: SelectError) {
 type Select = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 
 /// Serves a negotiated connection (spec/protocol.md §3 step 4): `session_select` is polled as a branch
-/// of the connection's `select!`, so `clock` probes and the 10 s deadline keep running during a create.
+/// of the connection's `select!`, so `clock_sync` probes and the 10 s deadline keep running during a create.
 /// The registry owns the create, so it completes even if this connection goes away. A refusal gets
 /// `error` then a close; a superseded connection gets `bye superseded` then a close.
 pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Arc<Registry<P>>) {
@@ -772,7 +772,7 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
                     // The lifecycle relays from here.
                     Ok(a) => return crate::lifecycle::attach(ws, n, a, &reg.config).await,
                     Err(e) => {
-                        // As for `bye logout`, the token is revoked.
+                        // As for `bye sign_out`, the token is revoked.
                         if e == SelectError::AccountChanged {
                             crate::lifecycle::revoke(&n.authed, n.peer, "account");
                         }

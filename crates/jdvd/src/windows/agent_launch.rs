@@ -14,7 +14,7 @@
 //! starts a process on Windows, which a source test holds.
 //!
 //! The platform makes the registry a `console` host: every select names the one console session, whoever sends
-//! it, and its agent gets `client_alive` for the client's `clock` echoes. Both are
+//! it, and its agent gets `client_alive` for the client's `clock_sync` echoes. Both are
 //! in `crate::sessions` and `crate::agent_relay`, built on every target, and tested here with fakes.
 
 use std::fmt::Display;

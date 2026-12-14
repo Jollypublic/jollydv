@@ -417,7 +417,7 @@ async fn select(
     let req = SessionSelect {
         role: Role::Owner,
         kind,
-        session,
+        session_id: session,
     };
     let peer = IpAddr::from([192, 0, 2, 1]);
     r.select_as(user, uid(user), peer, &req, revoker).await
@@ -556,7 +556,7 @@ async fn one_client_alive_per_clock_echo() {
             let _ = ch.attach(&mut server, &mut live).await;
         });
         let mut clocks = 0;
-        // Five `clock`s, a second apart, each echoed twice at once: the second echo is within the second.
+        // Five `clock_sync`s, a second apart, each echoed twice at once: the second echo is within the second.
         while clocks < 6 {
             let m = client.recv().await.unwrap().unwrap();
             if m.header.message_type != message_type::CLOCK_SYNC {

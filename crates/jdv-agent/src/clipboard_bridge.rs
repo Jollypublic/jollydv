@@ -17,7 +17,7 @@ use crate::linux::clipboard_owner::Owner;
 /// Largest clipboard text, in bytes (spec/protocol.md §4.1).
 pub const MAX_TEXT: usize = 16 * 1024 * 1024;
 pub const TEXT: &str = "text/plain;charset=utf-8";
-/// Bytes of `data` in one `clip_data` (protocol §4's CDDL).
+/// Bytes of `data` in one `clipboard_data` (protocol §4's CDDL).
 const CHUNK: usize = 32768;
 /// Depth of each channel to and from agent_loop.rs.
 pub(crate) const DEPTH: usize = 64;
@@ -29,7 +29,7 @@ pub(crate) const POLL: Duration = Duration::from_millis(10);
 /// One message for jdvd: its type and body.
 pub type Out = (u16, Vec<u8>);
 
-/// The outcome of a `clip_data` marked `paste` (ADR-004 Amendment 1, local-channel §3.1): `owned`
+/// The outcome of a `clipboard_data` marked `paste` (ADR-004 Amendment 1, local-channel §3.1): `owned`
 /// once the agent owns CLIPBOARD with exactly that transfer's text.
 #[derive(Clone, Copy, Debug)]
 pub struct Pasted {
@@ -51,7 +51,7 @@ pub struct Clip {
     serving: Option<usize>,
     /// The client's live offer: id, declared size, bytes so far.
     remote: Option<(u64, u64, Vec<u8>)>,
-    /// The id of the `clip_data` marked `paste` that the last `on_jdvd` handled.
+    /// The id of the `clipboard_data` marked `paste` that the last `on_jdvd` handled.
     marked: Option<u64>,
     out: VecDeque<Out>,
 }
@@ -166,7 +166,7 @@ impl Clip {
     }
 }
 
-/// A `clip_data` body.
+/// A `clipboard_data` body.
 fn chunk(id: u64, offset: u64, last: bool, data: &[u8]) -> Vec<u8> {
     let data = Bstr(data.to_vec());
     ClipData {
@@ -250,7 +250,7 @@ pub(crate) mod tests {
     pub(crate) fn data(id: u64, offset: u64, last: bool, d: &[u8]) -> Message {
         msg(CLIPBOARD_DATA, chunk(id, offset, last, d))
     }
-    /// A `clip_data` marked `paste` (ADR-004 Amendment 1).
+    /// A `clipboard_data` marked `paste` (ADR-004 Amendment 1).
     pub(crate) fn marked(id: u64, offset: u64, last: bool, d: &[u8]) -> Message {
         let (data, paste) = (Bstr(d.to_vec()), Some(true));
         let d = ClipData {
@@ -266,7 +266,7 @@ pub(crate) mod tests {
         std::iter::from_fn(|| c.next_out()).collect()
     }
 
-    /// A repeated `clip_request` must not queue a second copy from offset 0.
+    /// A repeated `clipboard_request` must not queue a second copy from offset 0.
     #[test]
     fn a_repeated_request_never_restarts_the_transfer() {
         let mut c = Clip::default();

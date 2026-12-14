@@ -1,8 +1,8 @@
 //! The session lifecycle (spec/protocol.md §3 steps 4–5, spec/local-channel.md §3): attach
 //! (`start`, the relay, `pause`), `watch`, which ends a detached session, and the ends of an
-//! attached one (`Registry::close`, an agent failure inside `attach`). `bye logout` and the
+//! attached one (`Registry::close`, an agent failure inside `attach`). `bye sign_out` and the
 //! token's 12 h limit end only the connection, and the session keeps running. The relay runs the
-//! connection's `clock` and sends `stats`.
+//! connection's `clock_sync` and sends `stats`.
 
 use std::net::IpAddr;
 use std::sync::Weak;
@@ -115,7 +115,7 @@ async fn attach_one<C: Client>(
             next.changed().await.ok()?;
         }
     });
-    // The `clock` probes and the 10 s deadline keep running while an older holder lets go.
+    // The `clock_sync` probes and the 10 s deadline keep running while an older holder lets go.
     let mut ch = loop {
         tokio::select! {
             // A dead token first. An ended session's lock may come free with
@@ -130,7 +130,7 @@ async fn attach_one<C: Client>(
                 Some(ch) => break ch,
                 None => return ws.close(CloseReason::Normal),
             },
-            // The wait for an agent may outlast the 10 s, so the `clock` answers are read. `bye logout` signs
+            // The wait for an agent may outlast the 10 s, so the `clock_sync` answers are read. `bye sign_out` signs
             // out as it does before an attach; nothing else has an agent to go to.
             m = ws.recv(), if waiting.load(Relaxed) => match m {
                 Ok(Some(m)) if (m.header.channel, m.header.message_type) == (channel::CONTROL, message_type::CLOCK_SYNC) => {
@@ -221,7 +221,7 @@ async fn attach_one<C: Client>(
         expired(&ws);
     } else if ch.logged_out() {
         // The session keeps running; only this login ends.
-        revoke(&n.authed, n.peer, "logout");
+        revoke(&n.authed, n.peer, "sign_out");
         ws.close(CloseReason::Normal);
     }
 }
@@ -236,7 +236,7 @@ fn left(leaving: &mut Option<Leaving>, why: Event) {
 
 /// Ends this connection as `g` says: `bye superseded`, `bye shutdown` (also for a dropped signal),
 /// after an agent failure `error internal` and then `bye shutdown`, or, for a final end, the token
-/// revoked as for `bye logout` and then `bye ended`.
+/// revoked as for `bye sign_out` and then `bye ended`.
 fn let_go<C: Client>(
     ws: &C,
     authed: &Authed,
@@ -268,7 +268,7 @@ fn dead_or_gone<C: Client>(
     }
 }
 
-/// Revokes `authed`'s token for `why` (`logout` or `ended`) and logs it.
+/// Revokes `authed`'s token for `why` (`sign_out` or `ended`) and logs it.
 pub(crate) fn revoke(authed: &Authed, peer: IpAddr, why: &str) {
     authed.revoke();
     let (from, user) = (

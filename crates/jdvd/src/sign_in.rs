@@ -1,4 +1,4 @@
-//! HTTPS `/login` of spec/protocol.md §3 step 1. The listener
+//! HTTPS `/sign-in` of spec/protocol.md §3 step 1. The listener
 //! must stop reading at the same caps; the router checks them again before the JSON parser runs.
 
 #[cfg(any(unix, test))]
@@ -29,7 +29,7 @@ use crate::trusted_source::Trusted;
 
 const MAX_HEAD: usize = 8 * 1024;
 pub(crate) const MAX_BODY: usize = 4 * 1024;
-/// Every `/login` outcome that reaches the check answers on a multiple of this, from its start.
+/// Every `/sign-in` outcome that reaches the check answers on a multiple of this, from its start.
 pub(crate) const PAD: Duration = Duration::from_millis(300);
 /// PAM's name for an attempt whose name may not sign in: no local account can hold a `:`.
 #[cfg(unix)]
@@ -171,8 +171,8 @@ impl Router {
             error(S::PAYLOAD_TOO_LARGE, "body_too_large")
         } else {
             match (&parts.method, parts.uri.path()) {
-                (&Method::POST, "/login") => self.login(&parts.headers, &body, peer).await,
-                (_, "/login") => with(error(S::METHOD_NOT_ALLOWED, "bad_method"), ALLOW, "POST"),
+                (&Method::POST, "/sign-in") => self.login(&parts.headers, &body, peer).await,
+                (_, "/sign-in") => with(error(S::METHOD_NOT_ALLOWED, "bad_method"), ALLOW, "POST"),
                 _ => error(S::NOT_FOUND, "not_found"),
             }
         };
@@ -199,7 +199,7 @@ impl Router {
         self.pam_login(user, password, peer).await
     }
 
-    /// `/login`'s PAM step, after the request's rules: `user` and `password` as the body held them.
+    /// `/sign-in`'s PAM step, after the request's rules: `user` and `password` as the body held them.
     #[cfg(unix)]
     async fn pam_login(&self, user: String, password: Zeroizing<Vec<u8>>, peer: IpAddr) -> Resp {
         let from = peer.to_canonical();
@@ -388,7 +388,7 @@ pub(crate) fn token_reply(t: &[u8; 32]) -> Resp {
     // The token's copies are zeroized; the body, built in one allocation so that no grown
     // copy is freed unzeroed, is zeroized by server.rs's `Wiped` once hyper lets go of it.
     let token = Zeroizing::new(BASE64URL_NOPAD.encode(&t[..]));
-    let tail = format!("\",\"expires_ms\":{EXPIRES_MS}}}");
+    let tail = format!("\",\"expires_in_ms\":{EXPIRES_MS}}}");
     let head = b"{\"token\":\"";
     let mut body = Vec::with_capacity(head.len() + token.len() + tail.len());
     body.extend_from_slice(head);

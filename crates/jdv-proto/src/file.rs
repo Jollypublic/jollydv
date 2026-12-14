@@ -121,18 +121,20 @@ impl Control for FileCancel {
     }
 }
 
-/// Shortest and longest `retry_s` a `quota` cancel carries, in seconds.
-const RETRY_S: std::ops::RangeInclusive<u64> = 1..=3600;
+/// Shortest and longest `retry_after_s` a `quota` cancel carries, in seconds.
+const RETRY_AFTER_S: std::ops::RangeInclusive<u64> = 1..=3600;
 
-/// The body of a `quota` `file-cancel`: `id`, `reason` `quota` and `retry_s`
-/// clamped to 1..=3600. `FileCancel` itself never carries `retry_s`: its decode ignores a peer's.
-pub fn quota_cancel(id: u64, retry_s: u64) -> Vec<u8> {
+/// The body of a `quota` `file-cancel`: `id`, `reason` `quota` and `retry_after_s`
+/// clamped to 1..=3600. `FileCancel` itself never carries `retry_after_s`: its decode ignores a peer's.
+pub fn quota_cancel(id: u64, retry_after_s: u64) -> Vec<u8> {
     let v = ciborium::Value::Map(vec![
         (ciborium::Value::Text("id".into()), id.into()),
         (ciborium::Value::Text("reason".into()), QUOTA.into()),
         (
-            ciborium::Value::Text("retry_s".into()),
-            retry_s.clamp(*RETRY_S.start(), *RETRY_S.end()).into(),
+            ciborium::Value::Text("retry_after_s".into()),
+            retry_after_s
+                .clamp(*RETRY_AFTER_S.start(), *RETRY_AFTER_S.end())
+                .into(),
         ),
     ]);
     let mut out = Vec::new();

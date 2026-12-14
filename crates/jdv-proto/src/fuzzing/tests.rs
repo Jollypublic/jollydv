@@ -96,16 +96,16 @@ fn control_bodies_reach_every_fixed_point_path() {
     reaches::<SessionSelect>("control_session_select");
     reaches::<ErrorMessage>("control_error");
     reaches::<Bye>("control_bye");
-    reaches::<ClockSync>("control_clock");
+    reaches::<ClockSync>("control_clock_sync");
     reaches::<Layout>("control_layout");
     reaches::<Resize>("control_resize");
     reaches::<Stats>("control_stats");
     reaches::<Cursor>("control_cursor");
     reaches::<KeyframeRequest>("control_keyframe_request");
     reaches::<TileAck>("control_tile_ack");
-    reaches::<ClipOffer>("control_clip_offer");
-    reaches::<ClipRequest>("control_clip_request");
-    reaches::<ClipData>("control_clip_data");
+    reaches::<ClipOffer>("control_clipboard_offer");
+    reaches::<ClipRequest>("control_clipboard_request");
+    reaches::<ClipData>("control_clipboard_data");
     reaches::<FileOffer>("control_file_offer");
     reaches::<FileAccept>("control_file_accept");
     reaches::<FileChunk>("control_file_chunk");
@@ -1092,7 +1092,7 @@ fn local_bodies_reach_every_fixed_point_path() {
     assert!(ClientAlive::decode(&[]).is_ok());
     local_bodies(&[]);
     let ready = Ready {
-        proto: 1,
+        protocol_version: 1,
         codecs: vec![Codec::H264],
         audio: vec![],
     }

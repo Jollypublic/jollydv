@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, HEADER_LEN, decodeHeader, encodeMessage, type Codec } from "./proto.ts";
-import { Connection, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken } from "./connection.ts";
+import { Connection, RELOADED_KEY, TOKEN_KEY, codecList, exposeHook, revokeToken, signIn, savedToken } from "./connection.ts";
 import type { TransportKind, Transport } from "./transport.ts";
 
 const TOKEN = Buffer.alloc(32, 7).toString("base64url");
@@ -25,7 +25,7 @@ class MockWs {
   last() {
     const b = this.sent[this.sent.length - 1];
     const h = decodeHeader(b);
-    return { type: h.type, flags: h.flags, body: decode(b.subarray(HEADER_LEN)) as any };
+    return { type: h.message_type, flags: h.flags, body: decode(b.subarray(HEADER_LEN)) as any };
   }
 }
 
@@ -50,9 +50,9 @@ function setup(codecs: Codec[] = ["vp9", "h264"]) {
 function connect(codecs?: Codec[]) {
   const c = setup(codecs);
   c.ws.onopen!();
-  c.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
-  c.ws.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-  c.ws.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+  c.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
+  c.ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  c.ws.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   return c;
 }
 
@@ -70,9 +70,9 @@ test("console_state is kept, listened to, and a bad one is counted without endin
     ws: () => ws as unknown as WebSocket, onConsoleState: (c) => seen.push(c),
   });
   ws.onopen!();
-  ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-  ws.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-  ws.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+  ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+  ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  ws.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   ws.recv(0xc, { desktop: "secure", capture: "ok", sas: "sent", more: 1 });
   assert.deepEqual(s.consoleState, { desktop: "secure", capture: "ok", sas: "sent" });
   ws.recv(0xc, { desktop: "future", capture: "ok" });
@@ -86,8 +86,8 @@ test("welcome.clipboard is recorded; off only when it is the boolean false", () 
   for (const [v, want] of [[false, false], [true, true], [undefined, true], ["no", true], [0, true]] as const) {
     const { ws, s } = setup();
     ws.onopen!();
-    ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-    ws.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {}, ...(v === undefined ? {} : { clipboard: v }) });
+    ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+    ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {}, ...(v === undefined ? {} : { clipboard: v }) });
     assert.equal(s.clipboard, want, String(v));
   }
 });
@@ -100,22 +100,22 @@ test("the whole sequence: binary auth, hello, session_select, layout, stats, clo
   ws.onopen!();
   const auth = ws.sent[0];
   const h = decodeHeader(auth);
-  assert.deepEqual([h.channel, h.type, h.flags, h.length], [0, 1, 0, 32]);
+  assert.deepEqual([h.channel, h.message_type, h.flags, h.length], [0, 1, 0, 32]);
   assert.deepEqual([...auth.subarray(HEADER_LEN)], Array(32).fill(7));
   assert.equal(s.state, "authenticating");
 
-  ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
+  ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
   assert.equal(s.state, "negotiating");
   const hello = ws.last();
   assert.deepEqual([hello.type, hello.flags], [3, FLAG_CBOR]);
-  assert.deepEqual(hello.body, { proto: 1, codecs: ["vp9", "h264"], max_res: [1920, 1080], transport: ["websocket"], extensions: {} });
+  assert.deepEqual(hello.body, { protocol_version: 2, codecs: ["vp9", "h264"], max_resolution: [1920, 1080], transport: ["websocket"], extensions: {} });
 
-  ws.recv(T.welcome, { proto: 1, codecs: ["vp9", "h264"], default_codec: "vp9", extensions: {} });
+  ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9", "h264"], default_codec: "vp9", extensions: {} });
   assert.equal(s.codec, "vp9");
   assert.equal(s.state, "selecting");
   assert.deepEqual([ws.last().type, ws.last().body], [5, { role: "owner" }]);
 
-  ws.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+  ws.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   assert.equal(s.state, "active");
   ws.recv(T.stats, { fps: 30, codec: "vp9" });
   ws.recv(0x00ee, {}); // an unknown channel-0 type is skipped
@@ -143,6 +143,35 @@ test("bye superseded shows the notice, drops the token and closes", () => {
   assert.equal(store.has(TOKEN_KEY), false);
 });
 
+test("a protocol_version refusal reloads once, a second one shows the error, and a welcome clears the mark", () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  };
+  let reloads = 0;
+  const negotiating = () => {
+    const ws = new MockWs();
+    const s = new Connection({
+      url: "wss://desk.example:8443/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1920, 1080],
+      ws: () => ws as unknown as WebSocket, reload: () => void reloads++,
+    });
+    ws.onopen!();
+    ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+    return { ws, s };
+  };
+  const refusal = { code: "unsupported", detail: "protocol_version" };
+  const first = negotiating();
+  first.ws.recv(T.error, refusal);
+  assert.deepEqual([reloads, first.ws.closed, store.get(RELOADED_KEY)], [1, true, "1"]);
+  const second = negotiating();
+  second.ws.recv(T.error, refusal);
+  assert.deepEqual([reloads, second.s.state, second.s.notice], [1, "error", "error: unsupported (protocol_version)"]);
+  negotiating().ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  assert.equal(store.has(RELOADED_KEY), false);
+});
+
 test("error auth_failed drops the token; another error keeps it; both close", () => {
   const a = setup();
   a.ws.onopen!();
@@ -152,14 +181,14 @@ test("error auth_failed drops the token; another error keeps it; both close", ()
 
   const b = setup(["h264"]);
   b.ws.onopen!();
-  b.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
+  b.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
   b.ws.recv(T.error, { code: "unsupported", detail: "no common codec" });
   assert.deepEqual([b.s.state, b.ws.closed, b.store.has(TOKEN_KEY)], ["error", true, true]);
   assert.match(b.s.notice, /unsupported \(no common codec\)/);
 });
 
-test("bye logout and expired drop the token; malformed input and a plain close end the session", () => {
-  for (const reason of ["logout", "expired", "ended"]) {
+test("bye sign_out and expired drop the token; malformed input and a plain close end the session", () => {
+  for (const reason of ["sign_out", "expired", "ended"]) {
     const c = connect();
     c.ws.recv(T.bye, { reason });
     assert.deepEqual([c.s.state, c.ws.closed, c.store.has(TOKEN_KEY)], ["closed", true, false]);
@@ -188,15 +217,15 @@ test("bye ended is final: token removed, closed with notice", () => {
 const inState: Record<string, () => ReturnType<typeof setup>> = {
   connecting: () => setup(),
   authenticating: () => { const c = setup(); c.ws.onopen!(); return c; },
-  negotiating: () => { const c = inState.authenticating(); c.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 }); return c; },
-  selecting: () => { const c = inState.negotiating(); c.ws.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} }); return c; },
+  negotiating: () => { const c = inState.authenticating(); c.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 }); return c; },
+  selecting: () => { const c = inState.negotiating(); c.ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} }); return c; },
   active: () => connect(),
   superseded: () => { const c = connect(); c.ws.recv(T.bye, { reason: "superseded" }); return c; },
   closed: () => { const c = connect(); c.ws.onclose!(); return c; },
   error: () => { const c = inState.negotiating(); c.ws.recv(T.error, { code: "unsupported" }); return c; },
 };
 
-test("logout sends bye logout on its socket after auth_ok, never before or after the end; the token goes in every state", () => {
+test("logout sends bye sign_out on its socket after auth_ok, never before or after the end; the token goes in every state", () => {
   for (const [state, make] of Object.entries(inState)) {
     const c = make();
     assert.equal(c.s.state, state);
@@ -204,7 +233,7 @@ test("logout sends bye logout on its socket after auth_ok, never before or after
     const authed = ["negotiating", "selecting", "active"].includes(state);
     assert.equal(c.s.logout(), authed, state);
     assert.equal(c.ws.sent.length, sent + (authed ? 1 : 0), state);
-    if (authed) assert.deepEqual([c.ws.last().type, c.ws.last().flags, c.ws.last().body], [T.bye, FLAG_CBOR, { reason: "logout" }]);
+    if (authed) assert.deepEqual([c.ws.last().type, c.ws.last().flags, c.ws.last().body], [T.bye, FLAG_CBOR, { reason: "sign_out" }]);
     assert.deepEqual([c.s.notice, c.ws.closed, c.store.has(TOKEN_KEY)], ["signed out", true, false], state);
   }
 });
@@ -218,15 +247,15 @@ test("logout is true only with nothing buffered and a message within 3000 ms; th
       maxRes: [1, 1], ws: () => { throw new Error("no socket"); }, wire: () => wire, now: () => t,
     });
     wire.onopen!();
-    wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-    wire.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-    wire.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+    wire.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+    wire.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+    wire.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
     assert.equal(s.state, "active");
     t += ago * 1000;
     wire.buffered = buffered;
     const sent = wire.sent.length;
     assert.equal(s.logout(), want, `${buffered} ${ago}`);
-    assert.deepEqual([wire.sent.length, decodeHeader(wire.sent[sent]).type], [sent + 1, T.bye]);
+    assert.deepEqual([wire.sent.length, decodeHeader(wire.sent[sent]).message_type], [sent + 1, T.bye]);
   }
 });
 
@@ -253,22 +282,22 @@ function revoking(t: TestContext) {
   const sent = () => ws.sent.map((b) => {
     const h = decodeHeader(b);
     const body = b.subarray(HEADER_LEN);
-    return [h.channel, h.type, h.flags, h.flags & FLAG_CBOR ? decode(body) : [...body]];
+    return [h.channel, h.message_type, h.flags, h.flags & FLAG_CBOR ? decode(body) : [...body]];
   });
   return { ws, url: () => url, result: async () => (await flush(), result), sent };
 }
 const flush = () => new Promise((r) => setImmediate(r));
 const AUTH = [0, 1, 0, Array(32).fill(7)];
 
-test("revokeToken sends auth on open and bye logout on auth_ok, then closes: true, and no hello", async (t) => {
+test("revokeToken sends auth on open and bye sign_out on auth_ok, then closes: true, and no hello", async (t) => {
   const r = revoking(t);
   assert.equal(r.url(), "wss://desk.example/ws");
   assert.deepEqual(r.sent(), []);
   r.ws.onopen!();
   assert.deepEqual(r.sent(), [AUTH]);
   assert.equal(await r.result(), undefined);
-  r.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-  assert.deepEqual(r.sent(), [AUTH, [0, T.bye, FLAG_CBOR, { reason: "logout" }]]);
+  r.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+  assert.deepEqual(r.sent(), [AUTH, [0, T.bye, FLAG_CBOR, { reason: "sign_out" }]]);
   assert.deepEqual([r.ws.closed, await r.result()], [true, true]);
 });
 
@@ -282,7 +311,7 @@ for (const [why, after] of [
     r.ws.onopen!();
     after(r.ws);
     assert.deepEqual([r.sent(), r.ws.closed, await r.result()], [[AUTH], true, false]);
-    r.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 }); // too late: nothing more is sent
+    r.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 }); // too late: nothing more is sent
     assert.deepEqual(r.sent(), [AUTH]);
   });
 }
@@ -294,7 +323,7 @@ test("revokeToken gives up after 3 s with no auth_ok: false, closed, nothing mor
   assert.deepEqual([r.ws.closed, await r.result()], [false, undefined]);
   t.mock.timers.tick(1);
   assert.deepEqual([r.sent(), r.ws.closed, await r.result()], [[AUTH], true, false]);
-  r.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
+  r.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
   assert.deepEqual(r.sent(), [AUTH]);
 });
 
@@ -329,12 +358,12 @@ test("onRaw sees every message in order, even malformed ones; sendRaw writes the
     ws: () => ws as unknown as WebSocket, onRaw: (m) => raw.push(m),
   });
   ws.onopen!();
-  ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
+  ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
   ws.recv(T.stats, { a: 1 });
   ws.onmessage!({ data: new Uint8Array([1, 2, 3]).buffer }); // malformed: still tapped
   assert.equal(raw.length, 3);
-  assert.equal(decodeHeader(raw[0]).type, T.auth_ok);
-  assert.equal(decodeHeader(raw[1]).type, T.stats);
+  assert.equal(decodeHeader(raw[0]).message_type, T.auth_ok);
+  assert.equal(decodeHeader(raw[1]).message_type, T.stats);
   assert.deepEqual([...raw[2]], [1, 2, 3]);
   const before = ws.sent.length;
   const bytes = new Uint8Array([9, 8, 7, 6]);
@@ -374,9 +403,9 @@ test("hello_names_the_wire", () => {
     const { wire, s } = onTransport(transport);
     assert.equal(s.transport, transport);
     wire.onopen!();
-    wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
+    wire.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
     const hello = wire.sent[1];
-    assert.equal(decodeHeader(hello).type, 3);
+    assert.equal(decodeHeader(hello).message_type, 3);
     assert.deepEqual((decode(hello.subarray(HEADER_LEN)) as any).transport, [transport]);
   }
 });
@@ -385,10 +414,10 @@ test("a_custom_wire_is_used", async () => {
   const { wire, s } = onTransport("webtransport");
   wire.onopen!();
   assert.equal(s.state, "authenticating");
-  assert.deepEqual([decodeHeader(wire.sent[0]).type, wire.sent[0].length - HEADER_LEN], [1, 32]);
-  wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-  wire.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-  wire.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+  assert.deepEqual([decodeHeader(wire.sent[0]).message_type, wire.sent[0].length - HEADER_LEN], [1, 32]);
+  wire.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+  wire.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  wire.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   assert.deepEqual([s.state, s.codec], ["active", "vp9"]);
   wire.buffered = 42;
   assert.equal(s.bufferedAmount, 42);
@@ -402,9 +431,9 @@ test("a_custom_wire_is_used", async () => {
   const r = new FakeTransport("webtransport");
   const p = revokeToken({ url: "wss://x/ws", token: TOKEN, ws: () => { throw new Error("unused"); }, wire: () => r });
   r.onopen!();
-  r.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
+  r.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
   assert.equal(await p, true);
-  assert.deepEqual([r.sent.map((b) => decodeHeader(b).type), r.closed], [[1, T.bye], true]);
+  assert.deepEqual([r.sent.map((b) => decodeHeader(b).message_type), r.closed], [[1, T.bye], true]);
 });
 
 test("?codec= restricts the probe's list and keeps its order", () => {
@@ -413,17 +442,17 @@ test("?codec= restricts the probe's list and keeps its order", () => {
   assert.deepEqual(codecList(["vp9", "h264"], ""), ["vp9", "h264"]);
   const { ws } = setup(codecList(["vp9", "h264"], "?codec=h264"));
   ws.onopen!();
-  ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
+  ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
   assert.deepEqual(ws.last().body.codecs, ["h264"]);
 });
 
-test("login posts JSON to /login and returns the token; a failure throws", async () => {
+test("signIn posts JSON to /sign-in and returns the token; a failure throws", async () => {
   let seen: any;
   const ok = (async (u: string, init: any) => ((seen = [u, init]), { ok: true, json: async () => ({ token: "tok" }) })) as any;
-  assert.equal(await login("u", "p", ok), "tok");
-  assert.equal(seen[0], "/login");
+  assert.equal(await signIn("u", "p", ok), "tok");
+  assert.equal(seen[0], "/sign-in");
   assert.equal(seen[1].method, "POST");
   assert.deepEqual(JSON.parse(seen[1].body), { user: "u", password: "p" });
-  await assert.rejects(login("u", "p", (async () => ({ ok: false, status: 401 })) as any), /sign-in failed/);
-  await assert.rejects(login("u", "p", (async () => ({ ok: false, status: 429 })) as any), /too many/);
+  await assert.rejects(signIn("u", "p", (async () => ({ ok: false, status: 401 })) as any), /sign-in failed/);
+  await assert.rejects(signIn("u", "p", (async () => ({ ok: false, status: 429 })) as any), /too many/);
 });

@@ -133,11 +133,11 @@ async fn send(r: &Router, line: &str, h: &[(&str, &str)], body: &str, from: u16)
     res
 }
 async fn post(r: &Router, h: &[(&str, &str)], body: &str) -> u16 {
-    send(r, "POST /login", h, body, 1).await.status().as_u16()
+    send(r, "POST /sign-in", h, body, 1).await.status().as_u16()
 }
 async fn login(r: &Router, u: &str, p: &str, from: u16) -> Resp {
     let body = format!(r#"{{"user":"{u}","password":"{p}"}}"#);
-    send(r, "POST /login", &H, &body, from).await
+    send(r, "POST /sign-in", &H, &body, from).await
 }
 
 #[cfg(unix)]
@@ -150,7 +150,11 @@ async fn token_in_body_after_padding_then_30_a_minute_per_source() {
         assert!(t.elapsed() >= PAD && !res.headers().contains_key("set-cookie"));
         let body = String::from_utf8(res.into_body()).unwrap();
         let token = body.strip_prefix(r#"{"token":""#).unwrap();
-        assert_eq!(token.find(r#"","expires_ms":1800000}"#), Some(43), "{body}");
+        assert_eq!(
+            token.find(r#"","expires_in_ms":1800000}"#),
+            Some(43),
+            "{body}"
+        );
     }
     let res = login(&r, "alice", "pw", 1).await;
     assert_eq!(res.status(), 429);
@@ -234,7 +238,7 @@ async fn request_rules() {
     assert_eq!((u.as_str(), &p[..]), ("aé😀", "p\"w\\\0😀/\t".as_bytes()));
     // The app page comes from the server's bundle now, not the router.
     assert_eq!(send(&r, "GET /", &[], "", 1).await.status(), S::NOT_FOUND);
-    let res = send(&r, "GET /login", &H, "", 1).await;
+    let res = send(&r, "GET /sign-in", &H, "", 1).await;
     assert_eq!(res.status(), S::METHOD_NOT_ALLOWED);
     assert_eq!(res.headers()[ALLOW], "POST");
     assert_eq!(send(&r, "GET /nope", &H, "", 1).await.status(), 404);
@@ -247,7 +251,7 @@ async fn duplicate_user_key_is_bad_request() {
     let r = router();
     let t = T::now();
     let body = r#"{"user":"alice","user":"alice","password":"pw"}"#;
-    let res = send(&r, "POST /login", &H, body, 1).await;
+    let res = send(&r, "POST /sign-in", &H, body, 1).await;
     assert_eq!(res.status(), S::BAD_REQUEST);
     assert_eq!(res.headers()[CONTENT_TYPE], "application/json");
     assert_eq!(res.into_body(), br#"{"error":"bad_request"}"#);
@@ -731,7 +735,7 @@ async fn a_hostile_name_is_held_in_its_quotes() {
     let r = router();
     crate::log::capture::start();
     let body = r#"{"user":"a\nb\" from=192.0.2.9 \\c","password":"x"}"#;
-    assert_eq!(send(&r, "POST /login", &H, body, 1).await.status(), 401);
+    assert_eq!(send(&r, "POST /sign-in", &H, body, 1).await.status(), 401);
     let lines = crate::log::capture::take();
     let user = r#""a\u{a}b\" from=192.0.2.9 \\c""#;
     let want = format!("WARN jdv::auth: sign-in failed from=2001:db8:0:1::1 user={user}");
@@ -765,7 +769,7 @@ async fn pam_sees_the_canonical_peer_address() {
     let mapped = IpAddr::from([0, 0, 0, 0, 0, 0xffff, 0xc000, 0x0201]);
     for u in ["alice", "nouid"] {
         let body = format!(r#"{{"user":"{u}","password":"pw"}}"#);
-        let mut b = Request::builder().method("POST").uri("/login");
+        let mut b = Request::builder().method("POST").uri("/sign-in");
         for (n, v) in H {
             b = b.header(n, v);
         }
@@ -789,7 +793,7 @@ async fn global_300_failures_then_delayed_never_refused() {
     assert!(t.elapsed() >= Duration::from_secs(2));
 }
 
-// The failure budget's bounds (protocol §3 step 1, "On a Linux host"), by their numbers, through `/login` alone.
+// The failure budget's bounds (protocol §3 step 1, "On a Linux host"), by their numbers, through `/sign-in` alone.
 
 /// The `Retry-After` of a 429, in whole seconds.
 fn retry_after(res: &Resp) -> u64 {

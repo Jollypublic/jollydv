@@ -11,7 +11,7 @@ fn hex(s: &str) -> Vec<u8> {
 }
 
 /// Golden vectors: header (channel, type LE, flags, length LE) plus body, per local type.
-/// The CBOR bodies are start (epoch 1, h264, 20000000, 30), ready (proto 1, one codec),
+/// The CBOR bodies are start (epoch 1, h264, 20000000, 30), ready (protocol_version 1, one codec),
 /// started (epoch 1), layout_report (no monitors), capture_state (`ok`), input_desktop
 /// (`Default`) and lock_result (initiated, 0 ms).
 const GOLDEN: &[(LocalDirection, &str, &str)] = &[
@@ -39,12 +39,12 @@ const GOLDEN: &[(LocalDirection, &str, &str)] = &[
     (JdvdToAgent, "shutdown", "00 03 7f 00 00 00 00 00"),
     (
         JdvdToAgent,
-        "keyframe_request",
+        "local_keyframe_request",
         "00 04 7f 00 02 00 00 00 02 00",
     ),
     (
         JdvdToAgent,
-        "ack",
+        "relayed_frame_ack",
         "00 05 7f 00 18 00 00 00 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00",
     ),
     (
@@ -60,7 +60,7 @@ const GOLDEN: &[(LocalDirection, &str, &str)] = &[
     (
         AgentToJdvd,
         "ready",
-        "00 07 7f 01 15 00 00 00 a2 65 70 72 6f 74 6f 01 66 63 6f 64 65 63 73 81 64 68 32 36 34",
+        "00 07 7f 01 20 00 00 00 a2 70 70 72 6f 74 6f 63 6f 6c 5f 76 65 72 73 69 6f 6e 01 66 63 6f 64 65 63 73 81 64 68 32 36 34",
     ),
     (
         AgentToJdvd,
@@ -203,7 +203,7 @@ fn bodies_match_golden_vectors() {
     assert_eq!(Start::decode(&body("start")), Ok(start));
     assert_eq!(start.encode(), body("start"));
     let ready = Ready {
-        proto: 1,
+        protocol_version: 1,
         codecs: vec![Codec::H264],
         audio: vec![],
     };
@@ -215,13 +215,13 @@ fn bodies_match_golden_vectors() {
     let empty = LayoutReport { monitors: vec![] };
     assert_eq!(empty.encode(), body("layout_report"));
     assert_eq!(LayoutReport::decode(&body("layout_report")), Ok(empty));
-    let a = Ack::decode(&body("ack")).unwrap();
+    let a = Ack::decode(&body("relayed_frame_ack")).unwrap();
     let got = (a.frame_seq, a.client_decoded_us, a.jdvd_recv_us);
     assert_eq!(got, (1, 2, 3));
-    assert_eq!(a.encode().to_vec(), body("ack"));
+    assert_eq!(a.encode().to_vec(), body("relayed_frame_ack"));
     let k = LocalKeyframeRequest { monitor_id: 2 };
     assert_eq!(
-        LocalKeyframeRequest::decode(&body("keyframe_request")),
+        LocalKeyframeRequest::decode(&body("local_keyframe_request")),
         Ok(k)
     );
     let full = Ok(Backpressure::Full);
@@ -321,7 +321,7 @@ fn vector(name: &str) -> Vec<u8> {
 fn ready_audio_vector_and_cuts() {
     let v = vector("local_ready_audio.hex");
     let r = Ready {
-        proto: 1,
+        protocol_version: 1,
         codecs: vec![Codec::H264],
         audio: vec![AudioCodec::Opus],
     };
@@ -763,8 +763,8 @@ fn each_local_constant_is_its_table_row_and_every_row_has_one() {
         (START, 0x7F01, J, "start"),
         (PAUSE, 0x7F02, J, "pause"),
         (SHUTDOWN, 0x7F03, J, "shutdown"),
-        (LOCAL_KEYFRAME_REQUEST, 0x7F04, J, "keyframe_request"),
-        (RELAYED_FRAME_ACK, 0x7F05, J, "ack"),
+        (LOCAL_KEYFRAME_REQUEST, 0x7F04, J, "local_keyframe_request"),
+        (RELAYED_FRAME_ACK, 0x7F05, J, "relayed_frame_ack"),
         (TILE_DROPPED, 0x7F06, J, "tile_dropped"),
         (READY, 0x7F07, A, "ready"),
         (STARTED, 0x7F08, A, "started"),
@@ -792,5 +792,12 @@ fn each_local_constant_is_its_table_row_and_every_row_has_one() {
         }
     }
     assert_eq!(PROTOCOL_VERSION, 1);
-    assert_eq!(crate::PROTOCOL_VERSION, 1);
+    assert_eq!(crate::PROTOCOL_VERSION, 2);
+    // No two types share a name: across the registry and both tables, a name has one number.
+    let client = crate::registry::TYPES.iter().map(|t| (t.name, t.id));
+    let local = table(J).iter().chain(table(A)).map(|t| (t.name, t.id));
+    let mut numbers = std::collections::BTreeMap::new();
+    for (name, id) in client.chain(local) {
+        assert_eq!(*numbers.entry(name).or_insert(id), id, "{name}");
+    }
 }

@@ -365,7 +365,7 @@ fn the_agent_walk_checks_every_directory_and_symlink_target() {
 #[test]
 fn values_land_in_the_configs() {
     let args = "--agent-path /a --xkb-layout de --max-bitrate-bps 5 --max-fps 15 \
-        --idle-timeout 60 --tls-cert c --tls-key k --openh264-path /o --web-dir /w --allow-root";
+        --idle-timeout-s 60 --tls-cert c --tls-key k --openh264-path /o --web-dir /w --allow-root";
     let o = parse(args.split_whitespace().map(String::from))
         .unwrap()
         .unwrap();
@@ -581,7 +581,7 @@ fn bad_values_are_refused_with_a_message() {
     for bad in [
         &["--max-fps", "fast"][..],
         &["--max-bitrate-bps", "1e6"],
-        &["--idle-timeout", "-1"],
+        &["--idle-timeout-s", "-1"],
         &["--max-fps"],
         &["--xkb-layout", "-option"],
         &["--tls-cert", "c"],
@@ -950,6 +950,16 @@ fn help_lists_webtransport() {
     let line = "\n  --webtransport on|off   a second transport over UDP on the same port number \
         (default: off; on: Linux only,\n                          and only in a build with WebTransport)\n";
     assert!(help().contains(line), "{}", help());
+}
+
+/// The idle timeout's old flag is unknown, with no alias: only `--idle-timeout-s` sets it.
+#[test]
+fn the_old_idle_timeout_flag_is_unknown() {
+    let e = p(&["--idle-timeout", "60"]).err(); // retired-name-kept: the old flag, refused
+    let want = "unknown flag --idle-timeout (see --help)"; // retired-name-kept: its refusal
+    assert_eq!(e.as_deref(), Some(want));
+    let o = p(&["--idle-timeout-s", "60"]).unwrap().unwrap();
+    assert_eq!(o.cfg.lifecycle.idle_timeout, Some(Duration::from_secs(60)));
 }
 
 /// A default (release) build has no no-sign-in mode: no `--no-sign-in` line, and the flag is unknown.

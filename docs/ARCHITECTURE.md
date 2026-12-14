@@ -75,7 +75,7 @@ per monitor, so a slow client makes the agent lower its rate or skip to a keyfra
 
 ## Connection sequence and channels
 
-1. **Sign-in.** The page posts the user name and password once, over HTTPS, to `/login`. jdvd checks them with PAM
+1. **Sign-in.** The page posts the user name and password once, over HTTPS, to `/sign-in`. jdvd checks them with PAM
    and returns an opaque random token. It stores only a hash of the token. The token is never put in a URL or a
    cookie. Sign-in is rate-limited.
 2. **Authentication.** The page opens one WebSocket. The first and only message accepted before authentication is
@@ -92,7 +92,7 @@ described in CDDL. Video, tiles and input use fixed binary layouts.
 
 | ID | Channel | Carries |
 |---|---|---|
-| 0 | `control` | sign-in, negotiation, layout, resize, clock, stats, errors, `bye`, acks |
+| 0 | `control` | sign-in, negotiation, layout, resize, `clock_sync`, stats, errors, `bye`, acks |
 | 1 | `video` | encoded frames, server to client |
 | 2 | `tiles` | lossless tiles, server to client |
 | 3 | `input` | keys, pointer, wheel and touch, client to server |
@@ -131,11 +131,11 @@ WebSocket when WebTransport is unavailable.
 
 ## Reconnect
 
-A session outlives its connections, so a dropped link or a closed tab never loses work. The server sends a `clock`
+A session outlives its connections, so a dropped link or a closed tab never loses work. The server sends a `clock_sync`
 message every second. If the page hears nothing for about 3 seconds, it shows a reconnecting overlay and retries
 with backoff (from half a second, doubling, up to 5 seconds), with the token it already holds. It repeats the
 authentication, negotiation and session steps, and the same desktop comes back. Video resumes at the next
-keyframe. "Sign out" (`bye logout`) revokes the token and detaches, and the desktop keeps running.
+keyframe. "Sign out" (`bye sign_out`) revokes the token and detaches, and the desktop keeps running.
 
 ## Crate map
 

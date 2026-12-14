@@ -4,17 +4,19 @@
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, decodeConsoleState, encodeMessage, parseMessage, type Codec, type ConsoleState } from "./proto.ts";
 import { createWebSocketTransport, type TransportKind, type Transport } from "./transport.ts";
-import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
+import { CHANNEL, MESSAGE_TYPE, PROTOCOL_VERSION } from "./protocol_constants.ts";
 
 export const TOKEN_KEY = "jdv.token";
+/** Set once the page has reloaded for jdvd's `protocol_version` refusal: a second refusal shows the error. */
+export const RELOADED_KEY = "jdv.protocol_version_reloaded";
 
 export type State = "connecting" | "authenticating" | "negotiating" | "selecting" | "active" | "superseded" | "closed" | "error";
 type Body = { [k: string]: Value };
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** POSTs the credentials to /login (protocol §3 step 1) and returns the base64url token. Throws on any failure. */
-export async function login(user: string, password: string, f: typeof fetch = fetch): Promise<string> {
-  const r = await f("/login", {
+/** POSTs the credentials to /sign-in (protocol §3 step 1) and returns the base64url token. Throws on any failure. */
+export async function signIn(user: string, password: string, f: typeof fetch = fetch): Promise<string> {
+  const r = await f("/sign-in", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ user, password }),
   });
   const body = r.ok ? ((await r.json()) as { token?: unknown }) : undefined;
@@ -89,6 +91,8 @@ export interface Options {
   onRaw?: (msg: Uint8Array) => void;
   /** Called with each valid `console_state`. */
   onConsoleState?: (s: ConsoleState) => void;
+  /** Reloads the page, once, when jdvd refuses this page's protocol version: the reload fetches jdvd's own page. */
+  reload?: () => void;
 }
 
 export class Connection {
@@ -110,7 +114,7 @@ export class Connection {
   private wire: Transport;
   private o: Options;
   private now: () => number;
-  /** When the last message of any type arrived (µs on `now`'s clock); jdvd sends `clock` once a second. */
+  /** When the last message of any type arrived (µs on `now`'s clock); jdvd sends `clock_sync` once a second. */
   private lastMsg = 0;
 
   constructor(o: Options) {
@@ -151,7 +155,7 @@ export class Connection {
     this.wire.close();
   }
 
-  /** Signs out (protocol §3 step 5): on a socket that has had `auth_ok`, `bye logout` so jdvd
+  /** Signs out (protocol §3 step 5): on a socket that has had `auth_ok`, `bye sign_out` so jdvd
    *  revokes the token; the stored token goes in every state, so the reconnect loop stops. Returns whether a
    *  `bye` was sent and is likely to arrive (nothing buffered before it, a message within 3 s): if
    *  not, the caller revokes with `revokeToken`. */
@@ -162,7 +166,7 @@ export class Connection {
     if (authed) {
       try {
         const safe = !(this.wire.buffered > 0) && this.now() - this.lastMsg <= 3_000_000;
-        this.send(MESSAGE_TYPE.bye, { reason: "logout" });
+        this.send(MESSAGE_TYPE.bye, { reason: "sign_out" });
         sent = safe;
       } catch { /* the caller revokes on a socket of its own */ }
       this.state = "closed";
@@ -201,18 +205,21 @@ export class Connection {
       case "auth_ok": {
         this.state = "negotiating";
         const res = this.o.maxRes ?? [screen.width * devicePixelRatio, screen.height * devicePixelRatio];
-        const max_res = res.map(Math.round);
-        const hello: Body = { proto: 1, codecs: this.o.codecs, max_res, transport: [this.transport], extensions: {} };
+        const max_resolution = res.map(Math.round);
+        const hello: Body = {
+          protocol_version: PROTOCOL_VERSION, codecs: this.o.codecs, max_resolution, transport: [this.transport], extensions: {},
+        };
         if (this.o.audio?.length) hello.audio = [...this.o.audio];
         this.send(MESSAGE_TYPE.hello, hello);
         break;
       }
       case "welcome":
+        this.o.storage.removeItem(RELOADED_KEY);
         this.codec = m.default_codec as Codec;
         if (typeof m.audio === "string") this.audio = m.audio;
         this.clipboard = m.clipboard !== false;
         this.state = "selecting";
-        // No `session` key: the user's own virtual session (protocol §3 step 4).
+        // No `session_id` key: the user's own virtual session (protocol §3 step 4).
         this.send(MESSAGE_TYPE.session_select, { role: "owner" });
         break;
       case "layout":
@@ -230,11 +237,16 @@ export class Connection {
       case "stats":
         this.stats = m;
         break;
-      case "clock":
+      case "clock_sync":
         // Echo seq and t1_us, adding receipt and send times (protocol §4.2).
         this.send(MESSAGE_TYPE.clock_sync, { seq: m.seq, t1_us: m.t1_us, t2_us: t2, t3_us: now() });
         break;
       case "error":
+        if (m.code === "unsupported" && m.detail === "protocol_version" && this.o.reload && !this.o.storage.getItem(RELOADED_KEY)) {
+          this.o.storage.setItem(RELOADED_KEY, "1");
+          this.fail("reloading for the server's version");
+          return this.o.reload();
+        }
         if (m.code === "auth_failed") this.o.storage.removeItem(TOKEN_KEY);
         this.fail(`error: ${String(m.code)}${typeof m.detail === "string" ? ` (${m.detail})` : ""}`);
         break;
@@ -244,7 +256,7 @@ export class Connection {
           this.state = "superseded";
           this.notice = "superseded: this session was opened in another browser";
         } else {
-          if (m.reason === "logout" || m.reason === "expired" || m.reason === "ended") this.o.storage.removeItem(TOKEN_KEY);
+          if (m.reason === "sign_out" || m.reason === "expired" || m.reason === "ended") this.o.storage.removeItem(TOKEN_KEY);
           this.state = "closed";
           this.notice = `disconnected: ${String(m.reason)}`;
         }
@@ -254,7 +266,7 @@ export class Connection {
   }
 }
 
-/** Revokes `token` on a connection of its own: `auth` on open, `bye logout` on `auth_ok`, then
+/** Revokes `token` on a connection of its own: `auth` on open, `bye sign_out` on `auth_ok`, then
  *  closes; never `hello`. True once the `bye` is sent; false on any other reply, a close before `auth_ok` or
  *  after `timeoutMs`. Never rejects. */
 export function revokeToken(o: {
@@ -284,7 +296,7 @@ export function revokeToken(o: {
         name = parseMessage(msg).info?.name;
       } catch { /* malformed: give up */ }
       if (name !== "auth_ok" || done) return finish(false);
-      ws.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.bye, encode({ reason: "logout" }), FLAG_CBOR));
+      ws.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.bye, encode({ reason: "sign_out" }), FLAG_CBOR));
       finish(true);
     };
   });

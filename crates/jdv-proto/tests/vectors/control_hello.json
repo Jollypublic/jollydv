@@ -1,5 +1,5 @@
 {
-  "cbor_b64": "pWVwcm90bwFmY29kZWNzgmRoMjY0Y3ZwOWdtYXhfcmVzghkHgBkEOGl0cmFuc3BvcnSBYndzamV4dGVuc2lvbnOhaWNsaXBib2FyZAE=",
+  "cbor_b64": "pXBwcm90b2NvbF92ZXJzaW9uAmZjb2RlY3OCZGgyNjRjdnA5bm1heF9yZXNvbHV0aW9ughkHgBkEOGl0cmFuc3BvcnSBYndzamV4dGVuc2lvbnOhaWNsaXBib2FyZAE=",
   "value": {
     "codecs": [
       "h264",
@@ -8,11 +8,11 @@
     "extensions": {
       "clipboard": 1
     },
-    "max_res": [
+    "max_resolution": [
       1920,
       1080
     ],
-    "proto": 1,
+    "protocol_version": 2,
     "transport": [
       "ws"
     ]

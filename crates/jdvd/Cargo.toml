@@ -44,7 +44,7 @@ zeroize = "1"
 
 # Unix only: a Windows build has no Linux platform.
 [target.'cfg(unix)'.dependencies]
-jdv-platform-linux = { path = "../jdv-platform-linux" } # PAM for /login
+jdv-platform-linux = { path = "../jdv-platform-linux" } # PAM for /sign-in
 rustix = { version = "1", default-features = false, features = ["std", "process", "time", "event", "system"] }
 
 [target.'cfg(windows)'.dependencies]

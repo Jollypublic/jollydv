@@ -56,7 +56,7 @@ struct Entry {
     open: usize,
     /// When the idle window started: issue time, then the close of the last connection.
     idle_since: Instant,
-    /// `bye logout` happened; kept only while connections are still open.
+    /// `bye sign_out` happened; kept only while connections are still open.
     revoked: bool,
     /// Set to `true` by `revoke`; each connection on the token holds a receiver.
     dead: watch::Sender<bool>,
@@ -246,7 +246,7 @@ impl Tokens {
         self.revoke_hash(&hash(token));
     }
 
-    /// `bye logout` (or a final end's `Revoker`): the token with hash `h` stops
+    /// `bye sign_out` (or a final end's `Revoker`): the token with hash `h` stops
     /// working at once, and its connections are told; they still count until they close.
     pub(crate) fn revoke_hash(&mut self, h: &Hash) {
         for e in &mut self.0 {

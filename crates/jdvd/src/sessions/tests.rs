@@ -96,7 +96,7 @@ impl Platform for Arc<Fake> {
             peer.write_all(&agent_msg(
                 READY,
                 &Ready {
-                    proto: 1,
+                    protocol_version: 1,
                     codecs,
                     audio: vec![],
                 }
@@ -135,7 +135,7 @@ fn req(role: Role, kind: Option<SessionKind>, session: Option<&str>) -> SessionS
     SessionSelect {
         role,
         kind,
-        session: session.map(str::to_owned),
+        session_id: session.map(str::to_owned),
     }
 }
 
@@ -578,7 +578,7 @@ pub(crate) mod serving {
         Header::decode(b).unwrap().message_type
     }
 
-    /// Answers a `clock` frame.
+    /// Answers a `clock_sync` frame.
     async fn answer(c: &mut Client, b: &[u8]) {
         let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
@@ -587,7 +587,7 @@ pub(crate) mod serving {
             .await;
     }
 
-    /// Next message but `clock` and an attach's `layout` as (type, body); `None` at the end.
+    /// Next message but `clock_sync` and an attach's `layout` as (type, body); `None` at the end.
     pub(crate) async fn next_answering(c: &mut Client) -> Option<(u16, Vec<u8>)> {
         loop {
             match c.next().await? {
@@ -623,7 +623,7 @@ pub(crate) mod serving {
         start_after(reg, codec, tokens, 0).await
     }
 
-    /// `start_on`, sending `strays` unsolicited `clock`s between `auth_ok` and `hello`.
+    /// `start_on`, sending `strays` unsolicited `clock_sync`s between `auth_ok` and `hello`.
     #[cfg(unix)]
     async fn start_after(
         reg: Reg,
@@ -678,9 +678,9 @@ pub(crate) mod serving {
         );
         send_n(&mut client, &stray_clock(), strays).await;
         let hello = Hello {
-            proto: 1,
+            protocol_version: 2,
             codecs: vec![codec],
-            max_res: [1920, 1080],
+            max_resolution: [1920, 1080],
             transport: vec!["websocket-binary-frames".into()],
             extensions: Default::default(),
             audio: vec![],
@@ -714,7 +714,7 @@ pub(crate) mod serving {
 
     // One control-rate window (`ControlRate`) for the whole connection.
 
-    /// A decodable `clock` echoing no probe sent: ignored, but a control message.
+    /// A decodable `clock_sync` echoing no probe sent: ignored, but a control message.
     fn stray_clock() -> Message {
         let ck = ClockSync {
             seq: 1 << 40,
@@ -975,7 +975,7 @@ pub(crate) mod serving {
         matches!(open, crate::tokens::Open::Opened(..))
     }
 
-    /// `bye logout` after `welcome` revokes the token and closes
+    /// `bye sign_out` after `welcome` revokes the token and closes
     /// with no reply; a second connection on the token gets `bye expired`.
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
@@ -986,12 +986,12 @@ pub(crate) mod serving {
         let (tok, (h, mut c)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
         let (h2, mut c2) = start_again(r, Codec::Vp9, tokens.clone(), tok).await;
         crate::log::capture::start();
-        c.send(bye("logout")).await.unwrap();
+        c.send(bye("sign_out")).await.unwrap();
         let next = tokio::time::timeout(Duration::from_secs(5), next_answering(&mut c));
         assert_eq!(next.await.expect("the close"), None, "no reply");
         h.await.unwrap();
         // The revoke's audit line, through lifecycle's one helper.
-        let why = r#"token revoked from=192.0.2.1 why=logout user="alice""#;
+        let why = r#"token revoked from=192.0.2.1 why=sign_out user="alice""#;
         assert_eq!(lt::audit(&tok), [format!("INFO jdv::auth: {why}")]);
         let told = tokio::time::timeout(Duration::from_secs(5), lt::bye_reason(&mut c2)).await;
         assert_eq!(told.expect("a bye"), "expired");
@@ -1001,7 +1001,7 @@ pub(crate) mod serving {
         assert_eq!(fake.calls.load(SeqCst), 0);
     }
 
-    /// `bye logout` while the select waits on the create: the
+    /// `bye sign_out` while the select waits on the create: the
     /// token is revoked at once, and the registry still finishes and registers the create.
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
@@ -1012,7 +1012,7 @@ pub(crate) mod serving {
         let (tok, (h, mut c)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
         c.send(select("owner")).await.unwrap();
         started(&fake).await;
-        c.send(bye("logout")).await.unwrap();
+        c.send(bye("sign_out")).await.unwrap();
         // The blocking create stops the paused clock, so the wait is bounded by hand; the
         // gate opens before any assert, or a failure would wait on the create for ever.
         let closed = tokio::select! {
@@ -1104,7 +1104,7 @@ pub(crate) mod serving {
         lt::started(&mut agent).await;
     }
 
-    /// A connection left after `welcome`, answering every `clock`,
+    /// A connection left after `welcome`, answering every `clock_sync`,
     /// gets `bye expired` at the token's 12 h limit.
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
@@ -1329,9 +1329,9 @@ pub(crate) mod serving {
                 message_type::AUTH_OK
             );
             let hello = Hello {
-                proto: 1,
+                protocol_version: 2,
                 codecs: vec![Codec::Vp9],
-                max_res: [1920, 1080],
+                max_resolution: [1920, 1080],
                 transport: vec!["websocket-binary-frames".into()],
                 extensions: Default::default(),
                 audio: vec![],

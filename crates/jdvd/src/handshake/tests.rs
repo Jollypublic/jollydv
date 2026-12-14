@@ -36,9 +36,9 @@ fn hello(codecs: &[Codec]) -> Message {
 
 fn hello_audio(codecs: &[Codec], audio: &[AudioCodec]) -> Message {
     let body = Hello {
-        proto: 1,
+        protocol_version: 2,
         codecs: codecs.to_vec(),
-        max_res: [1920, 1080],
+        max_resolution: [1920, 1080],
         transport: vec!["websocket-binary-frames".into()],
         extensions: BTreeMap::new(),
         audio: audio.to_vec(),
@@ -75,7 +75,7 @@ async fn start(cap: Capability) -> (JoinHandle<Outcome>, Client) {
     (h, c)
 }
 
-/// Revokes the connection's token in the store, as another connection's `bye logout` does.
+/// Revokes the connection's token in the store, as another connection's `bye sign_out` does.
 type Revoke = Box<dyn FnOnce()>;
 
 /// `start`, and what revokes its token.
@@ -296,7 +296,7 @@ async fn welcome_carries_codecs_default_and_no_extensions() {
         .await
         .unwrap();
     let w = welcome(&mut c).await;
-    assert_eq!((w.proto, w.default_codec), (1, Codec::Vp9));
+    assert_eq!((w.protocol_version, w.default_codec), (2, Codec::Vp9));
     assert_eq!(w.codecs, [Codec::Vp9, Codec::H264]);
     assert!(w.extensions.is_empty());
     assert_eq!(h.await.unwrap().unwrap().1.codec, Codec::Vp9);
@@ -310,7 +310,7 @@ async fn welcome_has_no_clipboard_key_by_default_and_false_with_the_switch_off()
         c.send(hello(&[Codec::Vp9])).await.unwrap();
         let w = welcome(&mut c).await;
         assert_eq!(w.clipboard, (!clip).then_some(false));
-        assert_eq!((w.proto, w.default_codec), (1, Codec::Vp9));
+        assert_eq!((w.protocol_version, w.default_codec), (2, Codec::Vp9));
         assert_eq!(w.codecs, [Codec::Vp9]);
         assert!(w.extensions.is_empty());
         h.await.unwrap().unwrap();
@@ -337,6 +337,39 @@ async fn nothing_encodable_gets_unsupported() {
     refused(no_vp9, hello(&[Codec::Vp9]), ErrorCode::Unsupported).await;
 }
 
+/// A `hello` of another version is refused before its codecs are read: `unsupported` with `detail`
+/// `protocol_version`, then the close. One of this version is welcomed.
+#[tokio::test(start_paused = true)]
+async fn another_protocol_version_gets_unsupported_with_its_detail() {
+    for protocol_version in [1, 3] {
+        let body = Hello {
+            protocol_version,
+            codecs: vec![Codec::Vp9],
+            max_resolution: [1920, 1080],
+            transport: vec!["websocket-binary-frames".into()],
+            extensions: BTreeMap::new(),
+            audio: vec![],
+        };
+        let (h, mut c) = start(cap(true)).await;
+        c.send(msg(message_type::HELLO, &body.encode()))
+            .await
+            .unwrap();
+        let (ty, body) = next_frame(&mut c).await.expect("an error before the close");
+        let e = ErrorMessage::decode(&body).unwrap();
+        let want = (ErrorCode::Unsupported, Some("protocol_version"));
+        assert_eq!(
+            (ty, (e.code, e.detail.as_deref())),
+            (message_type::ERROR, want)
+        );
+        assert_eq!(close_code(&mut c).await, CloseReason::Normal.code());
+        assert!(h.await.unwrap().is_none());
+    }
+    let (h, mut c) = start(cap(true)).await;
+    c.send(hello(&[Codec::Vp9])).await.unwrap();
+    assert_eq!(welcome(&mut c).await.protocol_version, PROTOCOL_VERSION);
+    h.await.unwrap().unwrap();
+}
+
 /// A host without VP9 (a Windows host) skips a client's first choice of VP9 for its next one.
 #[tokio::test(start_paused = true)]
 async fn a_host_without_vp9_picks_the_clients_next_codec() {
@@ -350,23 +383,30 @@ async fn a_host_without_vp9_picks_the_clients_next_codec() {
 
 #[tokio::test(start_paused = true)]
 async fn session_select_and_wrong_typed_hello_get_bad_message() {
-    // A complete `hello` whose only fault is `proto` as a text string: `1` becomes `"x"`.
+    // A complete `hello` whose only fault is `protocol_version` as a text string: `2` becomes `"x"`.
     let good = Hello {
-        proto: 1,
+        protocol_version: 2,
         codecs: vec![Codec::Vp9],
-        max_res: [1920, 1080],
+        max_resolution: [1920, 1080],
         transport: vec!["websocket-binary-frames".into()],
         extensions: BTreeMap::new(),
         audio: vec![],
     }
     .encode();
-    let (from, to) = (&b"\x65proto\x01"[..], &b"\x65proto\x61x"[..]);
+    let (from, to) = (
+        &b"\x70protocol_version\x02"[..],
+        &b"\x70protocol_version\x61x"[..],
+    );
     let at = good.windows(from.len()).position(|w| w == from).unwrap();
     let typed = [&good[..at], to, &good[at + from.len()..]].concat();
     assert!(Hello::decode(&good).is_ok() && Hello::decode(&typed).is_err());
     assert!(typed.len() > 64, "must need auth_done");
-    // {"proto": "x", "pad": <80 bytes>}: a wrong-typed key, and over 64 bytes.
-    let wrong = [&b"\xa2\x65proto\x61x\x63pad\x78\x50"[..], &[b'a'; 80]].concat();
+    // {"protocol_version": "x", "pad": <80 bytes>}: a wrong-typed key, and over 64 bytes.
+    let wrong = [
+        &b"\xa2\x70protocol_version\x61x\x63pad\x78\x50"[..],
+        &[b'a'; 80],
+    ]
+    .concat();
     let select = b"\xa1\x64role\x65owner"; // session_select {"role": "owner"}
     for (ty, body) in [
         (message_type::SESSION_SELECT, &select[..]),
@@ -426,7 +466,7 @@ async fn welcomed_after(m: Message, n: usize) {
     h.await.unwrap().unwrap();
 }
 
-/// A decodable `clock` echoing no probe sent: ignored, but a control message.
+/// A decodable `clock_sync` echoing no probe sent: ignored, but a control message.
 fn stray_clock() -> Message {
     let ck = ClockSync {
         seq: 1 << 40,
@@ -503,13 +543,13 @@ fn bye(reason: &str) -> Message {
     msg(message_type::BYE, &body.encode())
 }
 
-/// `bye logout` after `auth_ok` revokes the token and closes, with
+/// `bye sign_out` after `auth_ok` revokes the token and closes, with
 /// no reply; any other `bye`, or one that doesn't decode, is `bad_message`.
 #[tokio::test(start_paused = true)]
 async fn bye_logout_after_auth_ok_revokes_and_closes_without_a_reply() {
     let tokens = Arc::new(Mutex::new(Tokens::default()));
     let (h, mut c, tok) = start_in(cap(true), tokens.clone()).await;
-    c.send(bye("logout")).await.unwrap();
+    c.send(bye("sign_out")).await.unwrap();
     // `close_code` panics on anything but a clock or the close: no `error`, no `bye`.
     assert_eq!(close_code(&mut c).await, CloseReason::Normal.code());
     assert!(h.await.unwrap().is_none());

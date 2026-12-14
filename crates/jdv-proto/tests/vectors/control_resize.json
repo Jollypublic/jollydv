@@ -1,8 +1,8 @@
 {
-  "cbor_b64": "o2dtb25pdG9yAWF3GQUAYWgZAtA=",
+  "cbor_b64": "o2ptb25pdG9yX2lkAWF3GQUAYWgZAtA=",
   "value": {
     "h": 720,
-    "monitor": 1,
+    "monitor_id": 1,
     "w": 1280
   }
 }

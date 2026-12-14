@@ -88,6 +88,24 @@ fn extract(text: &str) -> Vec<(usize, Vec<String>)> {
     found
 }
 
+/// The part of `doc` whose commands must parse today. A released version's section of the changelog (its heading
+/// carries a date) records that release's commands, so the changelog is read only up to the first of them.
+fn current<'a>(doc: &str, text: &'a str) -> &'a str {
+    let released = |l: &str| {
+        l.starts_with("## v")
+            && l.split_once(" (")
+                .is_some_and(|(_, d)| d.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if doc == "CHANGELOG.md" && released(line) {
+            return &text[..at];
+        }
+        at += line.len();
+    }
+    text
+}
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -123,6 +141,20 @@ fn extraction_on_fixtures() {
 }
 
 #[test]
+fn a_released_changelog_section_is_history() {
+    let text = "# Changelog\n\n## v0.3.0\n\n`jdv status`\n\n## v0.2.1 (unreleased)\n\n`jdv session list`\n\n\
+                ## v0.2.0 (7 Dec 2026)\n\n`jdv gone`\n";
+    let words = |doc| -> Vec<String> {
+        let found = extract(current(doc, text));
+        found.iter().map(|(_, w)| w.join(" ")).collect()
+    };
+    // a heading without a date is still read; the first one with a date ends it
+    assert_eq!(words("CHANGELOG.md"), ["jdv status", "jdv session list"]);
+    let all = ["jdv status", "jdv session list", "jdv gone"];
+    assert_eq!(words("docs/INSTALL.md"), all);
+}
+
+#[test]
 fn docs_commands_parse() {
     let root = repo_root();
     let dir = std::env::temp_dir().join(format!("jdv-docs-commands-{}", std::process::id()));
@@ -133,7 +165,7 @@ fn docs_commands_parse() {
         let Ok(text) = std::fs::read_to_string(root.join(doc)) else {
             continue;
         };
-        for (line, words) in extract(&text) {
+        for (line, words) in extract(current(doc, &text)) {
             let out = Command::new(env!("CARGO_BIN_EXE_jdv"))
                 .args(&words[1..])
                 .env("JDV_CONTROL_SOCKET", &socket)

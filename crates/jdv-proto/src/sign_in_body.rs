@@ -1,4 +1,4 @@
-//! The HTTPS `/login` body of spec/protocol.md §3 step 1, moved verbatim from
+//! The HTTPS `/sign-in` body of spec/protocol.md §3 step 1, moved verbatim from
 //! jdvd's `login.rs` so that a fuzz target can reach it.
 
 use zeroize::Zeroizing;

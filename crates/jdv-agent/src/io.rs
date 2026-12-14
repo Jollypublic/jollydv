@@ -172,13 +172,13 @@ mod tests {
         ("backpressure", "00 00 7f 00 01 00 00 00 01"),
         ("pause", "00 02 7f 00 00 00 00 00"),
         ("shutdown", "00 03 7f 00 00 00 00 00"),
-        ("keyframe_request", "00 04 7f 00 02 00 00 00 02 00"),
-        ("ack", ACK),
+        ("local_keyframe_request", "00 04 7f 00 02 00 00 00 02 00"),
+        ("relayed_frame_ack", ACK),
         ("tile_dropped", TILE_DROPPED),
         ("start", START),
     ];
-    const READY: &str = "00 07 7f 01 15 00 00 00 a2 65 70 72 6f 74 6f 01 66 63 6f 64 65 63 73 \
-        81 64 68 32 36 34";
+    const READY: &str = "00 07 7f 01 20 00 00 00 a2 70 70 72 6f 74 6f 63 6f 6c 5f 76 65 72 73 69 6f 6e 01 \
+        66 63 6f 64 65 63 73 81 64 68 32 36 34";
     const STARTED: &str = "00 08 7f 01 08 00 00 00 a1 65 65 70 6f 63 68 01";
     const LAYOUT_REPORT: &str = "00 10 7f 01 0b 00 00 00 a1 68 6d 6f 6e 69 74 6f 72 73 80";
 
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn writes_each_agent_type_as_its_vector() {
         let ready = Ready {
-            proto: 1,
+            protocol_version: 1,
             codecs: vec![Codec::H264],
             audio: vec![],
         };
@@ -261,7 +261,7 @@ mod tests {
         let mut b = hex(ACK);
         b.extend([1, 2, 3]); // partial header
         let (rx, h) = spawn_reader(Cursor::new(b));
-        assert_eq!(rx.recv().unwrap().ty.name, "ack");
+        assert_eq!(rx.recv().unwrap().ty.name, "relayed_frame_ack");
         assert!(rx.recv().is_err());
         assert!(matches!(h.join().unwrap(), Err(IoError::PartialHeader)));
 

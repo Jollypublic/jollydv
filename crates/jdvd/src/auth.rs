@@ -43,7 +43,7 @@ impl Drop for Authed {
 }
 
 impl Authed {
-    /// `bye logout`: the token stops working at once.
+    /// `bye sign_out`: the token stops working at once.
     pub fn revoke(&self) {
         lock(&self.tokens).revoke_hash(&self.hash);
     }
@@ -95,7 +95,7 @@ impl Revoker {
         Self { tokens, hash }
     }
 
-    /// The token stops working at once, as for `bye logout`.
+    /// The token stops working at once, as for `bye sign_out`.
     pub fn revoke(&self) {
         lock(&self.tokens).revoke_hash(&self.hash);
     }
@@ -206,7 +206,7 @@ pub async fn authenticate<C: Client>(
     let body = AuthOk {
         user,
         role: Role::Owner,
-        expires_ms: EXPIRES_MS,
+        expires_in_ms: EXPIRES_MS,
     }
     .encode();
     if ws.send(control(message_type::AUTH_OK, &body)).is_err() {
@@ -368,7 +368,7 @@ mod tests {
             AuthOk {
                 user: "alice".into(),
                 role: Role::Owner,
-                expires_ms: EXPIRES_MS
+                expires_in_ms: EXPIRES_MS
             }
         );
     }

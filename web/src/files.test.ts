@@ -26,7 +26,7 @@ test("encoded messages match the jdv-proto golden vectors", () => {
     assert.equal(body(msg), vec(n).b64, n);
     const h = decodeHeader(msg);
     assert.equal(h.channel, 5);
-    assert.equal(h.type, type);
+    assert.equal(h.message_type, type);
     assert.equal(h.flags, 1);
     assert.equal(h.length, msg.length - HEADER_LEN);
     validateHeader(h, "c2s"); // channel, direction and CBOR flag agree with the registry
@@ -120,7 +120,7 @@ const rig = () => {
   const saved: { blob: Blob; name: string }[] = [];
   const parts: number[] = [];
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     save: (blob, name) => saved.push({ blob, name }),
     blob: (p) => { const b = new Blob(p); parts.push(b.size); return b; },
   });
@@ -260,7 +260,7 @@ const rig2 = () => {
   let now = 1000;
   const sent: { type: number; body: Record<string, unknown> }[] = [];
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     now: () => now,
   });
   const offer = (id: number, size: number) => files.receive(msg(MESSAGE_TYPE.file_offer, { id, name: `f${id}`, size }));
@@ -326,7 +326,7 @@ const urig = () => {
   const deferred: (() => void)[] = [];
   const sock = { bufferedAmount: 0 };
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     buffered: () => sock.bufferedAmount,
     defer: (fn) => deferred.push(fn),
   });
@@ -471,7 +471,7 @@ const urig2 = () => {
   let now = 1000;
   const sent: { type: number; body: Record<string, unknown> }[] = [];
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     now: () => now,
   });
   const transfer = (id: number) => files.state().transfers.find((t) => t.id === id);
@@ -506,7 +506,7 @@ const frig = () => {
   let now = 1000;
   const sent: { type: number; body: Record<string, unknown> }[] = [];
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     now: () => now,
   });
   const transfer = (id: number) => files.state().transfers.find((t) => t.id === id);
@@ -587,25 +587,25 @@ test("reset() fails the upload in flight as connection lost and keeps the rest q
   assert.equal(r.sent.length, 1); // no cancel on a dead connection
 });
 
-test("a quota cancel keeps an integer retry_s in 1..3600 on an upload and on a download", () => {
+test("a quota cancel keeps an integer retry_after_s in 1..3600 on an upload and on a download", () => {
   const r = urig();
   r.files.upload([fake("a", bytes(10))]);
-  r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 1, reason: "quota", retry_s: 754 }));
-  assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason, r.transfer(1)?.retry_s], ["failed", "quota", 754]);
+  r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 1, reason: "quota", retry_after_s: 754 }));
+  assert.deepEqual([r.transfer(1)?.state, r.transfer(1)?.reason, r.transfer(1)?.retry_after_s], ["failed", "quota", 754]);
   const d = rig2();
   d.offer(2, 10);
   d.files.download(2);
-  d.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 2, reason: "quota", retry_s: 754 }));
-  assert.deepEqual([d.transfer(2)?.reason, d.transfer(2)?.retry_s], ["quota", 754]);
+  d.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 2, reason: "quota", retry_after_s: 754 }));
+  assert.deepEqual([d.transfer(2)?.reason, d.transfer(2)?.retry_after_s], ["quota", 754]);
 });
 
-test("retry_s out of range, not an integer, a string, or on another reason is dropped", () => {
+test("retry_after_s out of range, not an integer, a string, or on another reason is dropped", () => {
   const cases: [string, unknown][] = [["quota", 0], ["quota", 3601], ["quota", 1.5], ["quota", "9"], ["cancelled", 754]];
   for (const [reason, v] of cases) {
     const r = urig();
     r.files.upload([fake("a", bytes(10))]);
-    r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 1, reason, retry_s: v as number }));
-    assert.equal(r.transfer(1)?.retry_s, undefined, `${reason} ${String(v)}`);
+    r.files.receive(msg(MESSAGE_TYPE.file_cancel, { id: 1, reason, retry_after_s: v as number }));
+    assert.equal(r.transfer(1)?.retry_after_s, undefined, `${reason} ${String(v)}`);
   }
 });
 

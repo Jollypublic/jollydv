@@ -43,7 +43,7 @@ const fn e(id: u16, name: &'static str, channel: u8, cbor: bool, limit: u32) -> 
     }
 }
 
-/// The local channel's version, that the agent's `ready` carries in `proto` (§3). jdvd refuses an agent whose
+/// The local channel's version, that the agent's `ready` carries in `protocol_version` (§3). jdvd refuses an agent whose
 /// version differs.
 pub const PROTOCOL_VERSION: u64 = 1;
 
@@ -75,8 +75,8 @@ pub const JDVD_TO_AGENT: &[LocalType] = &[
     e(0x7F01, "start", 0, true, START_LIMIT),
     e(0x7F02, "pause", 0, false, LOCAL_LIMIT),
     e(0x7F03, "shutdown", 0, false, LOCAL_LIMIT),
-    e(0x7F04, "keyframe_request", 0, false, LOCAL_LIMIT),
-    e(0x7F05, "ack", 0, false, LOCAL_LIMIT),
+    e(0x7F04, "local_keyframe_request", 0, false, LOCAL_LIMIT),
+    e(0x7F05, "relayed_frame_ack", 0, false, LOCAL_LIMIT),
     e(0x7F06, "tile_dropped", 0, false, LOCAL_LIMIT),
     // Windows host only (§1.2). 0x7F09 stays unassigned.
     e(0x7F0A, "client_alive", 0, false, LOCAL_LIMIT),
@@ -90,9 +90,9 @@ pub const JDVD_TO_AGENT: &[LocalType] = &[
     e(0x0303, "wheel", 3, false, 64),
     e(0x0304, "touch", 3, false, 64),
     e(0x0007, "resize", 0, true, 4096),
-    e(0x0400, "clip_offer", 4, true, BULK),
-    e(0x0401, "clip_request", 4, true, BULK),
-    e(0x0402, "clip_data", 4, true, BULK),
+    e(0x0400, "clipboard_offer", 4, true, BULK),
+    e(0x0401, "clipboard_request", 4, true, BULK),
+    e(0x0402, "clipboard_data", 4, true, BULK),
     e(0x0500, "file_offer", 5, true, BULK),
     e(0x0501, "file_accept", 5, true, BULK),
     e(0x0502, "file_chunk", 5, true, BULK),
@@ -116,9 +116,9 @@ pub const AGENT_TO_JDVD: &[LocalType] = &[
     e(0x0100, "video_frame", 1, false, 8 << 20),
     e(0x0200, "tile", 2, false, 1 << 20),
     e(0x000B, "cursor", 0, true, 16384 + 256),
-    e(0x0400, "clip_offer", 4, true, BULK),
-    e(0x0401, "clip_request", 4, true, BULK),
-    e(0x0402, "clip_data", 4, true, BULK),
+    e(0x0400, "clipboard_offer", 4, true, BULK),
+    e(0x0401, "clipboard_request", 4, true, BULK),
+    e(0x0402, "clipboard_data", 4, true, BULK),
     e(0x0500, "file_offer", 5, true, BULK),
     e(0x0501, "file_accept", 5, true, BULK),
     e(0x0502, "file_chunk", 5, true, BULK),
@@ -531,7 +531,7 @@ impl CaptureState {
 /// `ready` (agent → jdvd): the protocol version and the codecs the agent can really encode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
-    pub proto: u64,
+    pub protocol_version: u64,
     pub codecs: Vec<Codec>,
     /// Audio codecs the agent can encode; absent reads as empty, empty is not written.
     pub audio: Vec<AudioCodec>,
@@ -540,7 +540,8 @@ pub struct Ready {
 impl Ready {
     pub fn encode(&self) -> Vec<u8> {
         let codecs = self.codecs.iter().map(|c| t(c.name())).collect();
-        let mut m = vec![("proto", V::U(self.proto)), ("codecs", V::A(codecs))];
+        let version = ("protocol_version", V::U(self.protocol_version));
+        let mut m = vec![version, ("codecs", V::A(codecs))];
         if !self.audio.is_empty() {
             let a = self.audio.iter().map(|_| t("opus")).collect();
             m.push(("audio", V::A(a)));
@@ -550,7 +551,7 @@ impl Ready {
 
     pub fn decode(body: &[u8]) -> Result<Ready, ClosedMapError> {
         let mut f = Fields::parse(body)?;
-        let proto = field!(f, "proto", U);
+        let protocol_version = field!(f, "protocol_version", U);
         let codecs = field!(f, "codecs", A).into_iter().map(codec);
         let codecs = codecs.collect::<Result<_, _>>()?;
         let audio = match f.take("audio") {
@@ -559,7 +560,7 @@ impl Ready {
             Ok(_) => return Err(ClosedMapError::Shape),
         };
         Ok(Ready {
-            proto,
+            protocol_version,
             codecs,
             audio,
         })
@@ -638,7 +639,7 @@ impl LayoutReport {
     }
 }
 
-/// `ack` (jdvd → agent): a client `frame_ack` relayed with jdvd's receipt time. Little endian.
+/// `relayed_frame_ack` (jdvd → agent): a client `frame_ack` relayed with jdvd's receipt time. Little endian.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ack {
     pub frame_seq: u64,

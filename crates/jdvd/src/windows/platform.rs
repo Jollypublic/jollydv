@@ -37,7 +37,7 @@ impl SignInBackend {
         Self(Signin::system())
     }
 
-    /// The Windows sign-in `/login` runs.
+    /// The Windows sign-in `/sign-in` runs.
     pub fn signin(&self) -> &Signin {
         &self.0
     }

@@ -25,7 +25,7 @@ pub trait Injector {
     fn unsent(&self) -> u64 {
         0
     }
-    /// A `client_alive` or a relayed `ack` reached the agent.
+    /// A `client_alive` or a `relayed_frame_ack` reached the agent.
     fn client_alive(&mut self) {}
     /// When [`Injector::repeat`] is next due, in CLOCK_MONOTONIC µs as the loop's clock reads
     /// it; `None` while no key repeats.

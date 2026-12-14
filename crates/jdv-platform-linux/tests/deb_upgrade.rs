@@ -327,17 +327,17 @@ fn sign_in_checks_the_answer_it_is_told_to_expect() {
     };
     assert_eq!(check("", "200", r#"{"token":"t"}"#), "0:\n");
     assert_eq!(check("401", "401", r#"{"error":"auth_failed"}"#), "0:\n");
-    let why = "POST /login returned 200, not 401";
+    let why = "POST /sign-in returned 200, not 401";
     assert_eq!(
         check("401", "200", r#"{"token":"t"}"#),
         format!("1:{why}\n")
     );
-    let why = "POST /login returned 401, not 200";
+    let why = "POST /sign-in returned 401, not 200";
     assert_eq!(
         check("", "401", r#"{"error":"auth_failed"}"#),
         format!("1:{why}\n")
     );
-    let why = "POST /login's 401 isn't auth_failed";
+    let why = "POST /sign-in's 401 isn't auth_failed";
     assert_eq!(
         check("401", "401", r#"{"error":"internal"}"#),
         format!("1:{why}\n")

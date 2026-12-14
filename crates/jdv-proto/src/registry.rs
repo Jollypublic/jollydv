@@ -61,7 +61,7 @@ pub const TYPES: &[TypeInfo] = &[
     t(0x0005, "session_select", 0, C2S, true),
     t(0x0006, "layout", 0, S2C, true),
     t(0x0007, "resize", 0, C2S, true),
-    t(0x0008, "clock", 0, Both, true),
+    t(0x0008, "clock_sync", 0, Both, true),
     t(0x0009, "stats", 0, Both, true),
     t(0x000B, "cursor", 0, S2C, true),
     t(0x000C, "console_state", 0, S2C, true),
@@ -77,9 +77,9 @@ pub const TYPES: &[TypeInfo] = &[
     t(0x0302, "pointer_button", 3, C2S, false),
     t(0x0303, "wheel", 3, C2S, false),
     t(0x0304, "touch", 3, C2S, false),
-    t(0x0400, "clip_offer", 4, Both, true),
-    t(0x0401, "clip_request", 4, Both, true),
-    t(0x0402, "clip_data", 4, Both, true),
+    t(0x0400, "clipboard_offer", 4, Both, true),
+    t(0x0401, "clipboard_request", 4, Both, true),
+    t(0x0402, "clipboard_data", 4, Both, true),
     t(0x0500, "file_offer", 5, Both, true),
     t(0x0501, "file_accept", 5, Both, true),
     t(0x0502, "file_chunk", 5, Both, true),
@@ -88,10 +88,6 @@ pub const TYPES: &[TypeInfo] = &[
     t(0x0600, "audio", 7, S2C, false),
     t(0x0601, "audio_request", 0, C2S, true),
 ];
-
-/// Ids once assigned (`token_renew`, `codec_switch`) and now reserved: never sent, skipped
-/// when received.
-pub const RESERVED_TYPES: &[u16] = &[0x000A, 0x0103];
 
 /// The local-channel type range (spec/local-channel.md): refused when a client sends it.
 pub const LOCAL_TYPES: std::ops::RangeInclusive<u16> = 0x7F00..=0x7FFF;

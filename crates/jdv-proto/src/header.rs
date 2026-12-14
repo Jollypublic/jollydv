@@ -122,7 +122,7 @@ pub fn encode_message(channel: u8, message_type: u16, flags: u8, body: &[u8]) ->
 mod tests {
     use super::*;
     use crate::registry::TypeDir::{Both, ClientToServer as C2S, ServerToClient as S2C};
-    use crate::registry::{RESERVED_TYPES, is_core_channel};
+    use crate::registry::is_core_channel;
 
     fn vector(s: &str) -> Vec<u8> {
         s.split_whitespace()
@@ -360,9 +360,10 @@ mod tests {
     #[test]
     fn registry_changes() {
         use Direction::*;
-        for id in RESERVED_TYPES {
-            assert!(type_info(*id).is_none());
-            assert_eq!(hdr(0, *id, 1, 1).validate(ClientToServer, None), Ok(None));
+        // the ids that `token_renew` and `codec_switch` once had are unknown types now: skipped
+        for id in [0x000A, 0x0103] {
+            assert!(type_info(id).is_none());
+            assert_eq!(hdr(0, id, 1, 1).validate(ClientToServer, None), Ok(None));
         }
         let c = type_info(0x000B).unwrap();
         assert_eq!((c.name, c.channel, c.dir, c.cbor), ("cursor", 0, S2C, true));

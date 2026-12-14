@@ -85,7 +85,7 @@ pub trait Host: Send + Sync + 'static {
     fn served(&self) -> io::Result<Launched>;
     /// A copy of the staged account; `None` without `--selftest-account` or without a password.
     fn staged(&self) -> Option<Staged>;
-    /// `/login`'s sign-in step for `user` with `password`, without the failure budget: `Ok` when it admits.
+    /// `/sign-in`'s sign-in step for `user` with `password`, without the failure budget: `Ok` when it admits.
     fn signin(&self, user: &str, password: Zeroizing<Vec<u8>>) -> Result<(), Why>;
     /// Whether `--selftest-signout` allows `session-signout` to sign the console's user out.
     fn signout_allowed(&self) -> bool;
@@ -660,7 +660,7 @@ fn staged(host: &dyn Host) -> Result<Staged, String> {
 }
 
 /// `signin`: the staged administrator is admitted, and a wrong password and an unknown name get the same reply,
-/// `auth_failed`, which `/login` gives every refusal. The wrong password is the staged one with a letter added: one
+/// `auth_failed`, which `/sign-in` gives every refusal. The wrong password is the staged one with a letter added: one
 /// failed logon on the account's lockout count. The unknown name is `jdvnone` and 8 random hex digits.
 fn signin(host: &dyn Host, _: Duration, _: &Kills) -> Checked {
     let Staged { name, password } = staged(host)?;
@@ -1356,7 +1356,7 @@ fn orphan(host: &dyn Host, unit: Duration, _: &Kills) -> Checked {
 }
 
 /// The real host: the service control manager, the console query, the service's launch of the agent at this path,
-/// and `/login`'s sign-in with the staged account, which [`main`] zeroes before it exits.
+/// and `/sign-in`'s sign-in with the staged account, which [`main`] zeroes before it exits.
 #[cfg(windows)]
 pub struct Win32Host {
     agent: std::path::PathBuf,

@@ -15,7 +15,7 @@
 //! client's `layout` (protocol §4) at every attach and after each change, at most 10 changes a
 //! second, behind the barrier of §2 (`barrier`).
 //!
-//! It runs the connection's `clock` probes, its 10 s deadline and `stats` during an attach.
+//! It runs the connection's `clock_sync` probes, its 10 s deadline and `stats` during an attach.
 //!
 //! It relays the clipboard both ways through `clipboard`, its state reset at each attach.
 //!
@@ -80,7 +80,7 @@ const IGNORED_WINDOW: Duration = Duration::from_secs(1);
 pub(crate) const QUEUE_LIMIT: usize = 1 << 20;
 /// A queue full for this long is an agent failure (§2).
 pub(crate) const QUEUE_STALL: Duration = Duration::from_secs(10);
-/// `clip_offer`, `clip_request` and `clip_data`, on the clipboard channel (protocol §2).
+/// `clipboard_offer`, `clipboard_request` and `clipboard_data`, on the clipboard channel (protocol §2).
 const CLIP: [u16; 3] = [
     message_type::CLIPBOARD_OFFER,
     message_type::CLIPBOARD_REQUEST,
@@ -108,7 +108,7 @@ pub enum ChannelError {
     Io(std::io::ErrorKind),
     /// `ready` and `layout_report` did not both arrive in time.
     Timeout,
-    /// `ready.proto` differs from jdvd's.
+    /// `ready.protocol_version` differs from jdvd's.
     ProtoMismatch { agent: u64, jdvd: u64 },
     /// A message other than the one startup expects, or a second `ready`.
     Unexpected(&'static str),
@@ -122,7 +122,7 @@ pub enum ChannelError {
     Tile(&'static str),
     /// A `layout_report` failed a §3 check: geometry out of range.
     Geometry,
-    /// A `clip_offer` from the agent with an odd id (§2, Fatal).
+    /// A `clipboard_offer` from the agent with an odd id (§2, Fatal).
     Clipboard,
     /// A `clip_*` body from the agent that does not decode (§2, Fatal).
     ClipboardBody,
@@ -361,7 +361,7 @@ pub struct AgentChannel {
     /// The attached client's ignored acks: when their window opened and how many.
     ignored: (Instant, u32),
     tasks: [JoinHandle<()>; 2],
-    /// Whether the last `attach` ended on the client's `bye logout`.
+    /// Whether the last `attach` ended on the client's `bye sign_out`.
     logout: bool,
     /// The attached client's clipboard offers and rate windows.
     clip: Clipboard,
@@ -405,7 +405,7 @@ pub struct AgentChannel {
 }
 
 impl AgentChannel {
-    /// Whether the last `attach` ended because the client sent `bye logout`.
+    /// Whether the last `attach` ended because the client sent `bye sign_out`.
     pub fn logged_out(&self) -> bool {
         self.logout
     }
@@ -521,7 +521,7 @@ impl AgentChannel {
         self
     }
 
-    /// `on`: a Windows host, whose agent gets `client_alive` for the attached client's `clock` echoes.
+    /// `on`: a Windows host, whose agent gets `client_alive` for the attached client's `clock_sync` echoes.
     pub fn with_client_alive(mut self, on: bool) -> AgentChannel {
         self.alive = on.then(AlivePacer::default);
         self
@@ -584,7 +584,7 @@ impl AgentChannel {
         }
     }
 
-    /// A counted `clock` echo from the attached client: on a Windows host, `client_alive` at most once a second,
+    /// A counted `clock_sync` echo from the attached client: on a Windows host, `client_alive` at most once a second,
     /// and none once the session's agent is ended (its kill hook taken).
     async fn on_clock_echo(&mut self) {
         let runs = self.runs();
@@ -619,14 +619,14 @@ impl AgentChannel {
             return Err(ChannelError::Unexpected(m.ty.name));
         }
         let ready = Ready::decode(&m.body).map_err(bad)?;
-        if ready.proto != local_channel::PROTOCOL_VERSION {
+        if ready.protocol_version != local_channel::PROTOCOL_VERSION {
             eprintln!(
-                "jdvd: agent ready.proto {} differs from jdvd's {}",
-                ready.proto,
+                "jdvd: agent ready.protocol_version {} differs from jdvd's {}",
+                ready.protocol_version,
                 local_channel::PROTOCOL_VERSION
             );
             return Err(ChannelError::ProtoMismatch {
-                agent: ready.proto,
+                agent: ready.protocol_version,
                 jdvd: local_channel::PROTOCOL_VERSION,
             });
         }
@@ -802,7 +802,7 @@ impl AgentChannel {
     /// except after an agent EOF (`Closed`), whose reply lifecycle.rs gives once the platform has
     /// said how the session ended. While the queue to the agent is full
     /// the client is not read, and 10 s of it is fatal.
-    /// `live` is the connection's: its `clock`s go out and the client's answers feed it;
+    /// `live` is the connection's: its `clock_sync`s go out and the client's answers feed it;
     /// 10 s unanswered closes the connection, a malformed answer gets `error bad_message` first.
     /// `rate` is the connection's too, its control and skipped-message caps counted from
     /// `auth_ok`: going over either is `error bad_message` and a close.
@@ -1039,7 +1039,7 @@ impl AgentChannel {
                                     }
                                 }
                                 message_type::BYE
-                                    if Bye::decode(&m.body).is_ok_and(|b| b.reason == "logout") =>
+                                    if Bye::decode(&m.body).is_ok_and(|b| b.reason == "sign_out") =>
                                 {
                                     self.logout = true;
                                     return Ok(());
@@ -1078,7 +1078,7 @@ impl AgentChannel {
             codec,
         });
         let layout = Layout {
-            session: self.session.clone(),
+            session_id: self.session.clone(),
             kind: SessionKind::Virtual,
             monitors: monitors.collect(),
         };
@@ -1093,7 +1093,7 @@ impl AgentChannel {
 
     /// The barrier of §2 when the latest layout differs from the one `written` to the client:
     /// each monitor whose geometry changed or that left has its unsent media discarded, each
-    /// changed or new one gets a `keyframe_request` (coalesced, within an open epoch), then the
+    /// changed or new one gets a `local_keyframe_request` (coalesced, within an open epoch), then the
     /// new `layout` is written. The transport keeps later media behind it. Over the rate, nothing
     /// is done and the time the window opens is returned. A change to `x`, `y` or `scale` alone
     /// counts too, which costs a keyframe but never sends media against a stale layout. At
@@ -1564,7 +1564,7 @@ impl AgentChannel {
         }
     }
 
-    /// The client's `frame_ack` as the local `ack`, `jdvd_recv_us` read now: once per frame sent
+    /// The client's `frame_ack` as the local `relayed_frame_ack`, `jdvd_recv_us` read now: once per frame sent
     /// in this epoch, within the last 256 sent. Any other is dropped silently, and false.
     async fn on_client_frame_ack(&mut self, body: &[u8]) -> bool {
         let Ok(a) = FrameAck::decode(body) else {

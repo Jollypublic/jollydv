@@ -194,7 +194,7 @@ for c in check_no_sound_server check_nothing_removed; do $c before after; echo "
     }
 }
 
-/// What `check_session` meets, as `name:body` fakes: no sound server unless `$SOUND` names one, a `/login` that
+/// What `check_session` meets, as `name:body` fakes: no sound server unless `$SOUND` names one, a `/sign-in` that
 /// answers 200 with a token, a client that fails with `$ATTACH` if set, and a jdvd that has `jdvcheck`'s session
 /// until it is closed.
 const SESSION_FAKES: &str = r#"id:
@@ -306,7 +306,7 @@ fn the_listen_check_exposes_only_with_the_operators_word_and_restores_the_defaul
 }
 
 /// What `check_trusted_source` meets, as `name:body` fakes: a jdvd that follows the defaults file `./jdvd` and
-/// answers each `/login` 200, or 429 past 30 since its start unless the file names a trusted source; `$BAD` makes it
+/// answers each `/sign-in` 200, or 429 past 30 since its start unless the file names a trusted source; `$BAD` makes it
 /// count a trusted source too, `$OPEN` never refuse.
 const TRUSTED_FAKES: &str = r#"id:
 useradd:
@@ -354,7 +354,7 @@ fn the_trusted_source_check_counts_forty_sign_ins_each_way_and_restores_the_defa
 }
 
 /// What the sign-in checks meet, as `name:body` fakes: accounts and `usermod -aG jdv-users`, which adds a name to
-/// `./members`, and a jdvd whose `/login` signs a member in, refuses anyone else with 401 `auth_failed`, or every
+/// `./members`, and a jdvd whose `/sign-in` signs a member in, refuses anyone else with 401 `auth_failed`, or every
 /// name with `$OPEN` set, and answers 429 with `Retry-After: $WAIT` (default 3600) once a name has `$LIMIT`
 /// (default 10) failures.
 const LOGIN_FAKES: &str = r#"id:

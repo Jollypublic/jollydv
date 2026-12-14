@@ -126,7 +126,7 @@ impl Quota {
     /// more counted, `b` being `bytes` capped at the limit's bytes. The entries
     /// that must leave are the oldest ones, for the count and for the bytes; the newest of them leaves
     /// at its time plus [`QUOTA_WINDOW`].
-    pub fn retry_s(&mut self, now: Instant, bytes: u64) -> u64 {
+    pub fn retry_after_s(&mut self, now: Instant, bytes: u64) -> u64 {
         self.retire(now);
         let b = bytes.min(self.limits.bytes());
         // For the count: held − limit + 1 of the oldest, when full.
@@ -295,28 +295,31 @@ mod tests {
     }
 
     #[test]
-    fn retry_s_waits_for_the_oldest_to_leave() {
+    fn retry_after_s_waits_for_the_oldest_to_leave() {
         let t0 = Instant::now();
         let mut q = Quota::default();
         for _ in 0..QUOTA_TRANSFERS {
             assert!(q.take(t0, 1));
         }
-        assert_eq!(q.retry_s(at(t0, 600), 0), 3000);
-        assert_eq!(q.retry_s(t0 + Duration::from_millis(599_500), 0), 3001);
+        assert_eq!(q.retry_after_s(at(t0, 600), 0), 3000);
+        assert_eq!(
+            q.retry_after_s(t0 + Duration::from_millis(599_500), 0),
+            3001
+        );
         assert_eq!(q.held(), 1000);
     }
 
     #[test]
-    fn retry_s_waits_for_room_for_the_bytes() {
+    fn retry_after_s_waits_for_room_for_the_bytes() {
         let t0 = Instant::now();
         let mut q = Quota::default();
         assert!(q.take(t0, 4 * GIB));
         assert!(q.take(at(t0, 10), 4 * GIB));
         assert!(q.take(at(t0, 20), 8 * GIB));
         let now = at(t0, 100);
-        assert_eq!(q.retry_s(now, GIB), 3500);
-        assert_eq!(q.retry_s(now, 5 * GIB), 3510);
-        assert_eq!(q.retry_s(now, u64::MAX), 3520);
+        assert_eq!(q.retry_after_s(now, GIB), 3500);
+        assert_eq!(q.retry_after_s(now, 5 * GIB), 3510);
+        assert_eq!(q.retry_after_s(now, u64::MAX), 3520);
         assert_eq!((q.held(), q.bytes()), (3, QUOTA_BYTES));
         // Each answer is the least wait: one second less and the take still fails.
         assert!(!q.take(at(t0, 3619), 16 * GIB));
@@ -324,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_s_full_and_short_of_bytes_is_the_later() {
+    fn retry_after_s_full_and_short_of_bytes_is_the_later() {
         let t0 = Instant::now();
         let mut q = Quota::new(QuotaLimits::new(3, 2).unwrap());
         assert!(q.take(t0, 0));
@@ -332,20 +335,20 @@ mod tests {
         assert!(q.take(at(t0, 20), GIB));
         let now = at(t0, 100);
         assert!(q.full(now));
-        assert_eq!(q.retry_s(now, 0), 3500);
-        assert_eq!(q.retry_s(now, GIB), 3510);
-        assert_eq!(q.retry_s(now, 2 * GIB), 3520);
+        assert_eq!(q.retry_after_s(now, 0), 3500);
+        assert_eq!(q.retry_after_s(now, GIB), 3510);
+        assert_eq!(q.retry_after_s(now, 2 * GIB), 3520);
     }
 
     #[test]
-    fn retry_s_is_clamped() {
+    fn retry_after_s_is_clamped() {
         let t0 = Instant::now();
         let mut q = Quota::default();
-        assert_eq!(q.retry_s(t0, GIB), 1);
+        assert_eq!(q.retry_after_s(t0, GIB), 1);
         assert!(q.take(t0, QUOTA_BYTES));
-        assert_eq!(q.retry_s(t0, 1), 3600);
-        assert_eq!(q.retry_s(t0 + Duration::from_millis(3_599_999), 1), 1);
-        assert_eq!(q.retry_s(at(t0, 3600), 1), 1);
+        assert_eq!(q.retry_after_s(t0, 1), 3600);
+        assert_eq!(q.retry_after_s(t0 + Duration::from_millis(3_599_999), 1), 1);
+        assert_eq!(q.retry_after_s(at(t0, 3600), 1), 1);
         assert_eq!((q.held(), q.bytes()), (0, 0));
     }
 

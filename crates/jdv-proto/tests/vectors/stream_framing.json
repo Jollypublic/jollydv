@@ -1,4 +1,4 @@
-{"comment": "StreamFramer vectors. Chunks are fed in order; messages are whole (header and body); error is a FrameError name; taken is the bytes taken in all.",
+{"comment": "StreamFramer vectors. Chunks are fed in order; messages are whole (header and body); error is a HeaderError name; taken is the bytes taken in all.",
  "cases": [
   {"chunks":["AAMAAQQAAAChYXYAAwADAAwAAAAHBwcHBwcHBwcHBwc="],"dir":"client_to_server","messages":[{"bytes":"AAMAAQQAAAChYXYA","known":true},{"bytes":"AwADAAwAAAAHBwcHBwcHBwcHBwc=","known":true}],"mode":"live","name":"whole","pre_auth":false},
   {"chunks":["AAMA","AQQAAAChYXYAAwAD","AAwAAAAHBwcHBwcHBwcHBwc="],"dir":"client_to_server","messages":[{"bytes":"AAMAAQQAAAChYXYA","known":true},{"bytes":"AwADAAwAAAAHBwcHBwcHBwcHBwc=","known":true}],"mode":"live","name":"split_in_header_and_body","pre_auth":false},

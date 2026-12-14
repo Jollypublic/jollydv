@@ -1,5 +1,5 @@
 //! `hello`/`welcome` (spec/protocol.md §3 step 3): after `auth_ok` the client has to send
-//! `hello`; jdvd picks a codec and answers `welcome`. The `clock` probes of `liveness` run from
+//! `hello`; jdvd picks a codec and answers `welcome`. The `clock_sync` probes of `liveness` run from
 //! `auth_ok`, so they are polled here beside `recv`.
 
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use jdv_proto::control::{AudioCodec, Bye, Control, ErrorCode, ErrorMessage, Hello, Welcome};
 use jdv_proto::header::{FLAG_CBOR, HeaderError};
 use jdv_proto::media::Codec;
-use jdv_proto::{channel, encode_message, message_type};
+use jdv_proto::{PROTOCOL_VERSION, channel, encode_message, message_type};
 use jdv_transport::TransportError;
 use jdv_transport::ws::CloseReason;
 use tokio::sync::oneshot;
@@ -33,7 +33,13 @@ pub struct Negotiated {
 
 /// Queues `error` `code` and closes; the close drains the error first.
 pub(crate) fn refuse<C: Client>(ws: &C, code: ErrorCode, reason: CloseReason) {
-    let body = ErrorMessage { code, detail: None }.encode();
+    refuse_with(ws, code, None, reason);
+}
+
+/// `refuse`, with the error's `detail`.
+fn refuse_with<C: Client>(ws: &C, code: ErrorCode, detail: Option<&str>, reason: CloseReason) {
+    let detail = detail.map(str::to_owned);
+    let body = ErrorMessage { code, detail }.encode();
     let _ = ws.send(encode_message(
         channel::CONTROL,
         message_type::ERROR,
@@ -43,16 +49,16 @@ pub(crate) fn refuse<C: Client>(ws: &C, code: ErrorCode, reason: CloseReason) {
     ws.close(reason);
 }
 
-/// Whether a known channel-0 message is a `bye` that decodes with reason `logout`.
+/// Whether a known channel-0 message is a `bye` that decodes with reason `sign_out`.
 pub(crate) fn is_logout(channel: u8, message_type: u16, body: &[u8]) -> bool {
     (channel, message_type) == (channel::CONTROL, message_type::BYE)
-        && Bye::decode(body).is_ok_and(|b| b.reason == "logout")
+        && Bye::decode(body).is_ok_and(|b| b.reason == "sign_out")
 }
 
-/// `bye logout` before attach: the token is revoked and the connection closed
+/// `bye sign_out` before attach: the token is revoked and the connection closed
 /// normally, with no reply, as the attach relay does.
 pub(crate) fn log_out<C: Client>(ws: &C, authed: &Authed, peer: IpAddr) {
-    crate::lifecycle::revoke(authed, peer, "logout");
+    crate::lifecycle::revoke(authed, peer, "sign_out");
     ws.close(CloseReason::Normal);
 }
 
@@ -131,6 +137,12 @@ pub async fn negotiate<C: Client>(
             return None;
         }
     };
+    // The version before the codecs: a client of another version is refused, and a page reloads once on the detail.
+    if hello.protocol_version != PROTOCOL_VERSION {
+        let detail = Some("protocol_version");
+        refuse_with(&ws, ErrorCode::Unsupported, detail, CloseReason::Normal);
+        return None;
+    }
     // The client's codecs the host can encode, each once, in the client's order; the first is
     // the pick.
     let mut codecs: Vec<Codec> = Vec::new();
@@ -146,7 +158,7 @@ pub async fn negotiate<C: Client>(
     let offered = hello.audio.contains(&AudioCodec::Opus);
     let audio = (audio && offered && ws.carries_audio()).then_some(AudioCodec::Opus);
     let welcome = Welcome {
-        proto: 1,
+        protocol_version: PROTOCOL_VERSION,
         codecs,
         default_codec: codec,
         extensions: BTreeMap::new(),

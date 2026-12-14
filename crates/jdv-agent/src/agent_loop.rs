@@ -71,7 +71,7 @@ const MODS: [&str; 8] = [
     "MetaRight",
 ];
 
-/// A `clip_data` marked `paste` handed to the bridge, waiting for its outcome (§3.1).
+/// A `clipboard_data` marked `paste` handed to the bridge, waiting for its outcome (§3.1).
 struct Paste {
     id: u64,
     due_us: u64,
@@ -79,9 +79,9 @@ struct Paste {
     held: Vec<Message>,
 }
 
-/// The id of a last `clip_data` marked `paste`.
+/// The id of a last `clipboard_data` marked `paste`.
 fn marked_paste(m: &Message) -> Option<u64> {
-    if m.ty.name != "clip_data" {
+    if m.ty.name != "clipboard_data" {
         return None;
     }
     let d = ClipData::decode(&m.body).ok()?;
@@ -546,7 +546,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             audio.push(jdv_proto::control::AudioCodec::Opus);
         }
         let ready = Ready {
-            proto: local_channel::PROTOCOL_VERSION,
+            protocol_version: local_channel::PROTOCOL_VERSION,
             codecs: self.codecs.clone(),
             audio,
         };
@@ -664,7 +664,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
                 self.done = true;
                 Ok(())
             }
-            "clip_offer" | "clip_request" | "clip_data" => {
+            "clipboard_offer" | "clipboard_request" | "clipboard_data" => {
                 // Never waits on X: a full bridge drops the message, and with it its transfer.
                 let Some((tx, ..)) = &self.clip else {
                     return Ok(());
@@ -699,12 +699,12 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
                 Ok(())
             }
             _ => {
-                if matches!(m.ty.name, "client_alive" | "ack")
+                if matches!(m.ty.name, "client_alive" | "relayed_frame_ack")
                     && let Some(inj) = self.input.as_mut()
                 {
                     inj.client_alive(); // a client message, for the key repeat's bound
                 }
-                // ack, keyframe_request, backpressure: only inside an epoch.
+                // relayed_frame_ack, local_keyframe_request, backpressure: only inside an epoch.
                 if let (true, Some(p)) = (self.running, self.p.as_mut()) {
                     p.on_message(m);
                 }
@@ -769,10 +769,10 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             }
         };
         let (w, h) = (r.w & !1, r.h & !1);
-        if r.monitor != 0 || !SIZE_LIMITS.contains(&w) || !SIZE_LIMITS.contains(&h) {
+        if r.monitor_id != 0 || !SIZE_LIMITS.contains(&w) || !SIZE_LIMITS.contains(&h) {
             eprintln!(
                 "jdv-agent: resize {}x{} of monitor {} refused",
-                r.w, r.h, r.monitor
+                r.w, r.h, r.monitor_id
             );
             return Ok(());
         }

@@ -83,7 +83,7 @@ pub struct AuthOk {
     /// Granted role.
     pub role: Role,
     /// Relative expiry in milliseconds.
-    pub expires_ms: u64,
+    pub expires_in_ms: u64,
 }
 impl Control for AuthOk {}
 
@@ -91,14 +91,14 @@ impl Control for AuthOk {}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
     /// Protocol version.
-    pub proto: u64,
+    pub protocol_version: u64,
     /// Codecs the browser can decode, in preference order.
     /// Names other than `h264`, `vp9` and `vp8` are skipped.
     #[serde(deserialize_with = "known_codecs")]
     pub codecs: Vec<Codec>,
     /// Maximum resolution, width then height.
     #[serde(deserialize_with = "pair")]
-    pub max_res: [u64; 2],
+    pub max_resolution: [u64; 2],
     /// Transports offered.
     pub transport: Vec<String>,
     /// Extension name to version.
@@ -257,7 +257,7 @@ fn ext_map<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ExtDecl>,
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Welcome {
     /// Protocol version.
-    pub proto: u64,
+    pub protocol_version: u64,
     /// Negotiated codec set.
     pub codecs: Vec<Codec>,
     /// The codec jdvd chose.
@@ -289,7 +289,7 @@ pub struct SessionSelect {
     /// vector's last byte is the id's own (see the test's `session_select`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "some")]
-    pub session: Option<String>,
+    pub session_id: Option<String>,
 }
 impl Control for SessionSelect {}
 
@@ -341,7 +341,7 @@ pub struct ErrorMessage {
 }
 impl Control for ErrorMessage {}
 
-/// `bye` (0x000F, both directions). `reason` is one of "superseded", "logout", "idle", "expired",
+/// `bye` (0x000F, both directions). `reason` is one of "superseded", "sign_out", "idle", "expired",
 /// "shutdown", or any other text, so it is a plain string.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bye {
@@ -350,7 +350,7 @@ pub struct Bye {
 }
 impl Control for Bye {}
 
-/// `clock` (0x0008, both directions): the server sends `seq` and `t1_us`, the client echoes them.
+/// `clock_sync` (0x0008, both directions): the server sends `seq` and `t1_us`, the client echoes them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClockSync {
     /// Probe sequence number.
@@ -432,7 +432,7 @@ fn monitors<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<LayoutMonitor>, D::Er
 /// `layout` (0x0006, S→C).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
-    pub session: String,
+    pub session_id: String,
     pub kind: SessionKind,
     #[serde(deserialize_with = "monitors")]
     pub monitors: Vec<LayoutMonitor>,
@@ -442,7 +442,7 @@ impl Control for Layout {}
 /// `resize` (0x0007, C→S).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resize {
-    pub monitor: u64,
+    pub monitor_id: u64,
     pub w: u64,
     pub h: u64,
 }
@@ -631,7 +631,7 @@ impl Control for ConsoleState {
 /// `keyframe-request` (0x0101, C→S).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyframeRequest {
-    pub monitor: u64,
+    pub monitor_id: u64,
 }
 impl Control for KeyframeRequest {}
 
@@ -646,7 +646,7 @@ impl Control for TileAck {}
 /// The most bytes one clipboard transfer carries (16 MiB): an offer's `size` above it is refused.
 pub const MAX_CLIPBOARD_BYTES: u64 = 16 << 20;
 
-/// `clip-offer` (0x0400, both directions): ids are odd from the client, even from the server.
+/// `clipboard-offer` (0x0400, both directions): ids are odd from the client, even from the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipOffer {
     pub id: u64,
@@ -655,7 +655,7 @@ pub struct ClipOffer {
 }
 impl Control for ClipOffer {}
 
-/// `clip-request` (0x0401, both directions): one MIME type of the offer `id`.
+/// `clipboard-request` (0x0401, both directions): one MIME type of the offer `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipRequest {
     pub id: u64,
@@ -663,7 +663,7 @@ pub struct ClipRequest {
 }
 impl Control for ClipRequest {}
 
-/// `clip-data` (0x0402, both directions): `offset` is the bytes sent so far, `data` ≤ 32768 bytes.
+/// `clipboard-data` (0x0402, both directions): `offset` is the bytes sent so far, `data` ≤ 32768 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipData {
     pub id: u64,

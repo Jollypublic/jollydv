@@ -229,7 +229,7 @@ pub fn local_bodies(data: &[u8]) {
     fixed_point(data, Ack::decode, |a| a.encode().to_vec());
 }
 
-/// `/login` body: when `parse_creds` accepts, `user` and `password` are UTF-8 of at most 1024 bytes
+/// `/sign-in` body: when `parse_creds` accepts, `user` and `password` are UTF-8 of at most 1024 bytes
 /// each, and serde_json reads the body as an object with exactly those two keys, holding the same
 /// strings. The converse isn't required: jdv's parser also refuses duplicate and other keys.
 pub fn sign_in_body(data: &[u8]) {

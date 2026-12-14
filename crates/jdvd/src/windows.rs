@@ -13,7 +13,7 @@ pub(crate) mod agent_launch;
 // `jdvd.exe selftest`: on Windows, and its checks in tests on every target against a scripted host.
 #[cfg(any(windows, test))]
 pub(crate) mod selftest;
-// `/login` with a Windows account: on Windows, and in tests on every target against the logon fake.
+// `/sign-in` with a Windows account: on Windows, and in tests on every target against the logon fake.
 #[cfg(any(windows, test))]
 pub(crate) mod sign_in;
 // What jdvd serves, checked through the trusted-files seam: on Windows, and in tests on every target.

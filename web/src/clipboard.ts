@@ -10,7 +10,7 @@ import type { ConsoleState } from "./proto.ts";
 import { CHANNEL, MAX_CLIPBOARD_BYTES, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 export const MIME = "text/plain;charset=utf-8";
-/** The largest `clip_data` chunk (§4). */
+/** The largest `clipboard_data` chunk (§4). */
 export const CHUNK = 32768;
 /** How long after Ctrl+C the arriving text may still be written (transient user activation). */
 export const ACTIVATION_MS = 4000;
@@ -133,8 +133,8 @@ export function createClipboard(
         return;
       }
       if (body === null || typeof body !== "object" || Array.isArray(body) || body instanceof Uint8Array) return;
-      if (h.type === MESSAGE_TYPE.clipboard_offer) onOffer(body as Record<string, unknown>);
-      else if (h.type === MESSAGE_TYPE.clipboard_data) onData(body as Record<string, unknown>);
+      if (h.message_type === MESSAGE_TYPE.clipboard_offer) onOffer(body as Record<string, unknown>);
+      else if (h.message_type === MESSAGE_TYPE.clipboard_data) onData(body as Record<string, unknown>);
     },
     /** Call from the keydown listener: Ctrl+C opens the window in which arriving text is written. */
     onKeydown(e: ClipKey) {

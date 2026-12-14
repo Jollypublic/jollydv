@@ -14,7 +14,7 @@ import {
 } from "./proto.ts";
 import { KeyframeGate, Reconnector, reconnectOverlay, type ReconnectOptions } from "./reconnect.ts";
 import {
-  Connection, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken, signInForm, type Options,
+  Connection, TOKEN_KEY, codecList, exposeHook, revokeToken, signIn, savedToken, signInForm, type Options,
 } from "./connection.ts";
 import { createToolbar, type Toolbar } from "./toolbar.ts";
 import { TileLayer, offscreenSurface, tileAckMessage } from "./tiles.ts";
@@ -98,7 +98,7 @@ export const RELOAD_MS = 10_000;
 /** Why the last page ended, kept across the reload for the sign-in card. */
 export const ENDED_KEY = "jdv.ended";
 const endedText = (r: string) =>
-  r === "logout" ? "You signed out. Your desktop should still be running: sign in to return to it."
+  r === "sign_out" ? "You signed out. Your desktop should still be running: sign in to return to it."
   : r === "superseded" ? "This desktop was opened in another browser window. Sign in to use it here."
   : r === "expired" ? "Your sign-in expired. Sign in again to return to your desktop."
   : r === "ended" ? "Your desktop session ended. Sign in to start a new one."
@@ -275,7 +275,7 @@ export async function mount(env: MountEnv): Promise<void> {
         // logout() first: rec.stop() closes the current socket, which may still carry the `bye`. rec.stop(): a
         // retry already scheduled would reuse the token. With no `bye` sent, revoke on a connection of its own
         // with the token still in memory; `end` makes a second click a no-op.
-        end("logout", () => {
+        end("sign_out", () => {
           say("Signing out…"); // until the reload
           const token = held;
           held = undefined; // the page keeps no copy once Sign out has the token
@@ -334,7 +334,7 @@ export async function mount(env: MountEnv): Promise<void> {
     held = token;
     const s: Connection = new Connection({
       url, codecs, audio: audioCodecs, token, storage: env.storage, ws: env.ws, wire,
-      maxRes: env.maxRes,
+      maxRes: env.maxRes, reload: env.reload,
       onRaw: (m) => {
         if (s !== cur) return; // a closing socket's late messages
         if (m[0] === 7) return onAudio(m); // channel 7 is the player's alone
@@ -445,12 +445,12 @@ export async function mount(env: MountEnv): Promise<void> {
   let signing = false;
   const form = signInForm(async (user, password) => {
     gesture(); // the submit is a gesture
-    if (signing) return; // set before login() resolves: a double submit signs in once
+    if (signing) return; // set before signIn() resolves: a double submit signs in once
     signing = true;
     say("");
     let token: string;
     try {
-      token = await login(user, password, env.fetch);
+      token = await signIn(user, password, env.fetch);
     } catch (e) {
       signing = false;
       return say((e as Error).message);

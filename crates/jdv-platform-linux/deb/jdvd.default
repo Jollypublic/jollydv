@@ -29,7 +29,7 @@
 #   --xkb-layout NAME       keyboard layout of new sessions (default: us)
 #   --max-bitrate-bps N     encoder bitrate ceiling (default: 10000000)
 #   --max-fps N             frame rate ceiling (default: 30)
-#   --idle-timeout SECS     end a session left unattended this long (default: off)
+#   --idle-timeout-s SECS   end a session left unattended this long (default: off)
 #   --listen ADDR:PORT      an address and port to serve on; may be given more than once (default: loopback, port 8443)
 #   --tls-cert PATH         PEM certificate, with --tls-key (default: self-signed)
 #   --tls-key PATH          PEM private key, with --tls-cert

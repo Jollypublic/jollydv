@@ -21,15 +21,15 @@ fn auth_ok() -> AuthOk {
     AuthOk {
         user: "alice".into(),
         role: Role::Owner,
-        expires_ms: 3_600_000,
+        expires_in_ms: 3_600_000,
     }
 }
 
 fn hello() -> Hello {
     Hello {
-        proto: 1,
+        protocol_version: 2,
         codecs: vec![Codec::H264, Codec::Vp9],
-        max_res: [1920, 1080],
+        max_resolution: [1920, 1080],
         transport: vec!["ws".into()],
         extensions: BTreeMap::from([("clipboard".to_string(), 1)]),
         audio: vec![],
@@ -59,7 +59,7 @@ fn welcome() -> Welcome {
         max_body: Some(65536),
     };
     Welcome {
-        proto: 1,
+        protocol_version: 2,
         codecs: vec![Codec::Vp9],
         default_codec: Codec::Vp9,
         extensions: BTreeMap::from([("clipboard".to_string(), ext)]),
@@ -96,7 +96,7 @@ fn welcome_clipboard_switch() {
 /// for text and would append a newline; the id ends in one, so the file already does.
 fn session_select() -> SessionSelect {
     SessionSelect {
-        session: Some("s1\n".into()),
+        session_id: Some("s1\n".into()),
         role: Role::Owner,
         kind: Some(SessionKind::Console),
     }
@@ -111,11 +111,11 @@ fn error() -> ErrorMessage {
 
 fn bye() -> Bye {
     Bye {
-        reason: "logout\n".into(),
+        reason: "sign_out\n".into(),
     }
 }
 
-fn clock() -> ClockSync {
+fn clock_sync() -> ClockSync {
     ClockSync {
         seq: 7,
         t1_us: 1_000_000,
@@ -156,9 +156,9 @@ macro_rules! media {
 // Each vector holds a byte under 0x20 (a small uint), so pre-commit takes the `.cbor` for binary.
 media! {
     layout: Layout = Layout {
-        session: "s1".into(), kind: SessionKind::Virtual, monitors: vec![monitor()],
+        session_id: "s1".into(), kind: SessionKind::Virtual, monitors: vec![monitor()],
     };
-    resize: Resize = Resize { monitor: 1, w: 1280, h: 720 };
+    resize: Resize = Resize { monitor_id: 1, w: 1280, h: 720 };
     stats: Stats = Stats {
         rtt_us: Some(900), offset_us: Some(-40), fps: Some(59.5), bitrate_bps: Some(4_000_000),
         codec: Some(Codec::H264), encode_us_p50: Some(2500), drops: Some(3),
@@ -168,11 +168,11 @@ media! {
         audio: Some(AudioStat::Shed), audio_drops: Some(7), ..stats()
     };
     cursor: Cursor = Cursor { w: 1, h: 1, hot_x: 0, hot_y: 0, rgba: Bstr(vec![255, 0, 0, 128]) };
-    keyframe_request: KeyframeRequest = KeyframeRequest { monitor: 2 };
+    keyframe_request: KeyframeRequest = KeyframeRequest { monitor_id: 2 };
     tile_ack: TileAck = TileAck { tile_seq: 4, decoded_us: 1234 };
-    clip_offer: ClipOffer = ClipOffer { id: 2, mime: vec!["text/plain".into()], size: 5 };
-    clip_request: ClipRequest = ClipRequest { id: 2, mime: "text/plain".into() };
-    clip_data: ClipData = ClipData { id: 2, offset: 0, last: true, data: Bstr(b"hi".to_vec()), paste: None };
+    clipboard_offer: ClipOffer = ClipOffer { id: 2, mime: vec!["text/plain".into()], size: 5 };
+    clipboard_request: ClipRequest = ClipRequest { id: 2, mime: "text/plain".into() };
+    clipboard_data: ClipData = ClipData { id: 2, offset: 0, last: true, data: Bstr(b"hi".to_vec()), paste: None };
     file_offer: FileOffer = FileOffer { id: 2, name: "report.txt".into(), size: 5 };
     file_accept: FileAccept = FileAccept { id: 2, offset: Some(32768) };
     file_chunk: FileChunk = FileChunk { id: 2, offset: 0, data: Bstr(b"hi".to_vec()) };
@@ -240,16 +240,16 @@ fn write_vectors() {
     w("session_select", s.encode(), sidecar(&s));
     w("error", error().encode(), sidecar(&error()));
     w("bye", bye().encode(), sidecar(&bye()));
-    w("clock", clock().encode(), sidecar(&clock()));
+    w("clock_sync", clock_sync().encode(), sidecar(&clock_sync()));
     w(
-        "clip_data_paste",
-        clip_paste().encode(),
-        sidecar(&clip_paste()),
+        "clipboard_data_paste",
+        clipboard_paste().encode(),
+        sidecar(&clipboard_paste()),
     );
     write_media(w);
 }
 
-fn clip_paste() -> ClipData {
+fn clipboard_paste() -> ClipData {
     ClipData {
         id: 1,
         offset: 0,
@@ -260,15 +260,15 @@ fn clip_paste() -> ClipData {
 }
 
 #[test]
-fn clip_data_paste_vector_round_trips() {
-    check("clip_data_paste", &clip_paste());
+fn clipboard_data_paste_vector_round_trips() {
+    check("clipboard_data_paste", &clipboard_paste());
 }
 
 #[test]
-fn clip_data_paste_key() {
-    let base = clip_data();
+fn clipboard_data_paste_key() {
+    let base = clipboard_data();
     assert_eq!(ClipData::decode(&base.encode()).unwrap().paste, None);
-    let with = ClipData::decode(&clip_paste().encode()).unwrap();
+    let with = ClipData::decode(&clipboard_paste().encode()).unwrap();
     assert_eq!(with.paste, Some(true));
     for bad in [Value::Integer(1.into()), text("yes")] {
         let mut m = map_of(&base);
@@ -344,7 +344,7 @@ fn vectors_round_trip() {
     check("session_select", &session_select());
     check("error", &error());
     check("bye", &bye());
-    check("clock", &clock());
+    check("clock_sync", &clock_sync());
 }
 
 fn text(s: &str) -> Value {
@@ -558,9 +558,9 @@ fn wrong_types<T: Control>(v: &T) {
         let Value::Text(k) = k else { unreachable!() };
         for b in &bad {
             // Valid: any text `user`; an empty list or map where `[* x]` / `{* x}` allows it.
-            // Also: `mime` as `clip-request`'s tstr or `clip-offer`'s list, an `int`, a `float`,
+            // Also: `mime` as `clipboard-request`'s tstr or `clipboard-offer`'s list, an `int`, a `float`,
             // `last`'s bool, and `data`'s bstr (`rgba`'s single byte breaks `w*h*4`).
-            let texty = ["user", "session", "detail", "reason", "name"].contains(&k.as_str())
+            let texty = ["user", "session_id", "detail", "reason", "name"].contains(&k.as_str())
                 || (k == "mime" && orig.is_text());
             let listy = matches!(k.as_str(), "codecs" | "transport" | "monitors")
                 || (k == "mime" && orig.is_array());
@@ -585,7 +585,7 @@ fn unknown_keys_are_ignored() {
     unknown_key_ignored(&session_select());
     unknown_key_ignored(&error());
     unknown_key_ignored(&bye());
-    unknown_key_ignored(&clock());
+    unknown_key_ignored(&clock_sync());
     unknown_key_ignored(&monitor());
     let e = vec![
         (text("version"), Value::Integer(1.into())),
@@ -603,7 +603,7 @@ fn known_keys_reject_wrong_types() {
     wrong_types(&session_select());
     wrong_types(&error());
     wrong_types(&bye());
-    wrong_types(&clock());
+    wrong_types(&clock_sync());
     wrong_types(&monitor());
 }
 
@@ -622,7 +622,7 @@ fn media_rules_are_exact() {
     rejects(&cursor(), "w", vec![uint(0), uint(65)]);
     rejects(&cursor(), "rgba", vec![Value::Bytes(vec![0; 3])]);
     rejects(&cursor(), "rgba", vec![arr(vec![uint(0); 4])]);
-    let big = |n: usize| replaced(&clip_data(), "data", Value::Bytes(vec![0; n]));
+    let big = |n: usize| replaced(&clipboard_data(), "data", Value::Bytes(vec![0; n]));
     assert!(ClipData::decode(&big(32768)).is_ok());
     assert_eq!(ClipData::decode(&big(32769)), Err(DecodeError::Schema));
     let full = Cursor {
@@ -755,7 +755,7 @@ fn ext_decl_keys_must_be_text() {
 fn session_select_optional_keys() {
     let m = vec![(text("role"), text("owner"))];
     let s = SessionSelect::decode(&bytes_of(m)).unwrap();
-    assert_eq!((s.session, s.kind), (None, None));
+    assert_eq!((s.session_id, s.kind), (None, None));
     let no_role = vec![(text("kind"), text("virtual"))];
     assert_eq!(
         SessionSelect::decode(&bytes_of(no_role)),
@@ -806,7 +806,7 @@ fn enums_and_arrays_are_exact() {
     rejects(&h, "codecs", tagged_codecs.map(|c| arr(vec![c])).to_vec());
     let vp8 = Hello::decode(&replaced(&h, "codecs", arr(vec![text("vp8")]))).unwrap();
     assert_eq!(vp8.codecs, vec![Codec::Vp8]);
-    let max_res = [
+    let max_resolution = [
         vec![],
         vec![uint(1)],
         vec![uint(1), uint(2), uint(3)],
@@ -814,7 +814,7 @@ fn enums_and_arrays_are_exact() {
         vec![uint(1), Value::Null],
         vec![uint(1), Value::Float(2.0)],
     ];
-    rejects(&h, "max_res", max_res.map(arr).to_vec());
+    rejects(&h, "max_resolution", max_resolution.map(arr).to_vec());
     let ext = [
         vec![(text("a"), text("b"))],
         vec![(uint(1), uint(1))],
@@ -902,17 +902,17 @@ fn mutated_vector(name: &str, idx: usize, val: u8) {
         "session_select" => mutant_is_stable::<SessionSelect>(&b),
         "error" => mutant_is_stable::<ErrorMessage>(&b),
         "bye" => mutant_is_stable::<Bye>(&b),
-        "clock" => mutant_is_stable::<ClockSync>(&b),
-        "clip_data_paste" => mutant_is_stable::<ClipData>(&b),
+        "clock_sync" => mutant_is_stable::<ClockSync>(&b),
+        "clipboard_data_paste" => mutant_is_stable::<ClipData>(&b),
         "layout" => mutant_is_stable::<Layout>(&b),
         "resize" => mutant_is_stable::<Resize>(&b),
         "stats" | "stats_audio" => mutant_is_stable::<Stats>(&b),
         "cursor" => mutant_is_stable::<Cursor>(&b),
         "keyframe_request" => mutant_is_stable::<KeyframeRequest>(&b),
         "tile_ack" => mutant_is_stable::<TileAck>(&b),
-        "clip_offer" => mutant_is_stable::<ClipOffer>(&b),
-        "clip_request" => mutant_is_stable::<ClipRequest>(&b),
-        "clip_data" => mutant_is_stable::<ClipData>(&b),
+        "clipboard_offer" => mutant_is_stable::<ClipOffer>(&b),
+        "clipboard_request" => mutant_is_stable::<ClipRequest>(&b),
+        "clipboard_data" => mutant_is_stable::<ClipData>(&b),
         "file_offer" => mutant_is_stable::<FileOffer>(&b),
         "file_accept" => mutant_is_stable::<FileAccept>(&b),
         "file_chunk" => mutant_is_stable::<FileChunk>(&b),
@@ -930,17 +930,17 @@ const VECTORS: [&str; 23] = [
     "session_select",
     "error",
     "bye",
-    "clock",
-    "clip_data_paste",
+    "clock_sync",
+    "clipboard_data_paste",
     "layout",
     "resize",
     "stats",
     "cursor",
     "keyframe_request",
     "tile_ack",
-    "clip_offer",
-    "clip_request",
-    "clip_data",
+    "clipboard_offer",
+    "clipboard_request",
+    "clipboard_data",
     "file_offer",
     "file_accept",
     "file_chunk",

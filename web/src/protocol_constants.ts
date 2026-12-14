@@ -51,7 +51,7 @@ export const CHANNEL = {
 } as const;
 
 /** The client protocol's version, that `hello` and `welcome` carry. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** The type registry's rows (spec/protocol.md §2), each type's name as the wire carries it. */
 export const REGISTRY = [
@@ -62,7 +62,7 @@ export const REGISTRY = [
   { id: 0x0005, name: "session_select", channel: 0, dir: "c2s", cbor: true },
   { id: 0x0006, name: "layout", channel: 0, dir: "s2c", cbor: true },
   { id: 0x0007, name: "resize", channel: 0, dir: "c2s", cbor: true },
-  { id: 0x0008, name: "clock", channel: 0, dir: "both", cbor: true },
+  { id: 0x0008, name: "clock_sync", channel: 0, dir: "both", cbor: true },
   { id: 0x0009, name: "stats", channel: 0, dir: "both", cbor: true },
   { id: 0x000B, name: "cursor", channel: 0, dir: "s2c", cbor: true },
   { id: 0x000C, name: "console_state", channel: 0, dir: "s2c", cbor: true },
@@ -78,9 +78,9 @@ export const REGISTRY = [
   { id: 0x0302, name: "pointer_button", channel: 3, dir: "c2s", cbor: false },
   { id: 0x0303, name: "wheel", channel: 3, dir: "c2s", cbor: false },
   { id: 0x0304, name: "touch", channel: 3, dir: "c2s", cbor: false },
-  { id: 0x0400, name: "clip_offer", channel: 4, dir: "both", cbor: true },
-  { id: 0x0401, name: "clip_request", channel: 4, dir: "both", cbor: true },
-  { id: 0x0402, name: "clip_data", channel: 4, dir: "both", cbor: true },
+  { id: 0x0400, name: "clipboard_offer", channel: 4, dir: "both", cbor: true },
+  { id: 0x0401, name: "clipboard_request", channel: 4, dir: "both", cbor: true },
+  { id: 0x0402, name: "clipboard_data", channel: 4, dir: "both", cbor: true },
   { id: 0x0500, name: "file_offer", channel: 5, dir: "both", cbor: true },
   { id: 0x0501, name: "file_accept", channel: 5, dir: "both", cbor: true },
   { id: 0x0502, name: "file_chunk", channel: 5, dir: "both", cbor: true },

@@ -4,17 +4,17 @@
 //! type is refused. Framing on the socket is jdvd's.
 //!
 //! Requests: `{"op": "status"}`, `{"op": "session_list"}`, `{"op": "session_close", "id": tstr}`,
-//! `{"op": "unlock", "name": tstr}` (1 to 256 bytes; a jdvd from before it existed answers `error`).
+//! `{"op": "sign_in_reset", "name": tstr}` (1 to 256 bytes; a jdvd from before it existed answers `error`).
 //! Responses: `{"op": "status", "version": tstr, "uptime_s": uint, "sessions": uint}`, which may also hold
 //! `"cert_sha256": tstr`, the serving certificate's SHA-256 as 64 lowercase hexadecimal digits (a jdvd from
 //! before it existed sends none),
 //! `{"op": "session_list", "sessions": [{"id": tstr, "user": tstr, "kind": tstr, "attached": bool}]}`
-//! (at most 256 rows, the profile's limit), `{"op": "session_close"}`, `{"op": "unlock"}` and
+//! (at most 256 rows, the profile's limit), `{"op": "session_close"}`, `{"op": "sign_in_reset"}` and
 //! `{"op": "error", "message": tstr}`.
 
 use crate::closed_map::{Fields, V, encode, field, t};
 
-/// The longest name `unlock` carries, in bytes.
+/// The longest name `sign_in_reset` carries, in bytes.
 pub const MAX_ACCOUNT_NAME_BYTES: usize = 256;
 
 /// Why a control-socket message was refused: each message is a closed map, so the closed map's refusals.
@@ -29,7 +29,7 @@ pub enum Request {
         id: String,
     },
     /// Clear the sign-in failure budget of `name`, 1 to 256 bytes.
-    Unlock {
+    SignInReset {
         name: String,
     },
 }
@@ -58,7 +58,7 @@ pub enum Response {
     },
     Sessions(Vec<SessionInfo>),
     Closed,
-    Unlocked,
+    SignInReset,
     Error {
         message: String,
     },
@@ -70,7 +70,7 @@ impl Request {
             Request::Status => vec![("op", t("status"))],
             Request::SessionList => vec![("op", t("session_list"))],
             Request::SessionClose { id } => vec![("op", t("session_close")), ("id", t(id))],
-            Request::Unlock { name } => vec![("op", t("unlock")), ("name", t(name))],
+            Request::SignInReset { name } => vec![("op", t("sign_in_reset")), ("name", t(name))],
         })
     }
 
@@ -82,9 +82,9 @@ impl Request {
             "session_close" => Request::SessionClose {
                 id: field!(f, "id", T),
             },
-            "unlock" => match field!(f, "name", T) {
+            "sign_in_reset" => match field!(f, "name", T) {
                 name if (1..=MAX_ACCOUNT_NAME_BYTES).contains(&name.len()) => {
-                    Request::Unlock { name }
+                    Request::SignInReset { name }
                 }
                 _ => return Err(ControlSocketError::Shape),
             },
@@ -130,7 +130,7 @@ impl Response {
                 vec![("op", t("session_list")), ("sessions", rows)]
             }
             Response::Closed => vec![("op", t("session_close"))],
-            Response::Unlocked => vec![("op", t("unlock"))],
+            Response::SignInReset => vec![("op", t("sign_in_reset"))],
             Response::Error { message } => vec![("op", t("error")), ("message", t(message))],
         })
     }
@@ -162,7 +162,7 @@ impl Response {
                 Response::Sessions(rows.collect::<Result<_, _>>()?)
             }
             "session_close" => Response::Closed,
-            "unlock" => Response::Unlocked,
+            "sign_in_reset" => Response::SignInReset,
             "error" => Response::Error {
                 message: field!(f, "message", T),
             },
@@ -343,39 +343,51 @@ mod tests {
         assert_eq!(resp(&row), shape);
     }
 
-    /// `unlock` with a name of 1 to 256 bytes, and its answer.
+    /// `sign_in_reset` with a name of 1 to 256 bytes, and its answer; the operation's old name is refused.
     #[test]
-    fn unlock_round_trips_and_its_name_is_1_to_256_bytes() {
-        let alice = Request::Unlock {
+    fn sign_in_reset_round_trips_and_its_name_is_1_to_256_bytes() {
+        let alice = Request::SignInReset {
             name: "alice".into(),
         };
-        let sent = hex("a2 62 6f 70 66 75 6e 6c 6f 63 6b 64 6e 61 6d 65 65 61 6c 69 63 65");
+        let sent = hex(
+            "a2 62 6f 70 6d 73 69 67 6e 5f 69 6e 5f 72 65 73 65 74 64 6e 61 6d 65 65 61 6c 69 63 65",
+        );
         assert_eq!(alice.encode(), sent);
         assert_eq!(Request::decode(&sent), Ok(alice));
-        let done = hex("a1 62 6f 70 66 75 6e 6c 6f 63 6b");
-        assert_eq!(Response::Unlocked.encode(), done);
-        assert_eq!(Response::decode(&done), Ok(Response::Unlocked));
-        let unlock = |name: String| Request::Unlock { name };
+        let done = hex("a1 62 6f 70 6d 73 69 67 6e 5f 69 6e 5f 72 65 73 65 74");
+        assert_eq!(Response::SignInReset.encode(), done);
+        assert_eq!(Response::decode(&done), Ok(Response::SignInReset));
+        let reset = |name: String| Request::SignInReset { name };
         for name in ["a".to_owned(), "x".repeat(256), "é".repeat(128)] {
-            let req = unlock(name);
+            let req = reset(name);
             assert_eq!(Request::decode(&req.encode()), Ok(req));
         }
         for name in [String::new(), "x".repeat(257), "é".repeat(128) + "a"] {
-            let sent = unlock(name).encode();
+            let sent = reset(name).encode();
             assert_eq!(Request::decode(&sent), Err(ControlSocketError::Shape));
         }
         // No name; a name that isn't text; an extra key, in the request and in the answer.
         let req = |s| Request::decode(&hex(s)).err();
         let shape = Some(ControlSocketError::Shape);
-        assert_eq!(req("a1 62 6f 70 66 75 6e 6c 6f 63 6b"), shape);
         assert_eq!(
-            req("a2 62 6f 70 66 75 6e 6c 6f 63 6b 64 6e 61 6d 65 01"),
+            req("a1 62 6f 70 6d 73 69 67 6e 5f 69 6e 5f 72 65 73 65 74"),
             shape
         );
-        let extra = "a3 62 6f 70 66 75 6e 6c 6f 63 6b 64 6e 61 6d 65 61 61 61 78 01";
+        assert_eq!(
+            req("a2 62 6f 70 6d 73 69 67 6e 5f 69 6e 5f 72 65 73 65 74 64 6e 61 6d 65 01"),
+            shape
+        );
+        let extra =
+            "a3 62 6f 70 6d 73 69 67 6e 5f 69 6e 5f 72 65 73 65 74 64 6e 61 6d 65 61 61 61 78 01";
         assert_eq!(req(extra), shape);
-        let extra = hex("a2 62 6f 70 66 75 6e 6c 6f 63 6b 61 78 01");
+        let extra = hex("a2 62 6f 70 6d 73 69 67 6e 5f 69 6e 5f 72 65 73 65 74 61 78 01");
         assert_eq!(Response::decode(&extra), Err(ControlSocketError::Shape));
+        // retired-name-kept: the operation's old name, refused
+        // `{"op": "unlock", "name": "alice"}` and its answer `{"op": "unlock"}`: no alias takes them.
+        let old = hex("a2 62 6f 70 66 75 6e 6c 6f 63 6b 64 6e 61 6d 65 65 61 6c 69 63 65");
+        assert_eq!(Request::decode(&old), Err(ControlSocketError::Shape));
+        let old = hex("a1 62 6f 70 66 75 6e 6c 6f 63 6b");
+        assert_eq!(Response::decode(&old), Err(ControlSocketError::Shape));
     }
 
     #[test]

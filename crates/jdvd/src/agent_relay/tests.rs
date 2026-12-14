@@ -71,12 +71,12 @@ pub(crate) fn msg(id: u16, body: &[u8]) -> Vec<u8> {
     jdv_proto::testing::local_message(LocalDirection::AgentToJdvd, id, body)
 }
 
-pub(crate) fn ready(proto: u64) -> Vec<u8> {
+pub(crate) fn ready(protocol_version: u64) -> Vec<u8> {
     let codecs = vec![Codec::H264, Codec::Vp9];
     msg(
         local_channel::message_type::READY,
         &Ready {
-            proto,
+            protocol_version,
             codecs,
             audio: vec![],
         }
@@ -229,8 +229,10 @@ async fn each_general_fatal_row_ends_the_channel() {
 #[tokio::test]
 async fn unknown_keys_are_dropped_and_a_split_message_is_read_whole() {
     let (mut ch, mut agent) = scripted(&[]).await;
-    // ready with an extra key: {"proto": 1, "codecs": [], "x": 0}
-    let body = hex_body("a3 65 70 72 6f 74 6f 01 66 63 6f 64 65 63 73 80 61 78 00");
+    // ready with an extra key: {"protocol_version": 1, "codecs": [], "x": 0}
+    let body = hex_body(
+        "a3 70 70 72 6f 74 6f 63 6f 6c 5f 76 65 72 73 69 6f 6e 01 66 63 6f 64 65 63 73 80 61 78 00",
+    );
     let (a, b) = (ready_bytes(&body), report());
     let writer = tokio::spawn(async move {
         for m in [a, b] {
@@ -311,7 +313,7 @@ async fn pump(ch: &mut AgentChannel, server: &mut Ws) -> bool {
         .is_err()
 }
 
-/// A connection's `Liveness` that sends no `clock` and never expires.
+/// A connection's `Liveness` that sends no `clock_sync` and never expires.
 fn quiet() -> Liveness {
     Liveness::quiet()
 }
@@ -343,7 +345,7 @@ async fn dispatch_drops_what_has_no_handler_yet() {
     ] {
         agent.write_all(&m).await.unwrap();
     }
-    let kr = control::KeyframeRequest { monitor: 9 };
+    let kr = control::KeyframeRequest { monitor_id: 9 };
     client.send(cmsg(0, 0x0101, true, &kr.encode())).unwrap();
     client.send(cmsg(0, 0x0102, false, &[0; 12])).unwrap();
     assert!(pump(&mut ch, &mut server).await);
@@ -1208,7 +1210,10 @@ async fn every_attach_gets_the_layout_before_the_first_frame() {
         let (mut server, mut client) = authed_pair().await;
         assert!(pump(&mut ch, &mut server).await);
         let l = recv_layout(&mut client).await;
-        assert_eq!((l.session.as_str(), l.kind), ("s-1", SessionKind::Virtual));
+        assert_eq!(
+            (l.session_id.as_str(), l.kind),
+            ("s-1", SessionKind::Virtual)
+        );
         let [m] = &l.monitors[..] else { panic!() };
         let want = (0, 1920, 1080, 0, 0, 1.0, Codec::Vp9);
         assert_eq!((m.id, m.w, m.h, m.x, m.y, m.scale, m.codec), want);
@@ -1436,7 +1441,7 @@ async fn stats_each_second_from_the_latest_answer_and_the_frames_sent() {
     assert_eq!(stats, [want]); // once in the 1.5 s, a second after the attach
 }
 
-// Frame acks. These relay until the frame or `ack` they wait for arrives, never for a fixed time:
+// Frame acks. These relay until the frame or `relayed_frame_ack` they wait for arrives, never for a fixed time:
 // a timed `pump` of 300 frames, then of the acks, races a slow runner.
 fn fack(frame_seq: u64) -> Vec<u8> {
     let a = FrameAck {
@@ -1537,7 +1542,7 @@ async fn an_attach_dropped_mid_relay_still_logs_at_pause() {
     assert!(l.contains(" layout=1/"), "{l}");
 }
 
-/// Relays until the agent has the `ack` for `last`: the `ack`s up to it, as
+/// Relays until the agent has the `relayed_frame_ack` for `last`: those up to it, as
 /// (`frame_seq`, `client_decoded_us`), and the `jdvd_recv_us`s.
 async fn relay_acks(
     ch: &mut AgentChannel,
@@ -1768,7 +1773,7 @@ async fn accepted_acks_do_not_count() {
     acks.extend(n_of(50, fack(999)));
     let batches = [acks, vec![fack(1)]];
     assert!(ack_batches(&mut ch, &mut server, &mut client, &batches).await);
-    // Each accepted one reached the agent as its `ack`.
+    // Each accepted one reached the agent as its `relayed_frame_ack`.
     let mut got = Vec::new();
     while let Some((t, b)) = to_agent(&mut agent).await {
         if t == local_channel::message_type::RELAYED_FRAME_ACK {
@@ -2658,7 +2663,7 @@ fn hold(ch: &mut AgentChannel, n: usize) {
 
 /// One attach: the client's valid offer `id` gets `file_cancel` `quota`; the agent hears nothing.
 /// The cancel is read by its id and reason, not its bytes, which may carry more (a
-/// `retry_s`).
+/// `retry_after_s`).
 async fn refused_quota(ch: &mut AgentChannel, agent: &mut DuplexStream, id: u64) {
     let (mut server, mut client) = authed_pair().await;
     during(ch, &mut server, async {
@@ -2720,7 +2725,7 @@ async fn audio_open(can: bool, on: bool) -> (AgentChannel, DuplexStream) {
     let r = msg(
         local_channel::message_type::READY,
         &Ready {
-            proto: 1,
+            protocol_version: 1,
             codecs,
             audio,
         }
@@ -2870,8 +2875,8 @@ fn bad_bodies(key: &str, wrong: &[u8]) -> [Vec<u8>; 2] {
 async fn a_malformed_resize_request_ack_or_bye_is_bad_message() {
     let text = [0x61, b'x']; // a text where a number goes; the integer 1 where `reason` goes
     let cases = [
-        (message_type::RESIZE, "monitor", &text[..]),
-        (message_type::KEYFRAME_REQUEST, "monitor", &text[..]),
+        (message_type::RESIZE, "monitor_id", &text[..]),
+        (message_type::KEYFRAME_REQUEST, "monitor_id", &text[..]),
         (message_type::TILE_ACK, "tile_seq", &text[..]),
         (message_type::BYE, "reason", &[0x01][..]),
     ];
@@ -2906,11 +2911,11 @@ async fn a_well_formed_resize_request_or_ack_that_is_dropped_stays_open() {
     let (mut ch, mut agent) = started().await;
     let (mut server, client) = authed_pair().await;
     let rz = control::Resize {
-        monitor: 9,
+        monitor_id: 9,
         w: 800,
         h: 600,
     };
-    let kr = control::KeyframeRequest { monitor: 9 };
+    let kr = control::KeyframeRequest { monitor_id: 9 };
     let bye = Bye {
         reason: "idle".into(),
     };
@@ -2937,7 +2942,7 @@ async fn a_well_formed_resize_request_or_ack_that_is_dropped_stays_open() {
 async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
     let text = [0x61, b'x']; // a text where a number goes; the integer 1 where a text goes
     let cases = [
-        (message_type::HELLO, "proto", &text[..]),
+        (message_type::HELLO, "protocol_version", &text[..]),
         (message_type::SESSION_SELECT, "role", &[0x01][..]),
         (message_type::STATS, "rtt_us", &text[..]),
         (message_type::ERROR, "code", &[0x01][..]),
@@ -2973,9 +2978,9 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     let (mut ch, mut agent) = started().await;
     let (mut server, client) = authed_pair().await;
     let hello = control::Hello {
-        proto: 1,
+        protocol_version: 2,
         codecs: vec![],
-        max_res: [1920, 1080],
+        max_resolution: [1920, 1080],
         transport: vec![],
         extensions: Default::default(),
         audio: vec![],
@@ -2983,7 +2988,7 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     let sel = control::SessionSelect {
         role: control::Role::Owner,
         kind: None,
-        session: None,
+        session_id: None,
     };
     let err = ErrorMessage {
         code: ErrorCode::BadMessage,
@@ -3005,7 +3010,7 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     assert!(read.is_err(), "an ignored message reached the agent");
     // A later valid resize still gets through.
     let rz = control::Resize {
-        monitor: 0,
+        monitor_id: 0,
         w: 800,
         h: 600,
     };
@@ -3075,7 +3080,7 @@ async fn the_configured_quota_holds_across_attaches_over_both_session_types() {
             csend(&client, FILE_OFFER, &fo(id, "report.txt", 1).encode());
             let (ty, body) = to_client(&mut client).await.expect("a file_cancel");
             assert_eq!(ty, FILE_CANCEL);
-            // jdvd's own quota cancel for `id`, its `retry_s` in range.
+            // jdvd's own quota cancel for `id`, its `retry_after_s` in range.
             let ok = (1..=3600).any(|r| body == quota_cancel(id, r));
             assert!(ok, "{id}: {body:?}");
         }
@@ -3300,7 +3305,7 @@ async fn audio_before_started_reaches_no_client_and_takes_no_place_in_the_rate()
         msg(
             local_channel::message_type::READY,
             &Ready {
-                proto: 1,
+                protocol_version: 1,
                 codecs: vec![Codec::Vp9],
                 audio: vec![AudioCodec::Opus],
             }

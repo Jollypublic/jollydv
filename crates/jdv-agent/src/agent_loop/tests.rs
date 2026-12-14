@@ -256,14 +256,17 @@ fn layout(b: &[u8]) -> (u32, u32) {
 fn scripted_jdvd_ready_start_started_pause_shutdown() {
     let (mut a, size, built) = agent();
 
-    // Starts paused: ready (proto, codecs) then layout_report, no media, even on a tick.
+    // Starts paused: ready (protocol_version, codecs) then layout_report, no media, even on a tick.
     a.begin().unwrap();
     a.tick(1).unwrap();
     let got = written(&mut a);
     let ids: Vec<u16> = got.iter().map(|g| g.0).collect();
     assert_eq!(ids, [0x7F07, 0x7F10]);
     let ready = Ready::decode(&got[0].1).unwrap();
-    assert_eq!((ready.proto, ready.codecs), (1, vec![Codec::Vp9]));
+    assert_eq!(
+        (ready.protocol_version, ready.codecs),
+        (1, vec![Codec::Vp9])
+    );
     assert_eq!(layout(&got[1].1), (64, 32));
     assert_eq!(a.src.pauses, 1);
 
@@ -356,7 +359,16 @@ fn with_resizer(a: &mut TestAgent, size: &Size, refuse: bool) -> Asked {
     asked
 }
 fn resize_msg(monitor: u64, w: u64, h: u64) -> Message {
-    msg(0x0007, Resize { monitor, w, h }.encode().to_vec())
+    msg(
+        0x0007,
+        Resize {
+            monitor_id: monitor,
+            w,
+            h,
+        }
+        .encode()
+        .to_vec(),
+    )
 }
 
 #[test]
@@ -1555,7 +1567,7 @@ impl Injector for Repeats {
     }
 }
 
-/// Each `client_alive` and relayed `ack` reaches the injector, and the loop
+/// Each `client_alive` and `relayed_frame_ack` reaches the injector, and the loop
 /// wakes for a key repeat at its due time, between captures.
 #[test]
 fn the_loop_wakes_for_a_repeat_and_passes_on_client_messages() {

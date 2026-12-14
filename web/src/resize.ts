@@ -15,11 +15,11 @@ export function createResizer(
 ) {
   let timer: unknown;
   return {
-    request(monitor: number, w: number, h: number) {
+    request(monitor_id: number, w: number, h: number) {
       if (timer !== undefined) clear(timer);
       timer = set(() => {
         timer = undefined;
-        send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.resize, encode({ monitor, w: Math.round(w), h: Math.round(h) }), FLAG_CBOR));
+        send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.resize, encode({ monitor_id, w: Math.round(w), h: Math.round(h) }), FLAG_CBOR));
       }, RESIZE_DEBOUNCE_MS);
     },
   };

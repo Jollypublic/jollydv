@@ -38,7 +38,7 @@ impl Drop for Probe {
     }
 }
 
-/// The `/login` body's owner is zeroed once its last `Bytes` handle drops, not before.
+/// The `/sign-in` body's owner is zeroed once its last `Bytes` handle drops, not before.
 #[test]
 fn wiped_zeroes_its_bytes_once_the_last_handle_drops() {
     let seen = Arc::new(Mutex::new(None));
@@ -302,6 +302,37 @@ async fn upgrade_offering_deflate(f: &Fx) -> String {
     String::from_utf8(got).unwrap()
 }
 
+/// The old sign-in path answers as any unknown path does, from the bundle: 404 to a GET, 405 with `Allow: GET, HEAD`
+/// to a POST. The credentials it is sent never reach the sign-in.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_old_sign_in_path_is_an_unknown_path() {
+    let f = start("old-path", false).await;
+    let json = "origin: https://localhost\r\ncontent-type: application/json\r\n";
+    let creds = r#"{"user":"alice","password":"pw"}"#;
+    // The status line and the `Allow` header, if any.
+    let answer = |res: &str| {
+        let mut lines = res.lines();
+        let status = lines.next().unwrap_or_default().to_owned();
+        let allow = lines.find(|l| l.to_ascii_lowercase().starts_with("allow:"));
+        (status, allow.map(str::to_ascii_lowercase))
+    };
+    let cases = [
+        ("GET", "404", None),
+        ("POST", "405", Some("allow: get, head")),
+    ];
+    for (method, want, allow) in cases {
+        // retired-name-kept: the old sign-in path, refused
+        let old = send_raw(&f, &format!("{method} /login"), json, creds).await;
+        let unknown = send_raw(&f, &format!("{method} /nope"), json, creds).await;
+        let (status, got) = answer(&old);
+        assert!(status.starts_with(&format!("HTTP/1.1 {want}")), "{old}");
+        assert_eq!(got.as_deref(), allow, "{old}");
+        assert_eq!(answer(&old), answer(&unknown));
+        assert!(!old.contains("token"), "{old}");
+    }
+}
+
 /// Through the service: every route, error and refusal carries
 /// the header set, the app page its own CSP, and the 101 no extension.
 #[cfg(unix)]
@@ -314,15 +345,15 @@ async fn every_response_carries_the_security_headers() {
     let cases: [(&str, &str, String, &str, &str); 9] = [
         ("GET /", "", String::new(), "200", CSP_APP),
         ("GET /index.html", "", String::new(), "200", CSP_APP),
-        ("POST /login", json, creds("pw"), "200", CSP_OTHER),
-        ("POST /login", json, creds("bad"), "401", CSP_OTHER),
+        ("POST /sign-in", json, creds("pw"), "200", CSP_OTHER),
+        ("POST /sign-in", json, creds("bad"), "401", CSP_OTHER),
         ("GET /source", "", String::new(), "200", CSP_OTHER),
         ("GET /licenses", "", String::new(), "200", CSP_OTHER),
         ("GET /missing.js", "", String::new(), "404", CSP_OTHER),
-        ("GET /login", "", String::new(), "405", CSP_OTHER),
+        ("GET /sign-in", "", String::new(), "405", CSP_OTHER),
         // Read whole (one byte past the cap), so the close can't reset the reply.
         (
-            "POST /login",
+            "POST /sign-in",
             json,
             "a".repeat(MAX_BODY + 1),
             "413",
@@ -340,7 +371,7 @@ async fn every_response_carries_the_security_headers() {
         }
         // An over-long head is hyper's own 431 now, outside the set (protocol
         // §3.1); the router's 431 is covered by login.rs's direct test.
-        let res = send_raw(fx, "POST /login", &pad, &creds("pw")).await;
+        let res = send_raw(fx, "POST /sign-in", &pad, &creds("pw")).await;
         assert!(res.starts_with("HTTP/1.1 431"), "{res}");
         assert!(!res.to_ascii_lowercase().contains("cache-control"), "{res}");
         let head = upgrade_offering_deflate(fx).await;
@@ -363,11 +394,11 @@ async fn an_over_long_head_is_refused_while_hyper_reads_it() {
     let json = "origin: https://localhost\r\ncontent-type: application/json\r\n";
     let creds = r#"{"user":"alice","password":"pw"}"#;
     let pad = |kib: usize| format!("{json}x-pad: {}\r\n", "x".repeat(kib * 1024));
-    let big = send(&f, "POST /login", &pad(9), creds).await;
+    let big = send(&f, "POST /sign-in", &pad(9), creds).await;
     assert!(big.starts_with("http/1.1 431"), "{big}");
     assert!(!big.contains("cache-control"), "{big}");
     assert!(!big.contains("headers_too_large"), "{big}");
-    let ok = send(&f, "POST /login", &pad(7), creds).await;
+    let ok = send(&f, "POST /sign-in", &pad(7), creds).await;
     assert!(ok.starts_with("http/1.1 200"), "{ok}");
     assert!(ok.contains(r#"{"token":""#), "{ok}");
 }
@@ -433,7 +464,7 @@ async fn routes_answer_and_every_response_is_no_store() {
     let missing = get(&f, "/missing.js").await;
     assert!(missing.starts_with("http/1.1 404"));
     let bad = "origin: https://evil.test\r\ncontent-type: application/json\r\n";
-    let login = send(&f, "POST /login", bad, "{}").await;
+    let login = send(&f, "POST /sign-in", bad, "{}").await;
     assert!(login.starts_with("http/1.1 403"), "{login}");
     for r in [&index, &js, &source, &missing, &login] {
         assert!(r.contains("cache-control: no-store"), "{r}");
@@ -913,12 +944,12 @@ async fn wt_start(name: &str, on: bool) -> Fx {
     launch(dir, cfg, true).await
 }
 
-/// alice's token from `POST /login`; once it is answered, `serve_with`'s accept loop runs.
+/// alice's token from `POST /sign-in`; once it is answered, `serve_with`'s accept loop runs.
 async fn token(f: &Fx) -> [u8; 32] {
     let json = "Origin: https://localhost\r\nContent-Type: application/json\r\n";
     let res = send_raw(
         f,
-        "POST /login",
+        "POST /sign-in",
         json,
         r#"{"user":"alice","password":"pw"}"#,
     )
@@ -1478,7 +1509,7 @@ async fn class_client(f: &Fx, i: usize) -> Result<(), String> {
     let body = format!(r#"{{"user":"user{i}","password":"pw"}}"#);
     let json = "Origin: https://localhost\r\nContent-Type: application/json";
     let post = format!(
-        "POST /login HTTP/1.1\r\nHost: localhost\r\n{json}\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /sign-in HTTP/1.1\r\nHost: localhost\r\n{json}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let (h, body) = ask(post).await.map_err(at("login"))?;
@@ -2052,10 +2083,10 @@ async fn a_response_stalled_mid_body_is_closed_at_10s_not_5s() {
     assert!(fetch_big("stall-12", Duration::from_secs(12), Duration::ZERO).await < BIG);
 }
 
-/// The body of a failed `/login`'s 401.
+/// The body of a failed `/sign-in`'s 401.
 const AUTH_FAILED: usize = r#"{"error":"auth_failed"}"#.len();
 
-/// Reads a failed `/login`'s 401, head and body: the header set makes the head long enough
+/// Reads a failed `/sign-in`'s 401, head and body: the header set makes the head long enough
 /// that the body may come in a later read.
 async fn read_401<R: AsyncReadExt + Unpin>(t: &mut R) {
     let (head, have) = read_head_text(t).await;
@@ -2064,17 +2095,17 @@ async fn read_401<R: AsyncReadExt + Unpin>(t: &mut R) {
     assert_eq!(read_body(t, rest, Duration::ZERO).await, rest);
 }
 
-/// A failing `/login` attempt for `user`.
+/// A failing `/sign-in` attempt for `user`.
 fn bad_login(user: &str) -> String {
     let body = format!(r#"{{"user":"{user}","password":"wrong"}}"#);
     format!(
-        "POST /login HTTP/1.1\r\nHost: localhost\r\nOrigin: https://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /sign-in HTTP/1.1\r\nHost: localhost\r\nOrigin: https://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     )
 }
 
 /// #589, on the real path: requests pipelined behind a large download
-/// keep the response rules. A `/login` attempt waits about 6 s in its user's queue, so its
+/// keep the response rules. A `/sign-in` attempt waits about 6 s in its user's queue, so its
 /// response has no deadline before its first byte, and a large download behind it is read
 /// slowly over more than 5 s. (hyper reads a pipelined request once the response before it
 /// is flushed, unless a request body is drained later; the `Timers` tests pin that case.)

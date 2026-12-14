@@ -1,4 +1,4 @@
-//! `/login` with a Windows account.
+//! `/sign-in` with a Windows account.
 //!
 //! The typed name is parsed first (`account_name::parse`), with no OS call, and a name that doesn't parse never reaches
 //! the `Logon` seam. The check runs on the blocking pool, and the token's groups decide membership of Administrators
@@ -90,7 +90,7 @@ impl Signin {
         self.budget.0.check((key, local), now())
     }
 
-    /// The real check, one for the process, which `/login` and the attaches share.
+    /// The real check, one for the process, which `/sign-in` and the attaches share.
     #[cfg(windows)]
     pub(crate) fn system() -> Arc<Self> {
         static SYSTEM: std::sync::OnceLock<Arc<Signin>> = std::sync::OnceLock::new();
@@ -141,7 +141,7 @@ impl Signin {
         recheck(account, members.as_deref().map_err(|&code| code))
     }
 
-    /// `/login`'s blocking step alone, for `jdvd.exe selftest`'s sign-in lines: no failure budget, limiter,
+    /// `/sign-in`'s blocking step alone, for `jdvd.exe selftest`'s sign-in lines: no failure budget, limiter,
     /// token or audit line. `password` is zeroed whatever the outcome, as in [`login`].
     pub(crate) fn selftest(&self, user: &str, password: Zeroizing<Vec<u8>>) -> Result<(), Why> {
         let account = account_name::parse(user, &self.computer);
@@ -232,7 +232,7 @@ impl fmt::Display for Why {
     }
 }
 
-/// `/login`'s Windows step, after login.rs's request rules: `user` and `password` as the body held them.
+/// `/sign-in`'s Windows step, after login.rs's request rules: `user` and `password` as the body held them.
 pub(crate) async fn login(
     router: &Router,
     signin: &Signin,

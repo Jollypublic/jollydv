@@ -711,16 +711,16 @@ impl FileRelay {
     }
 
     /// A quota refusal of transfer `id` of `size` bytes: the client's cancel with its retry time
-    /// (`retry_s`), and the session's "reached" line when it is due, which the
+    /// (`retry_after_s`), and the session's "reached" line when it is due, which the
     /// caller puts last, outside the fold.
     fn quota_refused(&mut self, id: u64, size: u64, now: Instant) -> (Action, Option<Action>) {
-        let retry_s = self.quota.retry_s(now, size);
-        let cancel = Action::ToClient(message_type::FILE_CANCEL, quota_cancel(id, retry_s));
+        let retry_after_s = self.quota.retry_after_s(now, size);
+        let cancel = Action::ToClient(message_type::FILE_CANCEL, quota_cancel(id, retry_after_s));
         let reached = self.quota.reached(now).then(|| {
             let (q, l) = (&self.quota, self.quota.limits());
             Action::Summary(format!(
                 "file quota session={} user=\"{}\" reached held={} held_bytes={} limit={} \
-                 limit_bytes={} retry_s={retry_s}",
+                 limit_bytes={} retry_after_s={retry_after_s}",
                 self.session,
                 self.user.escape_debug(),
                 q.held(),

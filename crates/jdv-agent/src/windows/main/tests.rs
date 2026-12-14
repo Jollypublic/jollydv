@@ -200,7 +200,12 @@ fn a_resize_is_answered_unsupported() {
     // Nothing is resized or recreated and the agent serves on to end-of-file,
     // having sent what it sends without the request: no second `layout_report`.
     let (monitor, w, h) = (0, 800, 600);
-    let resize = Resize { monitor, w, h }.encode();
+    let resize = Resize {
+        monitor_id: monitor,
+        w,
+        h,
+    }
+    .encode();
     let (ran, _, got) = served(&local_message(JdvdToAgent, message_type::RESIZE, &resize));
     assert_eq!(ran, Ok(()));
     assert_eq!(got, served(&[]).2);

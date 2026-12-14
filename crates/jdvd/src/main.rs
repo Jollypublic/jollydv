@@ -73,7 +73,7 @@ const HELP: &str = "usage: jdvd [flags]
   --xkb-layout NAME       keyboard layout of new sessions (default: us)
   --max-bitrate-bps N     encoder bitrate ceiling (default: 10000000)
   --max-fps N             frame rate ceiling (default: 30)
-  --idle-timeout SECS     end a session left unattended this long (default: off)
+  --idle-timeout-s SECS   end a session left unattended this long (default: off)
   --listen ADDR:PORT      an address and port to serve on; may be given more than once (default: loopback, port 8443)
   --tls-cert PATH         PEM certificate, with --tls-key (default: self-signed)
   --tls-key PATH          PEM private key, with --tls-cert
@@ -163,7 +163,7 @@ const WINDOWS_OPENH264_DEFAULT: &str = "(default: openh264.dll next to jdvd)";
 /// The flags that take a value.
 #[rustfmt::skip]
 const VALUE_FLAGS: [&str; 20] = [
-    "--agent-path", "--xkb-layout", "--max-bitrate-bps", "--max-fps", "--idle-timeout",
+    "--agent-path", "--xkb-layout", "--max-bitrate-bps", "--max-fps", "--idle-timeout-s",
     "--tls-cert", "--tls-key", "--openh264-path", "--web-dir", "--source-url",
     "--session-worker-path", "--file-transfer", "--file-quota-transfers", "--file-quota-gib",
     "--webtransport", "--audio", "--clipboard", "--listen", "--trusted-source", "--allow-group",
@@ -663,7 +663,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Opts>, String>
             "--xkb-layout" => layout = v.clone(),
             "--max-bitrate-bps" => cfg.lifecycle.max_bitrate_bps = num()?,
             "--max-fps" => cfg.lifecycle.max_fps = num()?,
-            "--idle-timeout" => {
+            "--idle-timeout-s" => {
                 cfg.lifecycle.idle_timeout = Some(std::time::Duration::from_secs(num()?))
             }
             "--listen" => {

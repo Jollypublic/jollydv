@@ -113,7 +113,7 @@ test("a socket close reconnects; superseded and a dropped token stop the loop", 
 
   const b = setup();
   b.r.start();
-  b.store.delete(TOKEN_KEY); // bye logout / expired
+  b.store.delete(TOKEN_KEY); // bye sign_out / expired
   b.made[0].close();
   t.mock.timers.tick(60000);
   assert.equal(b.made.length, 1);

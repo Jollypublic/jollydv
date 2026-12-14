@@ -34,7 +34,7 @@ test("resize is debounced 300 ms and only the last size is sent", () => {
   const h = decodeHeader(sent[0]!);
   assert.equal(validateHeader(h, "c2s")?.name, "resize");
   assert.equal(h.flags, FLAG_CBOR);
-  assert.deepEqual(decode(sent[0]!.subarray(HEADER_LEN)), { monitor: 0, w: 1024, h: 768 });
+  assert.deepEqual(decode(sent[0]!.subarray(HEADER_LEN)), { monitor_id: 0, w: 1024, h: 768 });
   t.advance(1000);
   assert.equal(sent.length, 1);
 });

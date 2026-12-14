@@ -1,8 +1,8 @@
 //! The key-repeat machine: the agent repeats a held key, and stops once the client goes quiet.
 //!
 //! Pure: no OS call. The caller passes host CLOCK_MONOTONIC times in microseconds, feeds every
-//! client key event, `pause` (which detach sends), desktop change and `client_alive`/relayed
-//! `ack`, wakes at [`Repeat::next_due`] and injects each [`Fire`] as a key-down of its code.
+//! client key event, `pause` (which detach sends), desktop change and `client_alive`/
+//! `relayed_frame_ack`, wakes at [`Repeat::next_due`] and injects each [`Fire`] as a key-down of its code.
 
 /// The first repeat's delay after the key-down (a draft value).
 // draft: SELFTEST input-repeat
@@ -11,7 +11,7 @@ pub const FIRST_US: u64 = 500_000;
 // draft: SELFTEST input-repeat
 pub const EVERY_US: u64 = 50_000;
 /// No repeat more than this long after the last client message, so a lost key-up can't keep a
-/// key repeating; longer than the client's once-a-second `clock` echo (a draft value).
+/// key repeating; longer than the client's once-a-second `clock_sync` echo (a draft value).
 // draft: SELFTEST input-repeat
 pub const SILENCE_US: u64 = 3_000_000;
 
@@ -50,7 +50,7 @@ pub enum Event<'a> {
     DesktopChanged,
     /// The session was paused, or the client detached: jdvd sends `pause` for both.
     Pause,
-    /// A `client_alive` or a relayed `ack`.
+    /// A `client_alive` or a `relayed_frame_ack`.
     ClientAlive,
     /// Time passed; fires when a repeat is due.
     Tick,
