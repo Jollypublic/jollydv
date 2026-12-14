@@ -5,12 +5,18 @@
 //! The first end fixes the reason and writes `ended <reason>` once. `desktop` and `signal` start a grace of
 //! [`GRACE`] and stop only at EOF on the control pipe, a child's exit or the grace's end, so jdvd can end the session
 //! (and tell the client) before the agent's channel closes; every other reason stops at once. A later end never
-//! changes the reason. After [`Action::Exit`] the machine returns nothing.
+//! changes the reason. The agent's exit is an end only after [`AGENT_WAIT`]: at a logout the agent can exit a poll
+//! round before the desktop does, and the desktop's exit, or a signal, within the wait is the end instead. After
+//! [`Action::Exit`] the machine returns nothing.
 
 use std::time::Duration;
 
 /// How long the worker waits for EOF on its control pipe after `ended desktop` or `ended signal`.
 pub const GRACE: Duration = Duration::from_secs(5);
+
+/// How long the worker waits, after the agent exits, for the desktop's exit or a signal before it writes
+/// `ended agent`. It must end well inside jdvd's 2 s wait after an agent EOF (`spec/local-channel.md` §1.1).
+pub const AGENT_WAIT: Duration = Duration::from_secs(1);
 
 /// One of the session's programs the worker holds a pidfd of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +50,8 @@ pub enum Event {
 pub enum Action {
     /// Write this line, without its `\n`, to the status pipe.
     Write(String),
-    /// Start a timer of [`GRACE`] that feeds [`Event::GraceOver`].
-    StartGrace,
+    /// Start a timer of this length that feeds [`Event::GraceOver`].
+    StartGrace(Duration),
     /// Kill and reap the agent, then the desktop, then Xorg.
     Stop,
     /// `pam_close_session`, `pam_setcred(PAM_DELETE_CRED)`, `pam_end`.
@@ -87,6 +93,8 @@ impl Reason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Running,
+    /// The agent has exited; [`AGENT_WAIT`] is running.
+    AgentGone,
     Grace,
     Done,
 }
@@ -122,6 +130,13 @@ impl Machine {
     pub fn on(&mut self, event: Event) -> Vec<Action> {
         match self.phase {
             Phase::Done => Vec::new(),
+            Phase::AgentGone => match event {
+                Event::Exited(Child::Desktop) => self.end(Reason::Desktop),
+                Event::Signal => self.end(Reason::Signal),
+                // `opened` comes before the agent is launched.
+                Event::Opened(_) => Vec::new(),
+                _ => self.end(Reason::Agent),
+            },
             Phase::Grace => match event {
                 Event::ControlEof | Event::Exited(_) | Event::GraceOver => self.stop(),
                 // `opened` must precede any `ended`, so a late one is only remembered for the teardown.
@@ -148,7 +163,10 @@ impl Machine {
                 Event::OpenFailed | Event::LaunchFailed => self.end(Reason::Error),
                 Event::Exited(Child::Xorg) => self.end(Reason::Xorg),
                 Event::Exited(Child::Desktop) => self.end(Reason::Desktop),
-                Event::Exited(Child::Agent) => self.end(Reason::Agent),
+                Event::Exited(Child::Agent) => {
+                    self.phase = Phase::AgentGone;
+                    vec![Action::StartGrace(AGENT_WAIT)]
+                }
                 Event::ControlEof => self.end(Reason::Stop),
                 Event::Signal => self.end(Reason::Signal),
                 // No grace is running: a stray timer.
@@ -162,7 +180,7 @@ impl Machine {
         let mut actions = vec![Action::Write(format!("ended {}", reason.as_str()))];
         if reason.graced() {
             self.phase = Phase::Grace;
-            actions.push(Action::StartGrace);
+            actions.push(Action::StartGrace(GRACE));
         } else {
             actions.extend(self.stop());
         }
@@ -218,7 +236,6 @@ mod tests {
     fn immediate_reasons_stop_at_once() {
         for (event, reason, code) in [
             (Event::Exited(Child::Xorg), "xorg", 0),
-            (Event::Exited(Child::Agent), "agent", 0),
             (Event::ControlEof, "stop", 0),
             (Event::LaunchFailed, "error", 1),
         ] {
@@ -240,7 +257,7 @@ mod tests {
                 let mut m = opened();
                 assert_eq!(
                     m.on(event.clone()),
-                    vec![w(&format!("ended {reason}")), StartGrace]
+                    vec![w(&format!("ended {reason}")), StartGrace(GRACE)]
                 );
                 assert_eq!(m.on(ender.clone()), teardown(0), "{event:?} {ender:?}");
                 assert_eq!(m.reason().unwrap().as_str(), reason);
@@ -259,7 +276,7 @@ mod tests {
                 Event::LaunchFailed,
             ],
         );
-        assert_eq!(got, vec![w("ended desktop"), StartGrace]);
+        assert_eq!(got, vec![w("ended desktop"), StartGrace(GRACE)]);
         assert_eq!(m.on(Event::GraceOver), teardown(0));
         assert_eq!(m.reason(), Some(Reason::Desktop));
     }
@@ -269,7 +286,7 @@ mod tests {
         let mut m = opened();
         assert_eq!(
             m.on(Event::Exited(Child::Desktop)),
-            vec![w("ended desktop"), StartGrace]
+            vec![w("ended desktop"), StartGrace(GRACE)]
         );
         assert_eq!(m.on(Event::Exited(Child::Xorg)), teardown(0));
         assert_eq!(m.reason(), Some(Reason::Desktop));
@@ -280,7 +297,7 @@ mod tests {
     fn signal_then_agent_exit_in_one_round_is_signal() {
         let mut m = opened();
         let got = run(&mut m, vec![Event::Signal, Event::Exited(Child::Agent)]);
-        let mut want = vec![w("ended signal"), StartGrace];
+        let mut want = vec![w("ended signal"), StartGrace(GRACE)];
         want.extend(teardown(0));
         assert_eq!(got, want);
         assert_eq!(m.reason(), Some(Reason::Signal));
@@ -314,7 +331,10 @@ mod tests {
         // An `Opened` after `ended` (a signal before the PAM session was reported) is not written, but its
         // session is still closed.
         let mut m = Machine::new();
-        assert_eq!(m.on(Event::Signal), vec![w("ended signal"), StartGrace]);
+        assert_eq!(
+            m.on(Event::Signal),
+            vec![w("ended signal"), StartGrace(GRACE)]
+        );
         assert!(m.on(Event::Opened("c7".into())).is_empty());
         assert_eq!(m.on(Event::GraceOver), teardown(0));
     }
@@ -337,13 +357,68 @@ mod tests {
         for first in all() {
             let mut m = opened();
             let mut got = m.on(first.clone());
-            if got.last() == Some(&StartGrace) {
+            while matches!(got.last(), Some(StartGrace(_))) {
                 got = m.on(Event::GraceOver);
             }
             if !matches!(got.last(), Some(Exit(_))) {
                 continue; // `Opened` again or a stray `GraceOver`: not an end
             }
             assert!(run(&mut m, all()).is_empty(), "after {first:?}");
+        }
+    }
+
+    #[test]
+    fn the_agent_wait_ends_inside_jdvds_two_seconds() {
+        assert_eq!(AGENT_WAIT, Duration::from_secs(1));
+    }
+
+    /// A logout: the agent can hit an X error and exit a poll round before the desktop does.
+    #[test]
+    fn an_agent_exit_then_the_desktop_within_the_wait_is_desktop() {
+        let mut m = opened();
+        assert_eq!(
+            m.on(Event::Exited(Child::Agent)),
+            vec![StartGrace(AGENT_WAIT)]
+        );
+        assert_eq!(m.reason(), None);
+        assert_eq!(
+            m.on(Event::Exited(Child::Desktop)),
+            vec![w("ended desktop"), StartGrace(GRACE)]
+        );
+        assert_eq!(m.on(Event::ControlEof), teardown(0));
+        assert_eq!(m.reason(), Some(Reason::Desktop));
+    }
+
+    #[test]
+    fn an_agent_exit_then_a_signal_within_the_wait_is_signal() {
+        let mut m = opened();
+        let got = run(&mut m, vec![Event::Exited(Child::Agent), Event::Signal]);
+        assert_eq!(
+            got,
+            vec![StartGrace(AGENT_WAIT), w("ended signal"), StartGrace(GRACE)]
+        );
+        assert_eq!(m.reason(), Some(Reason::Signal));
+    }
+
+    /// The desktop still running when the wait is over, or any other end first: `agent`, as before.
+    #[test]
+    fn an_agent_exit_with_the_desktop_still_running_is_agent() {
+        for ender in [
+            Event::GraceOver,
+            Event::ControlEof,
+            Event::Exited(Child::Xorg),
+            Event::LaunchFailed,
+        ] {
+            let mut m = opened();
+            assert_eq!(
+                m.on(Event::Exited(Child::Agent)),
+                vec![StartGrace(AGENT_WAIT)]
+            );
+            let mut want = vec![w("ended agent")];
+            want.extend(teardown(0));
+            assert_eq!(m.on(ender.clone()), want, "{ender:?}");
+            assert_eq!(m.reason(), Some(Reason::Agent));
+            assert!(m.on(Event::Exited(Child::Desktop)).is_empty(), "{ender:?}");
         }
     }
 

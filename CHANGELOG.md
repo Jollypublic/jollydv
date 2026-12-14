@@ -9,6 +9,12 @@ All notable changes to JollyDV are listed here. To install it, see
   [docs/NAMING.md](docs/NAMING.md): one term for each concept, in every layer. The internal renames change no
   behaviour; the names an operator sees, and the new protocol version check, are under "Upgrading".
 
+### Linux
+
+- Logging out of the desktop shows "Your desktop session ended" again every time. Before, the session agent
+  sometimes exited a moment before the desktop at a logout, the server took that for an agent failure, and the page
+  reconnected to a new desktop.
+
 ### Upgrading
 
 No old name below is kept as an alias: each one is refused, or answered as an unknown one would be.

@@ -14,7 +14,7 @@ fn main() {} // Linux only
 mod linux {
     use jdv_platform_linux::pam_session::{PamError, PamSession};
     use jdv_platform_linux::session::{LaunchSpec, Login, Session};
-    use jdv_platform_linux::session_worker::{Action, Child, Event, GRACE, Machine};
+    use jdv_platform_linux::session_worker::{Action, Child, Event, Machine};
     use jdv_platform_linux::{logind, session_worker_args as checks, spawn::SpawnSpec};
     use std::ffi::{c_int, c_short, c_ulong};
     use std::fmt::Display;
@@ -122,7 +122,7 @@ mod linux {
             for a in self.m.on(e) {
                 match a {
                     Action::Write(line) => warn(id, "status", writeln!(self.status, "{line}")),
-                    Action::StartGrace => self.grace = Some(Instant::now() + GRACE),
+                    Action::StartGrace(d) => self.grace = Some(Instant::now() + d),
                     // Drop kills and reaps the agent, the desktop and Xorg; with no cgroup nothing else can fail.
                     Action::Stop => drop(self.session.take()),
                     Action::ClosePam => {
