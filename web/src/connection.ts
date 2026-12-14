@@ -78,11 +78,11 @@ export interface Options {
   token: string;
   storage: Store;
   ws?: (url: string) => WebSocket;
-  /** The wire to use; `createWebSocketTransport(url, ws)` if omitted. */
-  wire?: () => Transport;
+  /** The transport to use; `createWebSocketTransport(url, ws)` if omitted. */
+  createTransport?: () => Transport;
   /** The client clock in µs. */
   now?: () => number;
-  maxRes?: [number, number];
+  maxResolution?: [number, number];
   /** Called after each server message is handled (the reconnect loop's silence timer). */
   onMessage?: () => void;
   /** Called when the socket closes, whatever the cause. */
@@ -109,9 +109,9 @@ export class Connection {
   /** `console_state` messages dropped for failing the schema. */
   consoleStateDrops = 0;
   notice = "";
-  /** The wire's transport, as `hello.transport` names it. */
-  readonly transport: TransportKind;
-  private wire: Transport;
+  /** The transport's kind, as `hello.transport` names it. */
+  readonly transportKind: TransportKind;
+  private transport: Transport;
   private o: Options;
   private now: () => number;
   /** When the last message of any type arrived (µs on `now`'s clock); jdvd sends `clock_sync` once a second. */
@@ -122,22 +122,22 @@ export class Connection {
     const now = (this.now = o.now ?? (() => Math.round(performance.now() * 1000)));
     this.lastMsg = now();
     o.storage.setItem(TOKEN_KEY, o.token);
-    const wire = (this.wire = (o.wire ?? (() => createWebSocketTransport(o.url, o.ws)))());
-    this.transport = wire.transport;
-    wire.onopen = () => {
+    const transport = (this.transport = (o.createTransport ?? (() => createWebSocketTransport(o.url, o.ws)))());
+    this.transportKind = transport.transport;
+    transport.onopen = () => {
       this.state = "authenticating";
       // auth: channel 0, flags 0, the 32 raw token bytes (protocol §3 step 2).
-      wire.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.auth, fromB64url(o.token)));
+      transport.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.auth, fromB64url(o.token)));
     };
-    wire.onclose = (error) => {
+    transport.onclose = (error) => {
       if (error !== undefined) {
-        // The wire closed itself on bad input (a WebSocket text message): the session fails with it.
+        // The transport closed itself on bad input (a WebSocket text message): the session fails with it.
         this.state = "error";
         this.notice = error;
       } else if (this.state !== "superseded" && this.state !== "error") this.state = "closed";
       o.onClose?.();
     };
-    wire.onmessage = (raw) => {
+    transport.onmessage = (raw) => {
       const t2 = (this.lastMsg = now());
       o.onRaw?.(raw);
       try {
@@ -152,48 +152,48 @@ export class Connection {
   }
 
   close() {
-    this.wire.close();
+    this.transport.close();
   }
 
   /** Signs out (protocol §3 step 5): on a socket that has had `auth_ok`, `bye sign_out` so jdvd
    *  revokes the token; the stored token goes in every state, so the reconnect loop stops. Returns whether a
    *  `bye` was sent and is likely to arrive (nothing buffered before it, a message within 3 s): if
    *  not, the caller revokes with `revokeToken`. */
-  logout(): boolean {
+  signOut(): boolean {
     const authed = this.state === "negotiating" || this.state === "selecting" || this.state === "active";
     this.o.storage.removeItem(TOKEN_KEY); // before the send, so a throw can't leave it stored
     let sent = false;
     if (authed) {
       try {
-        const safe = !(this.wire.buffered > 0) && this.now() - this.lastMsg <= 3_000_000;
+        const safe = !(this.transport.buffered > 0) && this.now() - this.lastMsg <= 3_000_000;
         this.send(MESSAGE_TYPE.bye, { reason: "sign_out" });
         sent = safe;
       } catch { /* the caller revokes on a socket of its own */ }
       this.state = "closed";
     }
     this.notice = "signed out";
-    this.wire.close();
+    this.transport.close();
     return sent;
   }
 
-  /** The wire's `buffered` (a socket's `bufferedAmount`): bytes sent but not yet on the wire. */
+  /** The transport's `buffered` (a socket's `bufferedAmount`): bytes sent but not yet on the wire. */
   get bufferedAmount(): number {
-    return this.wire.buffered;
+    return this.transport.buffered;
   }
 
   /** Writes an already-encoded message to the wire unchanged. */
   sendRaw(msg: Uint8Array) {
-    this.wire.send(msg);
+    this.transport.send(msg);
   }
 
   private send(type: number, v: Value) {
-    this.wire.send(encodeMessage(0, type, encode(v), FLAG_CBOR));
+    this.transport.send(encodeMessage(0, type, encode(v), FLAG_CBOR));
   }
 
   private fail(notice: string) {
     this.state = "error";
     this.notice = notice;
-    this.wire.close();
+    this.transport.close();
   }
 
   private on(name: string, v: Value, t2: number, now: () => number) {
@@ -204,10 +204,10 @@ export class Connection {
     switch (name) {
       case "auth_ok": {
         this.state = "negotiating";
-        const res = this.o.maxRes ?? [screen.width * devicePixelRatio, screen.height * devicePixelRatio];
+        const res = this.o.maxResolution ?? [screen.width * devicePixelRatio, screen.height * devicePixelRatio];
         const max_resolution = res.map(Math.round);
         const hello: Body = {
-          protocol_version: PROTOCOL_VERSION, codecs: this.o.codecs, max_resolution, transport: [this.transport], extensions: {},
+          protocol_version: PROTOCOL_VERSION, codecs: this.o.codecs, max_resolution, transport: [this.transportKind], extensions: {},
         };
         if (this.o.audio?.length) hello.audio = [...this.o.audio];
         this.send(MESSAGE_TYPE.hello, hello);
@@ -260,7 +260,7 @@ export class Connection {
           this.state = "closed";
           this.notice = `disconnected: ${String(m.reason)}`;
         }
-        this.wire.close();
+        this.transport.close();
         break;
     }
   }
@@ -270,12 +270,12 @@ export class Connection {
  *  closes; never `hello`. True once the `bye` is sent; false on any other reply, a close before `auth_ok` or
  *  after `timeoutMs`. Never rejects. */
 export function revokeToken(o: {
-  url: string; token: string; ws?: (url: string) => WebSocket; wire?: () => Transport; timeoutMs?: number;
+  url: string; token: string; ws?: (url: string) => WebSocket; createTransport?: () => Transport; timeoutMs?: number;
 }): Promise<boolean> {
   return new Promise((resolve) => {
     let ws: Transport;
     try {
-      ws = (o.wire ?? (() => createWebSocketTransport(o.url, o.ws)))();
+      ws = (o.createTransport ?? (() => createWebSocketTransport(o.url, o.ws)))();
     } catch {
       return resolve(false);
     }

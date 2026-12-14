@@ -249,10 +249,10 @@ test("without onGaveUp the old overlay text is shown on the error give-up and su
 
 test("video is discarded until a keyframe", () => {
   const g = new KeyframeGate();
-  assert.equal(g.accept(false), false);
-  assert.equal(g.accept(true), true);
-  assert.equal(g.accept(false), true);
+  assert.equal(g.admits(false), false);
+  assert.equal(g.admits(true), true);
+  assert.equal(g.admits(false), true);
   g.reset();
-  assert.equal(g.accept(false), false);
-  assert.equal(g.accept(true), true);
+  assert.equal(g.admits(false), false);
+  assert.equal(g.admits(true), true);
 });

@@ -40,7 +40,7 @@ function setup(codecs: Codec[] = ["vp9", "h264"]) {
   let t = 1000;
   let url = "";
   const s = new Connection({
-    url: "wss://desk.example:8443/ws", codecs, token: TOKEN, storage, maxRes: [1920, 1080], now: () => t++,
+    url: "wss://desk.example:8443/ws", codecs, token: TOKEN, storage, maxResolution: [1920, 1080], now: () => t++,
     ws: (u) => ((url = u), ws as unknown as WebSocket),
   });
   return { ws, s, store, storage, url: () => url };
@@ -66,7 +66,7 @@ test("console_state is kept, listened to, and a bad one is counted without endin
   const ws = new MockWs();
   const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   const s = new Connection({
-    url: "wss://desk.example:8443/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1920, 1080],
+    url: "wss://desk.example:8443/ws", codecs: ["vp9"], token: TOKEN, storage, maxResolution: [1920, 1080],
     ws: () => ws as unknown as WebSocket, onConsoleState: (c) => seen.push(c),
   });
   ws.onopen!();
@@ -154,7 +154,7 @@ test("a protocol_version refusal reloads once, a second one shows the error, and
   const negotiating = () => {
     const ws = new MockWs();
     const s = new Connection({
-      url: "wss://desk.example:8443/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1920, 1080],
+      url: "wss://desk.example:8443/ws", codecs: ["vp9"], token: TOKEN, storage, maxResolution: [1920, 1080],
       ws: () => ws as unknown as WebSocket, reload: () => void reloads++,
     });
     ws.onopen!();
@@ -225,44 +225,44 @@ const inState: Record<string, () => ReturnType<typeof setup>> = {
   error: () => { const c = inState.negotiating(); c.ws.recv(T.error, { code: "unsupported" }); return c; },
 };
 
-test("logout sends bye sign_out on its socket after auth_ok, never before or after the end; the token goes in every state", () => {
+test("signOut sends bye sign_out on its socket after auth_ok, never before or after the end; the token goes in every state", () => {
   for (const [state, make] of Object.entries(inState)) {
     const c = make();
     assert.equal(c.s.state, state);
     const sent = c.ws.sent.length;
     const authed = ["negotiating", "selecting", "active"].includes(state);
-    assert.equal(c.s.logout(), authed, state);
+    assert.equal(c.s.signOut(), authed, state);
     assert.equal(c.ws.sent.length, sent + (authed ? 1 : 0), state);
     if (authed) assert.deepEqual([c.ws.last().type, c.ws.last().flags, c.ws.last().body], [T.bye, FLAG_CBOR, { reason: "sign_out" }]);
     assert.deepEqual([c.s.notice, c.ws.closed, c.store.has(TOKEN_KEY)], ["signed out", true, false], state);
   }
 });
 
-test("logout is true only with nothing buffered and a message within 3000 ms; the bye is always sent", () => {
+test("signOut is true only with nothing buffered and a message within 3000 ms; the bye is always sent", () => {
   for (const [buffered, ago, want] of [[0, 100, true], [1, 100, false], [0, 3001, false]] as const) {
-    const wire = new FakeTransport("websocket");
+    const fake = new FakeTransport("websocket");
     let t = 0;
     const s = new Connection({
       url: "wss://x/ws", codecs: ["vp9"], token: TOKEN, storage: { getItem: () => null, setItem() {}, removeItem() {} },
-      maxRes: [1, 1], ws: () => { throw new Error("no socket"); }, wire: () => wire, now: () => t,
+      maxResolution: [1, 1], ws: () => { throw new Error("no socket"); }, createTransport: () => fake, now: () => t,
     });
-    wire.onopen!();
-    wire.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
-    wire.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-    wire.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
+    fake.onopen!();
+    fake.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+    fake.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+    fake.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
     assert.equal(s.state, "active");
     t += ago * 1000;
-    wire.buffered = buffered;
-    const sent = wire.sent.length;
-    assert.equal(s.logout(), want, `${buffered} ${ago}`);
-    assert.deepEqual([wire.sent.length, decodeHeader(wire.sent[sent]).message_type], [sent + 1, T.bye]);
+    fake.buffered = buffered;
+    const sent = fake.sent.length;
+    assert.equal(s.signOut(), want, `${buffered} ${ago}`);
+    assert.deepEqual([fake.sent.length, decodeHeader(fake.sent[sent]).message_type], [sent + 1, T.bye]);
   }
 });
 
-test("logout whose send throws leaves no stored token and returns false", () => {
+test("signOut whose send throws leaves no stored token and returns false", () => {
   const c = connect();
   c.ws.send = () => { throw new Error("send failed"); };
-  assert.equal(c.s.logout(), false);
+  assert.equal(c.s.signOut(), false);
   assert.deepEqual([c.store.has(TOKEN_KEY), c.ws.closed], [false, true]);
 });
 
@@ -354,7 +354,7 @@ test("onRaw sees every message in order, even malformed ones; sendRaw writes the
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
   const raw: Uint8Array[] = [];
   const s = new Connection({
-    url: "wss://x/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1, 1],
+    url: "wss://x/ws", codecs: ["vp9"], token: TOKEN, storage, maxResolution: [1, 1],
     ws: () => ws as unknown as WebSocket, onRaw: (m) => raw.push(m),
   });
   ws.onopen!();
@@ -372,7 +372,7 @@ test("onRaw sees every message in order, even malformed ones; sendRaw writes the
   assert.deepEqual([...ws.sent[before]], [9, 8, 7, 6]);
 });
 
-/** A fake wire: records what the session sends and lets the test drive its events. */
+/** A fake transport: records what the connection sends and lets the test drive its events. */
 class FakeTransport implements Transport {
   sent: Uint8Array[] = [];
   closed = false;
@@ -388,48 +388,48 @@ class FakeTransport implements Transport {
 }
 
 function onTransport(transport: TransportKind) {
-  const wire = new FakeTransport(transport);
+  const fake = new FakeTransport(transport);
   const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   const s = new Connection({
-    url: "wss://x/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1, 1],
-    ws: () => { throw new Error("the wire is used, not a socket"); }, wire: () => wire,
+    url: "wss://x/ws", codecs: ["vp9"], token: TOKEN, storage, maxResolution: [1, 1],
+    ws: () => { throw new Error("the fake transport is used, not a socket"); }, createTransport: () => fake,
   });
-  return { wire, s };
+  return { fake, s };
 }
 
 test("hello_names_the_wire", () => {
-  assert.equal(setup().s.transport, "websocket");
+  assert.equal(setup().s.transportKind, "websocket");
   for (const transport of ["websocket", "webtransport"] as const) {
-    const { wire, s } = onTransport(transport);
-    assert.equal(s.transport, transport);
-    wire.onopen!();
-    wire.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
-    const hello = wire.sent[1];
+    const { fake, s } = onTransport(transport);
+    assert.equal(s.transportKind, transport);
+    fake.onopen!();
+    fake.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+    const hello = fake.sent[1];
     assert.equal(decodeHeader(hello).message_type, 3);
     assert.deepEqual((decode(hello.subarray(HEADER_LEN)) as any).transport, [transport]);
   }
 });
 
 test("a_custom_wire_is_used", async () => {
-  const { wire, s } = onTransport("webtransport");
-  wire.onopen!();
+  const { fake, s } = onTransport("webtransport");
+  fake.onopen!();
   assert.equal(s.state, "authenticating");
-  assert.deepEqual([decodeHeader(wire.sent[0]).message_type, wire.sent[0].length - HEADER_LEN], [1, 32]);
-  wire.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
-  wire.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-  wire.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
+  assert.deepEqual([decodeHeader(fake.sent[0]).message_type, fake.sent[0].length - HEADER_LEN], [1, 32]);
+  fake.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
+  fake.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  fake.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   assert.deepEqual([s.state, s.codec], ["active", "vp9"]);
-  wire.buffered = 42;
+  fake.buffered = 42;
   assert.equal(s.bufferedAmount, 42);
   s.sendRaw(new Uint8Array([9, 8]));
-  assert.deepEqual([...wire.sent[wire.sent.length - 1]], [9, 8]);
-  wire.onclose!("framer error");
+  assert.deepEqual([...fake.sent[fake.sent.length - 1]], [9, 8]);
+  fake.onclose!("framer error");
   assert.deepEqual([s.state, s.notice], ["error", "framer error"]);
   s.close();
-  assert.equal(wire.closed, true);
+  assert.equal(fake.closed, true);
 
   const r = new FakeTransport("webtransport");
-  const p = revokeToken({ url: "wss://x/ws", token: TOKEN, ws: () => { throw new Error("unused"); }, wire: () => r });
+  const p = revokeToken({ url: "wss://x/ws", token: TOKEN, ws: () => { throw new Error("unused"); }, createTransport: () => r });
   r.onopen!();
   r.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
   assert.equal(await p, true);

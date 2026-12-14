@@ -97,9 +97,9 @@ test("auth_goes_first_on_the_live_stream", async () => {
   const s = new Connection({
     url: "https://desk.example/wt", codecs: ["vp9"], token,
     storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) },
-    wire: () => createWtTransport("https://desk.example/wt", { hashes: [], make: () => wt as unknown as WebTransport }),
+    createTransport: () => createWtTransport("https://desk.example/wt", { hashes: [], make: () => wt as unknown as WebTransport }),
   });
-  assert.equal(s.transport, "webtransport");
+  assert.equal(s.transportKind, "webtransport");
   assert.equal(wt.live.chunks.length, 0);
   wt.open();
   await settle();

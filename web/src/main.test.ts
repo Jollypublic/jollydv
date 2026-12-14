@@ -185,7 +185,7 @@ function rig(t: TestContext, o: {
     prefs: o.prefs,
     probe: async () => o.codecs ?? ["vp9", "h264"],
     hookTarget,
-    maxRes: [1920, 1080],
+    maxResolution: [1920, 1080],
     surface: (_c: unknown, w: number, h: number) => ({ w, h, put() {}, clear() {}, draw() {} }),
     mounted: (p: PageEnv) => void hooks.push(p),
   } as unknown as MountEnv;

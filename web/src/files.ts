@@ -22,7 +22,7 @@ const EDGE_NBSP = new RegExp(`^[${hex(0xa0)}${hex(0x2007)}${hex(0x202f)}-]|[${he
 const RESERVED = /^(CONIN\$|CONOUT\$|CON|PRN|AUX|NUL|COM[0-9\u00B9\u00B2\u00B3]|LPT[0-9\u00B9\u00B2\u00B3])$/;
 
 /** True if `name` is an acceptable basename (§4.1; the TypeScript twin of `jdv_proto::file_name::check`). */
-export function checkName(name: string): boolean {
+export function isAcceptableName(name: string): boolean {
   const n = new TextEncoder().encode(name).length;
   if (n < 1 || n > 255) return false;
   // `..`, controls (Cc), bidi marks, U+2028/9, the Windows-forbidden set, and `/` and `\`.
@@ -171,7 +171,7 @@ export function createFiles(opts: FilesOptions = {}) {
     u.last = now();
     if (!u.digest || !(b.sha256 instanceof Uint8Array)) return failUpload(u, "sequence");
     if (!same(u.digest, b.sha256)) return failUpload(u, "bad_hash");
-    if (typeof b.name === "string" && checkName(b.name)) u.t.name = b.name; // the name it was stored under
+    if (typeof b.name === "string" && isAcceptableName(b.name)) u.t.name = b.name; // the name it was stored under
     u.t.state = "done";
     up = null;
     nextUpload();
@@ -259,7 +259,7 @@ export function createFiles(opts: FilesOptions = {}) {
     const { id, name, size } = b;
     if (typeof id !== "number" || typeof name !== "string" || typeof size !== "number") return;
     if (!Number.isSafeInteger(id) || id <= 0 || id % 2 !== 0 || !Number.isSafeInteger(size) || size < 0) return; // server ids are even
-    if (!checkName(name)) return; // a refused name is not listed
+    if (!isAcceptableName(name)) return; // a refused name is not listed
     if (offers.length >= MAX_OFFERS || offers.some((o) => o.id === id)) return;
     offers.push({ id, name, size });
   };
@@ -301,7 +301,7 @@ export function createFiles(opts: FilesOptions = {}) {
         const t: TransferState = { id: nextId, bytes: 0, state: "queued", name: file.name, dir: "up" };
         nextId += 2;
         transfers.push(t);
-        const reason = !checkName(file.name) ? "bad_name"
+        const reason = !isAcceptableName(file.name) ? "bad_name"
           : !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_FILE_BYTES ? "too_large" : null;
         if (reason) { t.state = "failed"; t.reason = reason; continue; }
         upQueue.push({ file, t, hash: new Sha256(), acked: 0, accepted: false, last: 0, busy: false, waiting: false, digest: null });

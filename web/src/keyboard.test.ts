@@ -160,13 +160,13 @@ test("releaseAll sends one key-up per held key and none for others; their key-up
   assert.deepEqual(sent.slice(n), ["Space:true", "Space:false"]); // not swallowed a second time
 });
 
-test("lockOnFullscreen locks in fullscreen, unlocks on exit, and reports no lock where absent", async () => {
+test("locksOnFullscreen locks in fullscreen, unlocks on exit, and reports no lock where absent", async () => {
   const doc = Object.assign(new EventTarget(), { fullscreenElement: null as unknown });
   const calls: string[] = [];
   const keyboard = { lock: async () => void calls.push("lock"), unlock: () => void calls.push("unlock") };
   const states: boolean[] = [];
   const env = { doc: doc as unknown as k.LockEnv["doc"], keyboard };
-  assert.equal(k.lockOnFullscreen(env, (l) => states.push(l)), true);
+  assert.equal(k.locksOnFullscreen(env, (l) => states.push(l)), true);
   doc.fullscreenElement = {};
   doc.dispatchEvent(new Event("fullscreenchange"));
   await new Promise((r) => setImmediate(r));
@@ -174,7 +174,7 @@ test("lockOnFullscreen locks in fullscreen, unlocks on exit, and reports no lock
   doc.dispatchEvent(new Event("fullscreenchange"));
   assert.deepEqual(calls, ["lock", "unlock"]);
   assert.deepEqual(states, [true, false]);
-  assert.equal(k.lockOnFullscreen({ doc: env.doc }, () => assert.fail("no lock")), false);
+  assert.equal(k.locksOnFullscreen({ doc: env.doc }, () => assert.fail("no lock")), false);
 });
 
 test("comboBodies presses in order and releases in reverse with mods tracked", () => {
