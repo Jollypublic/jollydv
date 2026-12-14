@@ -69,12 +69,15 @@ otherwise.
   reason it stops at once, except `agent`: when the agent exits, the worker first waits up to 1 s, and if the desktop
   exits or a signal comes within it the reason is `desktop` or `signal` instead, because at an XFCE logout the agent
   can hit an X error and exit just before the desktop does. The 1 s ends well inside jdvd's 2 s wait after an agent
-  EOF; EOF on fd 0 or Xorg's exit within it gives `agent` at once. When logind signals the scope (`loginctl
-  terminate-session`, shutdown), the agent, the desktop and the worker get SIGTERM together, so within one `poll`
-  round the worker reads its signalfd before its pidfds, and the reason is `signal`. Stopping is: the agent, then the
-  desktop, then Xorg, each killed and reaped; then `pam_close_session`, `pam_setcred(PAM_DELETE_CRED)`, `pam_end`;
-  then `loginctl terminate-session <logind-id>`; then exit 0 (1 after `error`). jdvd waits up to 10 s for the worker
-  to exit after closing fd 0, then kills it with SIGKILL and reaps it.
+  EOF. jdvd closes fd 0 as soon as it sees that EOF, so EOF on fd 0 within the wait doesn't end it: the worker reads
+  fd 0 after the pidfds in a `poll` round, remembers the EOF, and once the reason is known stops at once, without the
+  5 s wait for an EOF that has already come. Xorg's exit within the wait gives `agent` at once, and a failed `poll`
+  gives `error`, as it does at any other time. When logind signals the scope (`loginctl terminate-session`, shutdown),
+  the agent, the desktop and the worker get SIGTERM together, so within one `poll` round the worker reads its signalfd
+  before its pidfds, and the reason is `signal`. Stopping is: the agent, then the desktop, then Xorg, each killed and
+  reaped; then `pam_close_session`, `pam_setcred(PAM_DELETE_CRED)`, `pam_end`; then `loginctl terminate-session
+  <logind-id>`; then exit 0 (1 after `error`). jdvd waits up to 10 s for the worker to exit after closing fd 0, then
+  kills it with SIGKILL and reaps it.
 - **Sweep:** once the worker has exited, however it ended, jdvd runs `/usr/bin/loginctl kill-session
   --signal=SIGKILL -- <logind-id>` and then `/usr/bin/loginctl terminate-session -- <logind-id>`, each killed after
   5 s, and only then removes `/run/jdv/<id>/`. A session logind no longer knows (the worker's own

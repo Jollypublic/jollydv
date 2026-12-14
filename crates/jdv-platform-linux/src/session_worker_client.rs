@@ -392,6 +392,18 @@ mod tests {
         assert_eq!(calls(&d), CALLS);
     }
 
+    /// jdvd's kill hook stops the worker (closing fd 0) on its own thread while another reads the status
+    /// pipe, so a line the worker writes after that EOF still arrives.
+    #[test]
+    fn a_line_written_after_the_stop_still_arrives() {
+        let body = "cat > /dev/null\nsleep 0.1\necho 'ended desktop'";
+        let (mut c, st, _io, _) = opened("late", body, "");
+        c.stop_timeout = LONG;
+        let stop = std::thread::spawn(move || c.stop());
+        assert_eq!(st.ended(), End::Desktop);
+        stop.join().unwrap().unwrap();
+    }
+
     #[test]
     fn drop_stops_and_sweeps() {
         let (c, _st, _io, d) = opened("drop", "exec /bin/cat", "");

@@ -11,9 +11,9 @@ All notable changes to JollyDV are listed here. To install it, see
 
 ### Linux
 
-- Logging out of the desktop shows "Your desktop session ended" again every time. Before, the session agent
-  sometimes exited a moment before the desktop at a logout, the server took that for an agent failure, and the page
-  reconnected to a new desktop.
+- Logging out of the desktop now shows "Your desktop session ended" when the session agent exits a moment before
+  the desktop. Before, the server sometimes took such a logout for an agent failure, and the page reconnected to a
+  new desktop.
 
 ### Upgrading
 

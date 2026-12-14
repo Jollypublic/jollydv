@@ -193,7 +193,7 @@ mod linux {
             Err(e) => return st.fail("launch", e, Event::LaunchFailed),
         };
         st.session = Some(s);
-        // The signalfd first, so a signal and a child's exit in one round give `signal`.
+        // The signalfd first, so a signal and a child's exit in one round give `signal`; fd 0 is read last.
         let p = &pids;
         let raw: [&dyn AsRawFd; 5] = [&signals, &control, &p.xorg, &p.desktop, &p.agent];
         let mut fds = raw.map(|f| PollFd(f.as_raw_fd(), 1, 0)); // POLLIN
@@ -212,17 +212,21 @@ mod linux {
             while ready[0] && signals.read(&mut buf).is_ok_and(|n| n > 0) {
                 events.push(Event::Signal);
             }
-            // Nothing is ever written to fd 0: EOF, or a read error, is the end.
-            if ready[1] && !matches!(control.read(&mut buf), Ok(1..)) {
-                fds[1].0 = -1;
-                events.push(Event::ControlEof);
-            }
             for (i, child) in [(2, Child::Xorg), (3, Child::Desktop), (4, Child::Agent)] {
                 if ready[i] {
                     fds[i].0 = -1; // an exited child's pidfd stays readable
                     events.push(Event::Exited(child));
                 }
             }
+            // Nothing is ever written to fd 0: EOF, or a read error, is the end. After the pidfds, as jdvd closes fd 0
+            // when it sees the agent's EOF: the agent's exit in the same round starts the agent's wait.
+            if ready[1] && !matches!(control.read(&mut buf), Ok(1..)) {
+                fds[1].0 = -1;
+                events.push(Event::ControlEof);
+            }
+            // Checked before the round's events are fed: if the agent's wait runs out in the round the desktop
+            // exits in, the desktop's grace that starts then ends at once, which is harmless, as the agent's
+            // channel is already closed.
             if st.grace.is_some_and(|end| Instant::now() >= end) {
                 events.push(Event::GraceOver);
             }
