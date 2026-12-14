@@ -80,6 +80,20 @@ fn router_with(allow_root: bool) -> (Router, Arc<TestPam>) {
     router_on(allow_root, TestPam::default())
 }
 
+/// A router whose key puts each of `names` in a bucket of its own: two names share one about once in 4,096.
+#[cfg(unix)]
+fn router_apart(names: &[&str]) -> (Router, Arc<TestPam>) {
+    loop {
+        let (r, pam) = router_with(false);
+        let mut buckets: Vec<_> = names.iter().map(|n| r.budget.index(n)).collect();
+        buckets.sort_unstable();
+        buckets.dedup();
+        if buckets.len() == names.len() {
+            return (r, pam);
+        }
+    }
+}
+
 #[cfg(unix)]
 fn router_on<P: PamBackend>(allow_root: bool, pam: P) -> (Router, Arc<P>) {
     let pam = Arc::new(pam);
@@ -466,7 +480,8 @@ async fn a_spent_budget_refuses_untrusted_attempts_before_pam() {
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn every_spelling_of_one_account_shares_its_budget() {
-    let (r, pam) = router_with(false);
+    let spellings = ["carol", "carol@AD", "AD+carol"];
+    let (r, pam) = router_apart(&spellings);
     for from in 1..=5 {
         assert_eq!(login(&r, "carol@AD", "x", from).await.status(), 401);
         assert_eq!(login(&r, "AD+carol", "x", from + 5).await.status(), 401);
@@ -477,7 +492,7 @@ async fn every_spelling_of_one_account_shares_its_budget() {
         429,
         "the account's name is spent"
     );
-    let (r, pam) = router_with(false);
+    let (r, pam) = router_apart(&spellings);
     for from in 1..=10 {
         assert_eq!(login(&r, "carol", "x", from).await.status(), 401);
     }
@@ -508,7 +523,7 @@ async fn every_spelling_of_one_account_shares_its_budget() {
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_success_under_a_spelling_spends_nothing_of_the_account() {
-    let (r, _) = router_with(false);
+    let (r, _) = router_apart(&["carol", "carol@AD"]);
     for from in 1..=9 {
         assert_eq!(login(&r, "carol", "x", from).await.status(), 401);
     }
