@@ -6,8 +6,8 @@ release changed is in the [changelog](CHANGELOG.md), and the rules a change foll
 
 ## Where it stands
 
-`v0.2.0` is the current release. It followed a security review of what it adds: the Windows host's service and agent,
-WebTransport, sound and the clipboard. Releases are tagged on the `main` branch, and pre-releases on `develop`.
+`v0.3.0` is the current release. The release before it, v0.2.0, followed a security review of what it added: the
+Windows host's service and agent, WebTransport, sound and the clipboard. Releases are tagged on the `main` branch, and pre-releases on `develop`.
 
 ## v0.2.0
 
@@ -29,7 +29,7 @@ On a Windows Server 2025 host, as a preview:
 
 ## v0.3.0
 
-The next release. It renames what an operator sees and adds a protocol version check; both are under "Upgrading" in
+This release. It renames what an operator sees and adds a protocol version check; both are under "Upgrading" in
 the [changelog](CHANGELOG.md).
 
 ## After v0.3.0

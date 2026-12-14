@@ -111,7 +111,7 @@ messages: an eleventh drops the oldest.
 The browser runs a real test decode of each codec with WebCodecs and lists the ones that work, in its order of
 preference: H.264 first, except on Firefox, which puts VP9 first. jdvd picks the first one the host can encode:
 
-- **VP9** is always available on a Linux host, through the system's libvpx. A Windows host has no VP9 in v0.2.0: its
+- **VP9** is always available on a Linux host, through the system's libvpx. A Windows host has no VP9 in v0.3.0: its
   preview is H.264 only.
 - **H.264** is available only when Cisco's OpenH264 library is installed at `/usr/lib/jdv/libopenh264.so` and
   matches its pinned hash. JollyDV never bundles it. jdvd only checks the file; the agent loads it at run time.
@@ -152,7 +152,7 @@ The Rust workspace is in `crates/`, and the web client is in `web/`.
 | `crates/jdv-codec` | The H.264 (OpenH264, loaded at run time) and VP9 (libvpx) encoders, the Opus audio encoder, the tile grid and the lossless tiles. |
 | `crates/jdv-input` | Input injection through XTest, and on Windows through `SendInput` with scancodes, with the held-key and pointer state. |
 | `crates/jdv-platform-linux` | Linux sessions (Xorg with the dummy driver, XFCE), PAM, per-session files, and the `.deb` package in `deb/`. |
-| `crates/jdv-platform-win` | The Windows host's platform code, a preview in v0.2.0: the console session and its desktops, the secure desktop, the clipboard and the probe's checks. |
+| `crates/jdv-platform-win` | The Windows host's platform code, a preview in v0.3.0: the console session and its desktops, the secure desktop, the clipboard and the probe's checks. |
 | `crates/jdv-platform-win-setup` | The Windows installer, `jdv-setup.exe`: its install, upgrade and uninstall steps, tested against a fake system. |
 | `crates/jdv-win-probe` | The Windows probe: it prints what a SYSTEM process on a Windows host can see and do (session, capture and input checks). |
 | `crates/jdv-cli` | The `jdv` command-line tool. |
