@@ -21,7 +21,7 @@ test("ackFor builds a frame_ack message on the control channel", () => {
   const msg = ackFor(7n, 99n);
   const h = p.decodeHeader(msg);
   assert.equal(h.channel, 0);
-  assert.equal(h.type, MESSAGE_TYPE.frame_ack);
+  assert.equal(h.message_type, MESSAGE_TYPE.frame_ack);
   assert.equal(p.validateHeader(h, "c2s")?.name, "frame_ack");
   assert.deepEqual(p.decodeFrameAck(msg.subarray(p.HEADER_LEN)), { frameSeq: 7n, decodedUs: 99n });
 });

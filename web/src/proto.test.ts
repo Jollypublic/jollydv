@@ -15,7 +15,7 @@ const vector = (name: string) =>
 const code = (f: () => unknown) => {
   try { f(); return "ok"; } catch (e) { return (e as p.ProtoError).code; }
 };
-const hdr = (channel: number, type: number, flags: number, length: number) => ({ channel, type, flags, length });
+const hdr = (channel: number, message_type: number, flags: number, length: number) => ({ channel, message_type, flags, length });
 
 test("header golden vectors", () => {
   const cases: [string, p.Header][] = [
@@ -28,7 +28,7 @@ test("header golden vectors", () => {
   for (const [name, h] of cases) {
     const bytes = vector(name);
     assert.deepEqual(p.decodeHeader(bytes), h, name);
-    assert.deepEqual(p.encodeMessage(h.channel, h.type, new Uint8Array(h.length), h.flags).subarray(0, 8), bytes, name);
+    assert.deepEqual(p.encodeMessage(h.channel, h.message_type, new Uint8Array(h.length), h.flags).subarray(0, 8), bytes, name);
   }
   assert.equal(code(() => p.decodeHeader(new Uint8Array(7))), "short");
 });
@@ -43,8 +43,8 @@ test("channel limits table", () => {
 
 test("the page's registry holds exactly the generated rows", () => {
   assert.deepEqual(p.TYPES, REGISTRY.map((t) => ({ ...t })));
-  assert.equal(p.typeInfo(0x000a), undefined); // reserved, not live
-  assert.equal(p.typeInfo(0x0103), undefined); // reserved, not live
+  assert.equal(p.typeInfo(0x000a), undefined); // once token_renew, now an unknown type
+  assert.equal(p.typeInfo(0x0103), undefined); // once codec_switch, now an unknown type
   assert.deepEqual(p.typeInfo(0x000b), { id: 0x000b, name: "cursor", channel: 0, dir: "s2c", cbor: true });
   // The rows carry the wire names, which the connection dispatches on.
   assert.equal(p.typeInfo(0x0008)?.name, "clock");
@@ -165,7 +165,7 @@ test("audio golden vectors and rejects", () => {
   const req = vector("control_audio_request");
   const framed = p.audioRequestMessage(true);
   assert.deepEqual(framed.subarray(8), req);
-  assert.deepEqual(p.decodeHeader(framed), { channel: 0, type: 0x0601, flags: 1, length: req.length });
+  assert.deepEqual(p.decodeHeader(framed), { channel: 0, message_type: 0x0601, flags: 1, length: req.length });
   assert.equal(p.validateHeader(p.decodeHeader(framed), "c2s")?.name, "audio_request");
   assert.notDeepEqual(p.audioRequestMessage(false).subarray(8), req);
 });
@@ -184,6 +184,7 @@ test("audio probe", async () => {
 test("header validation", () => {
   assert.equal(p.validateHeader(hdr(1, 0x0100, 0, 100), "s2c")?.name, "video_frame");
   assert.equal(p.validateHeader(hdr(0, 0x00f0, 0, 1), "c2s"), undefined); // unknown type: skip
+  for (const id of [0x000a, 0x0103]) assert.equal(p.validateHeader(hdr(0, id, 1, 1), "c2s"), undefined); // once reserved
   const rows: [p.Header, p.Dir, number | undefined, string][] = [
     [hdr(1, 0x0100, 0, 1), "c2s", undefined, "wrong_channel_or_dir"],
     [hdr(1, 0x0102, 0, 16), "c2s", undefined, "wrong_channel_or_dir"],

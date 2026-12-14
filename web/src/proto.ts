@@ -50,7 +50,7 @@ const BY_ID = new Map(TYPES.map((t) => [t.id, t]));
 export const typeInfo = (id: number): TypeInfo | undefined => BY_ID.get(id);
 
 /** The 8-byte header (§1), little endian. */
-export interface Header { channel: number; type: number; flags: number; length: number }
+export interface Header { channel: number; message_type: number; flags: number; length: number }
 
 const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength);
 
@@ -58,7 +58,7 @@ const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLengt
 export function decodeHeader(b: Uint8Array): Header {
   if (b.byteLength < HEADER_LEN) throw new ProtoError("short");
   const v = view(b);
-  return { channel: b[0], type: v.getUint16(1, true), flags: b[3], length: v.getUint32(4, true) };
+  return { channel: b[0], message_type: v.getUint16(1, true), flags: b[3], length: v.getUint32(4, true) };
 }
 
 /** Header followed by `body`, ready to send as one WebSocket binary message. */
@@ -82,7 +82,7 @@ export function validateHeader(h: Header, sender: Dir, extLimit?: number): TypeI
     if (h.channel < 16 || extLimit === undefined) throw new ProtoError("bad_channel");
     limit = Math.min(extLimit, MAX_EXTENSION_BODY);
   }
-  const info = typeInfo(h.type);
+  const info = typeInfo(h.message_type);
   if (info) {
     if (info.channel !== h.channel || (info.dir !== "both" && info.dir !== sender)) {
       throw new ProtoError("wrong_channel_or_dir");

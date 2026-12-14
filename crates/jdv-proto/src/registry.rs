@@ -89,10 +89,6 @@ pub const TYPES: &[TypeInfo] = &[
     t(0x0601, "audio_request", 0, C2S, true),
 ];
 
-/// Ids once assigned (`token_renew`, `codec_switch`) and now reserved: never sent, skipped
-/// when received.
-pub const RESERVED_TYPES: &[u16] = &[0x000A, 0x0103];
-
 /// The local-channel type range (spec/local-channel.md): refused when a client sends it.
 pub const LOCAL_TYPES: std::ops::RangeInclusive<u16> = 0x7F00..=0x7FFF;
 

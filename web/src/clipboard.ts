@@ -133,8 +133,8 @@ export function createClipboard(
         return;
       }
       if (body === null || typeof body !== "object" || Array.isArray(body) || body instanceof Uint8Array) return;
-      if (h.type === MESSAGE_TYPE.clipboard_offer) onOffer(body as Record<string, unknown>);
-      else if (h.type === MESSAGE_TYPE.clipboard_data) onData(body as Record<string, unknown>);
+      if (h.message_type === MESSAGE_TYPE.clipboard_offer) onOffer(body as Record<string, unknown>);
+      else if (h.message_type === MESSAGE_TYPE.clipboard_data) onData(body as Record<string, unknown>);
     },
     /** Call from the keydown listener: Ctrl+C opens the window in which arriving text is written. */
     onKeydown(e: ClipKey) {

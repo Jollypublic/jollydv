@@ -25,7 +25,7 @@ class MockWs {
   last() {
     const b = this.sent[this.sent.length - 1];
     const h = decodeHeader(b);
-    return { type: h.type, flags: h.flags, body: decode(b.subarray(HEADER_LEN)) as any };
+    return { type: h.message_type, flags: h.flags, body: decode(b.subarray(HEADER_LEN)) as any };
   }
 }
 
@@ -100,7 +100,7 @@ test("the whole sequence: binary auth, hello, session_select, layout, stats, clo
   ws.onopen!();
   const auth = ws.sent[0];
   const h = decodeHeader(auth);
-  assert.deepEqual([h.channel, h.type, h.flags, h.length], [0, 1, 0, 32]);
+  assert.deepEqual([h.channel, h.message_type, h.flags, h.length], [0, 1, 0, 32]);
   assert.deepEqual([...auth.subarray(HEADER_LEN)], Array(32).fill(7));
   assert.equal(s.state, "authenticating");
 
@@ -226,7 +226,7 @@ test("logout is true only with nothing buffered and a message within 3000 ms; th
     wire.buffered = buffered;
     const sent = wire.sent.length;
     assert.equal(s.logout(), want, `${buffered} ${ago}`);
-    assert.deepEqual([wire.sent.length, decodeHeader(wire.sent[sent]).type], [sent + 1, T.bye]);
+    assert.deepEqual([wire.sent.length, decodeHeader(wire.sent[sent]).message_type], [sent + 1, T.bye]);
   }
 });
 
@@ -253,7 +253,7 @@ function revoking(t: TestContext) {
   const sent = () => ws.sent.map((b) => {
     const h = decodeHeader(b);
     const body = b.subarray(HEADER_LEN);
-    return [h.channel, h.type, h.flags, h.flags & FLAG_CBOR ? decode(body) : [...body]];
+    return [h.channel, h.message_type, h.flags, h.flags & FLAG_CBOR ? decode(body) : [...body]];
   });
   return { ws, url: () => url, result: async () => (await flush(), result), sent };
 }
@@ -333,8 +333,8 @@ test("onRaw sees every message in order, even malformed ones; sendRaw writes the
   ws.recv(T.stats, { a: 1 });
   ws.onmessage!({ data: new Uint8Array([1, 2, 3]).buffer }); // malformed: still tapped
   assert.equal(raw.length, 3);
-  assert.equal(decodeHeader(raw[0]).type, T.auth_ok);
-  assert.equal(decodeHeader(raw[1]).type, T.stats);
+  assert.equal(decodeHeader(raw[0]).message_type, T.auth_ok);
+  assert.equal(decodeHeader(raw[1]).message_type, T.stats);
   assert.deepEqual([...raw[2]], [1, 2, 3]);
   const before = ws.sent.length;
   const bytes = new Uint8Array([9, 8, 7, 6]);
@@ -376,7 +376,7 @@ test("hello_names_the_wire", () => {
     wire.onopen!();
     wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
     const hello = wire.sent[1];
-    assert.equal(decodeHeader(hello).type, 3);
+    assert.equal(decodeHeader(hello).message_type, 3);
     assert.deepEqual((decode(hello.subarray(HEADER_LEN)) as any).transport, [transport]);
   }
 });
@@ -385,7 +385,7 @@ test("a_custom_wire_is_used", async () => {
   const { wire, s } = onTransport("webtransport");
   wire.onopen!();
   assert.equal(s.state, "authenticating");
-  assert.deepEqual([decodeHeader(wire.sent[0]).type, wire.sent[0].length - HEADER_LEN], [1, 32]);
+  assert.deepEqual([decodeHeader(wire.sent[0]).message_type, wire.sent[0].length - HEADER_LEN], [1, 32]);
   wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
   wire.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
   wire.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
@@ -404,7 +404,7 @@ test("a_custom_wire_is_used", async () => {
   r.onopen!();
   r.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
   assert.equal(await p, true);
-  assert.deepEqual([r.sent.map((b) => decodeHeader(b).type), r.closed], [[1, T.bye], true]);
+  assert.deepEqual([r.sent.map((b) => decodeHeader(b).message_type), r.closed], [[1, T.bye], true]);
 });
 
 test("?codec= restricts the probe's list and keeps its order", () => {

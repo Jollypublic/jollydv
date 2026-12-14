@@ -149,14 +149,14 @@ export function inputMounted(env: InputEnv) {
       const h = decodeHeader(m);
       if (h.channel === CHANNEL.clipboard) return clipOff() ? undefined : clip.receive(m);
       if (h.channel !== 0) return;
-      if (h.type === MESSAGE_TYPE.cursor) {
+      if (h.message_type === MESSAGE_TYPE.cursor) {
         try {
           shape = decodeCursor(m.subarray(HEADER_LEN));
         } catch {
           return; // a bad shape keeps the current one
         }
         redraw();
-      } else if (h.type === MESSAGE_TYPE.stats) {
+      } else if (h.message_type === MESSAGE_TYPE.stats) {
         queueMicrotask(refresh); // the Connection stores it after the raw tap
       }
     });

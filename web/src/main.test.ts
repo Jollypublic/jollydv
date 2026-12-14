@@ -55,7 +55,7 @@ class Ws {
   failSend = false;
   send(b: Uint8Array) {
     if (this.failSend) throw new Error("send failed");
-    this.sent.push(decodeHeader(b).type);
+    this.sent.push(decodeHeader(b).message_type);
     this.msgs.push(b);
   }
   close() { if (!this.closed) (this.closed = true), this.onclose?.(); }
@@ -104,7 +104,7 @@ class FakeWt {
   async createBidirectionalStream() {
     return {
       readable: new ReadableStream<Uint8Array>({ start: (c) => { this.live = c; } }),
-      writable: new WritableStream<Uint8Array>({ write: (m) => void this.sent.push(decodeHeader(m).type) }),
+      writable: new WritableStream<Uint8Array>({ write: (m) => void this.sent.push(decodeHeader(m).message_type) }),
     };
   }
   close() {
@@ -788,7 +788,7 @@ const audioMsg = (seq: number) => {
   [b[16], b[17]] = [1, 1];
   return encodeMessage(7, MESSAGE_TYPE.audio, b);
 };
-const bodies = (ws: Ws, type: number) => ws.msgs.filter((m) => decodeHeader(m).type === type).map((m) => decode(m.subarray(8)));
+const bodies = (ws: Ws, type: number) => ws.msgs.filter((m) => decodeHeader(m).message_type === type).map((m) => decode(m.subarray(8)));
 const requests = (ws: Ws) => bodies(ws, MESSAGE_TYPE.audio_request);
 const sounds = (app: El) => signOut(app).flatMap((b) => b.befores.filter((c) => c.className === "jdv-sound"));
 

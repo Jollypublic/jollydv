@@ -17,7 +17,7 @@ const decodeKey = (msg: Uint8Array) => {
   const h = decodeHeader(msg);
   const b = msg.subarray(HEADER_LEN);
   const code = new TextDecoder().decode(b.subarray(5));
-  return { channel: h.channel, type: h.type, len: h.length, monitorId: b[0] | (b[1] << 8), pressed: b[2] === 1, mods: b[3], code };
+  return { channel: h.channel, type: h.message_type, len: h.length, monitorId: b[0] | (b[1] << 8), pressed: b[2] === 1, mods: b[3], code };
 };
 
 test("encodeKey matches the key golden vector and its sidecar", () => {

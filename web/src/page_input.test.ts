@@ -119,7 +119,7 @@ function rig(t: TestContext, { fullscreen = true, clipboardOff = false } = {}) {
   const newLayout = (l: Value) => ((s.layout = l), layoutCbs.forEach((cb) => cb(l)));
   newLayout(s.layout); // main.ts runs the layout callbacks right after the hook
   const raw = (m: Uint8Array) => rawCbs.forEach((cb) => cb(m));
-  const types = () => sent.map((m) => decodeHeader(m).type);
+  const types = () => sent.map((m) => decodeHeader(m).message_type);
   return { ...h, s, sent, calls, types, win, doc, app, canvas, toolbar, controls, layoutCbs, rawCbs, newLayout, raw };
 }
 
@@ -225,7 +225,7 @@ test("keys aimed at a toolbar button are neither sent nor prevented; other keys 
 
 test("focus entering the toolbar releases a held key once; its key-up there is swallowed, later ones are sent", (t) => {
   const r = rig(t);
-  const keys = () => r.sent.filter((m) => decodeHeader(m).type === MESSAGE_TYPE.key).map((m) => {
+  const keys = () => r.sent.filter((m) => decodeHeader(m).message_type === MESSAGE_TYPE.key).map((m) => {
     const b = m.subarray(HEADER_LEN);
     return `${new TextDecoder().decode(b.subarray(5))}:${b[2] === 1}`;
   });
@@ -307,7 +307,7 @@ test("a later layout resizes the tracker and the cursor layer", (t) => {
 
 test("the first resize follows the first layout and a burst of window resizes sends one debounced request", (t) => {
   const r = rig(t);
-  const resizes = () => r.sent.filter((m) => decodeHeader(m).type === MESSAGE_TYPE.resize).map((m) => decode(m.subarray(HEADER_LEN)));
+  const resizes = () => r.sent.filter((m) => decodeHeader(m).message_type === MESSAGE_TYPE.resize).map((m) => decode(m.subarray(HEADER_LEN)));
   t.mock.timers.tick(300);
   assert.deepEqual(resizes(), [{ monitor: 0, w: 1600, h: 1200 }]); // window size in physical pixels
   for (const w of [900, 1000, 1100]) (r.win.innerWidth = w), r.win.dispatchEvent(new Event("resize"));
@@ -357,7 +357,7 @@ test("mouseleave hides the cursor layer and sends nothing; the next mousemove sh
   assert.equal(layer.hidden, false);
   assert.deepEqual(layer.drawn.slice(drawn).slice(-2), ["clear", "arrow"]);
   assert.equal(r.sent.length, before + 1);
-  assert.equal(decodeHeader(r.sent[before]).type, MESSAGE_TYPE.pointer_move);
+  assert.equal(decodeHeader(r.sent[before]).message_type, MESSAGE_TYPE.pointer_move);
   assert.equal(r.tracker.x, 320);
 });
 
@@ -380,7 +380,7 @@ test("a mousedown on the canvas then a mouseup delivered to it sends the release
   const ev = (type: string) => Object.assign(new Event(type, { cancelable: true }), { clientX: 320, clientY: 180, button: 0 });
   r.canvas.dispatchEvent(ev("mousedown"));
   r.canvas.dispatchEvent(ev("mouseup"));
-  const buttons = r.sent.filter((m) => decodeHeader(m).type === 0x0302);
+  const buttons = r.sent.filter((m) => decodeHeader(m).message_type === 0x0302);
   assert.equal(buttons.length, 2); // the press, then the release
   assert.notDeepEqual(buttons[0], buttons[1]);
 });

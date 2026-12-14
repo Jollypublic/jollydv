@@ -276,14 +276,14 @@ export function createFiles(opts: FilesOptions = {}) {
       try { b = decode(m.subarray(HEADER_LEN)); } catch { return; }
       if (b === null || typeof b !== "object" || Array.isArray(b) || b instanceof Uint8Array) return;
       const body = b as Record<string, unknown>;
-      if (h.type === MESSAGE_TYPE.file_offer) onOffer(body);
-      else if (h.type === MESSAGE_TYPE.file_chunk) onChunk(body);
-      else if (h.type === MESSAGE_TYPE.file_accept) onAccept(body);
-      else if (h.type === MESSAGE_TYPE.file_done) {
+      if (h.message_type === MESSAGE_TYPE.file_offer) onOffer(body);
+      else if (h.message_type === MESSAGE_TYPE.file_chunk) onChunk(body);
+      else if (h.message_type === MESSAGE_TYPE.file_accept) onAccept(body);
+      else if (h.message_type === MESSAGE_TYPE.file_done) {
         if (up && body.id === up.t.id) onReceipt(up, body);
         else onDone(body);
       }
-      else if (h.type === MESSAGE_TYPE.file_cancel) onCancel(body);
+      else if (h.message_type === MESSAGE_TYPE.file_cancel) onCancel(body);
     },
     /** Downloads a listed offer; one runs at a time and later ones queue. */
     download(id: number) {

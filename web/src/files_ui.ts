@@ -219,7 +219,7 @@ export function mountFiles(env: FilesEnv, page: Doc | Document, hookTarget: obje
   env.onRaw((m) => {
     if (m.length < HEADER_LEN) return;
     const h = decodeHeader(m);
-    if (h.channel === CHANNEL.control && h.type === MESSAGE_TYPE.auth_ok) files.reset();
+    if (h.channel === CHANNEL.control && h.message_type === MESSAGE_TYPE.auth_ok) files.reset();
     else if (h.channel === CHANNEL.file) files.receive(m);
     else return;
     if (!ui.panel.hidden) ui.render();

@@ -26,7 +26,7 @@ test("encoded messages match the jdv-proto golden vectors", () => {
     assert.equal(body(msg), vec(n).b64, n);
     const h = decodeHeader(msg);
     assert.equal(h.channel, 5);
-    assert.equal(h.type, type);
+    assert.equal(h.message_type, type);
     assert.equal(h.flags, 1);
     assert.equal(h.length, msg.length - HEADER_LEN);
     validateHeader(h, "c2s"); // channel, direction and CBOR flag agree with the registry
@@ -120,7 +120,7 @@ const rig = () => {
   const saved: { blob: Blob; name: string }[] = [];
   const parts: number[] = [];
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     save: (blob, name) => saved.push({ blob, name }),
     blob: (p) => { const b = new Blob(p); parts.push(b.size); return b; },
   });
@@ -260,7 +260,7 @@ const rig2 = () => {
   let now = 1000;
   const sent: { type: number; body: Record<string, unknown> }[] = [];
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     now: () => now,
   });
   const offer = (id: number, size: number) => files.receive(msg(MESSAGE_TYPE.file_offer, { id, name: `f${id}`, size }));
@@ -326,7 +326,7 @@ const urig = () => {
   const deferred: (() => void)[] = [];
   const sock = { bufferedAmount: 0 };
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     buffered: () => sock.bufferedAmount,
     defer: (fn) => deferred.push(fn),
   });
@@ -471,7 +471,7 @@ const urig2 = () => {
   let now = 1000;
   const sent: { type: number; body: Record<string, unknown> }[] = [];
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     now: () => now,
   });
   const transfer = (id: number) => files.state().transfers.find((t) => t.id === id);
@@ -506,7 +506,7 @@ const frig = () => {
   let now = 1000;
   const sent: { type: number; body: Record<string, unknown> }[] = [];
   const files = f.createFiles({
-    send: (m) => sent.push({ type: decodeHeader(m).type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
+    send: (m) => sent.push({ type: decodeHeader(m).message_type, body: c.decode(m.subarray(HEADER_LEN)) as Record<string, unknown> }),
     now: () => now,
   });
   const transfer = (id: number) => files.state().transfers.find((t) => t.id === id);
