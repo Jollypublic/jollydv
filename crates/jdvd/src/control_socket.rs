@@ -28,7 +28,7 @@ pub trait Sessions: Send + Sync + 'static {
     /// At most 256 rows, jdv_proto::control_socket's limit.
     fn list(&self) -> Vec<SessionInfo>;
     /// False for an unknown id.
-    fn close(&self, id: &str) -> bool;
+    fn closes(&self, id: &str) -> bool;
 }
 
 impl<P: Platform> Sessions for Registry<P> {
@@ -38,8 +38,8 @@ impl<P: Platform> Sessions for Registry<P> {
     fn list(&self) -> Vec<SessionInfo> {
         Registry::list(self)
     }
-    fn close(&self, id: &str) -> bool {
-        Registry::close(self, id)
+    fn closes(&self, id: &str) -> bool {
+        Registry::closes(self, id)
     }
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn handle(
             cert_sha256: Some(cert.to_owned()),
         },
         Request::SessionList => Response::Sessions(reg.list()),
-        Request::SessionClose { id } if reg.close(&id) => Response::Closed,
+        Request::SessionClose { id } if reg.closes(&id) => Response::Closed,
         Request::SessionClose { .. } => error("unknown session"),
         // The same answer whether the name has failures, none, or no account; the line names no one.
         Request::SignInReset { name } => {
@@ -191,7 +191,7 @@ mod tests {
             };
             ids.iter().map(row).collect()
         }
-        fn close(&self, id: &str) -> bool {
+        fn closes(&self, id: &str) -> bool {
             let mut ids = self.0.lock().unwrap();
             let n = ids.len();
             ids.retain(|i| i != id);

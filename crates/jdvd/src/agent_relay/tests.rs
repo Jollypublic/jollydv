@@ -2656,7 +2656,7 @@ use jdv_proto::file_quota::Quota;
 /// `ch`'s relay given a quota with `n` transfers held, counted at the test's now.
 fn hold(ch: &mut AgentChannel, n: usize) {
     let (mut q, now) = (Quota::default(), Instant::now().into_std());
-    assert!((0..n).all(|_| q.take(now, 1)));
+    assert!((0..n).all(|_| q.admits(now, 1)));
     let files = std::mem::replace(&mut ch.files, FileRelay::new("", "", true));
     ch.files = files.with_quota(q);
 }

@@ -152,7 +152,7 @@ pub enum Gone {
     Superseded,
     /// `Registry::shutdown_all` (jdvd stops): `bye shutdown`.
     Closed,
-    /// A final end, `Registry::close`: the token is revoked, then `bye ended`.
+    /// A final end, `Registry::closes`: the token is revoked, then `bye ended`.
     Ended,
     /// The agent failed: `error internal`, then `bye shutdown`.
     Failed,
@@ -566,8 +566,8 @@ impl<P: Platform> Registry<P> {
     /// connection has its token revoked and gets `bye ended` and a close, then the agent gets
     /// `shutdown`, and the kill hook runs once the agent has exited or at 5 s, so it can release
     /// what it holds. False for an unknown id. Needs a tokio runtime.
-    pub fn close(&self, id: &str) -> bool {
-        self.end_as(id, Gone::Ended, true)
+    pub fn closes(&self, id: &str) -> bool {
+        self.ends_as(id, Gone::Ended, true)
     }
 
     /// Ends every session as jdvd stops (#590): an attached connection gets `bye shutdown`
@@ -601,12 +601,12 @@ impl<P: Platform> Registry<P> {
     /// before the session goes, all under the registry lock (then `Tokens`'s), so no select on that
     /// token can come between and create one. An agent's
     /// failure or exit takes it: the kill is at once.
-    pub(crate) fn end(&self, id: &str, why: Gone) -> bool {
-        self.end_as(id, why, false)
+    pub(crate) fn end(&self, id: &str, why: Gone) {
+        self.ends_as(id, why, false);
     }
 
     /// [`Self::end`]; with `grace`, the channel takes [`stop`]'s path in place of the fatal one.
-    fn end_as(&self, id: &str, why: Gone, grace: bool) -> bool {
+    fn ends_as(&self, id: &str, why: Gone, grace: bool) -> bool {
         let deadline = Instant::now() + SHUTDOWN_GRACE;
         let mut st = self.lock();
         let Some(e) = st.sessions.get_mut(id) else {
@@ -794,7 +794,7 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
         };
         let h = m.header;
         // The handshake's window carries on: over a cap is `bad_message`.
-        let bad = if !n.authed.rate.count(h.channel, h.message_type, m.known) {
+        let bad = if !n.authed.rate.admits(h.channel, h.message_type, m.known) {
             true
         } else if !m.known {
             false // an unknown type within a known channel is skipped (protocol §1)

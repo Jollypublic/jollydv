@@ -129,9 +129,9 @@ impl Queues {
         self.full_since.map(|t| t + STALL_AFTER)
     }
 
-    /// Puts a video frame in the single slot; true if an unsent one was dropped.
-    pub fn replace_video(&mut self, msg: Vec<u8>) -> bool {
-        self.video.replace(msg).is_some()
+    /// Puts a video frame in the single slot, dropping an unsent one.
+    pub fn replace_video(&mut self, msg: Vec<u8>) {
+        self.video = Some(msg);
     }
 
     /// Queues a non-video message for `channel`; `Full` if it doesn't fit a non-empty queue.

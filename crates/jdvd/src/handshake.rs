@@ -114,7 +114,7 @@ pub async fn negotiate<C: Client>(
             }
         };
         let h = m.header;
-        if !authed.rate.count(h.channel, h.message_type, m.known) {
+        if !authed.rate.admits(h.channel, h.message_type, m.known) {
             bad(&ws);
             return None;
         }

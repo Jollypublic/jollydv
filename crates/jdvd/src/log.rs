@@ -19,7 +19,7 @@ impl Log for Stderr {
         if self.enabled(r.metadata()) {
             let line = line(r);
             #[cfg(any(windows, test))]
-            if file::emit(file::FILE.get(), std::time::SystemTime::now(), &line) {
+            if file::emits(file::FILE.get(), std::time::SystemTime::now(), &line) {
                 return;
             }
             // A closed stderr loses the line; it never takes jdvd down.
@@ -75,7 +75,7 @@ pub(crate) mod file {
 
     /// Writes `line` to `file` after `now`, as [`stamp`] gives it; false if there is no file. A line the file
     /// won't take is lost, never fatal.
-    pub(super) fn emit(file: Option<&Mutex<Rolling>>, now: SystemTime, line: &str) -> bool {
+    pub(super) fn emits(file: Option<&Mutex<Rolling>>, now: SystemTime, line: &str) -> bool {
         let Some(f) = file else { return false };
         let line = format!("{} {line}", stamp(now));
         f.lock()
@@ -168,7 +168,7 @@ pub(crate) mod file {
         #[test]
         fn each_line_starts_with_its_utc_time() {
             let dir = LogDir::new("stamp");
-            emit(Some(&dir.file(CAP)), at(), "INFO jdv: one");
+            emits(Some(&dir.file(CAP)), at(), "INFO jdv: one");
             assert_eq!(
                 dir.read("jdvd.log"),
                 "2026-12-06T10:00:00.123Z INFO jdv: one\n"
@@ -210,13 +210,15 @@ pub(crate) mod file {
         fn under_the_scm_lines_go_to_the_file() {
             let dir = LogDir::new("file");
             let f = dir.file(CAP);
-            assert!(emit(Some(&f), at(), "INFO jdv: one") && emit(Some(&f), at(), "WARN jdv: two"));
+            assert!(
+                emits(Some(&f), at(), "INFO jdv: one") && emits(Some(&f), at(), "WARN jdv: two")
+            );
             let t = "2026-12-06T10:00:00.123Z";
             assert_eq!(
                 dir.read("jdvd.log"),
                 format!("{t} INFO jdv: one\n{t} WARN jdv: two\n")
             );
-            emit(Some(&dir.file(CAP)), at(), "INFO jdv: three");
+            emits(Some(&dir.file(CAP)), at(), "INFO jdv: three");
             assert!(
                 dir.read("jdvd.log")
                     .ends_with(&format!("two\n{t} INFO jdv: three\n"))
@@ -226,7 +228,7 @@ pub(crate) mod file {
         /// `--foreground`, and Linux, where journald reads stderr: no file, so the logger writes the line there.
         #[test]
         fn without_a_file_lines_go_to_stderr() {
-            assert!(!emit(None, at(), "INFO jdv: one"));
+            assert!(!emits(None, at(), "INFO jdv: one"));
         }
 
         /// At the cap the file becomes `jdvd.log.1`, replacing an older one, and a new file starts.
@@ -235,7 +237,7 @@ pub(crate) mod file {
             let dir = LogDir::new("roll");
             let f = dir.file(2 * 36);
             for n in 1..=5 {
-                emit(Some(&f), at(), &format!("line {n} ---"));
+                emits(Some(&f), at(), &format!("line {n} ---"));
             }
             let t = "2026-12-06T10:00:00.123Z";
             assert_eq!(
@@ -256,7 +258,7 @@ pub(crate) mod file {
                 .target("jdv::agent")
                 .args(format_args!("[s1] capture failed"))
                 .build();
-            emit(Some(&dir.file(CAP)), at(), &super::super::line(&r));
+            emits(Some(&dir.file(CAP)), at(), &super::super::line(&r));
             assert_eq!(
                 dir.read("jdvd.log"),
                 "2026-12-06T10:00:00.123Z WARN jdv::agent: [s1] capture failed\n"

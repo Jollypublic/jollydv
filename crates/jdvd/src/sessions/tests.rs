@@ -363,7 +363,7 @@ async fn when_close_returns_the_holders_token_is_revoked() {
     let (tokens, tok, rv) = store();
     let a = r.select_as("alice", 1000, ip(), &own(), rv).await.unwrap();
     assert!(live(&tokens, &tok));
-    assert!(r.close(&row(&r, &a).id));
+    assert!(r.closes(&row(&r, &a).id));
     assert!(!live(&tokens, &tok));
     drop(a);
 }
@@ -389,7 +389,7 @@ async fn a_failure_shutdown_all_and_a_close_after_the_detach_revoke_nothing() {
     let a = r.select_as("alice", 1000, ip(), &own(), rv).await.unwrap();
     let id = row(&r, &a).id;
     drop(a); // the page detaches
-    assert!(r.close(&id));
+    assert!(r.closes(&id));
     assert!(live(&tokens, &tok), "a close after the detach");
 }
 
@@ -1210,7 +1210,7 @@ pub(crate) mod serving {
         let id = select_id(&r, "alice").await;
         let mut a = lt::agent(&fake).await;
         let t = Instant::now();
-        assert!(r.close(&id));
+        assert!(r.closes(&id));
         assert_eq!(r.count(), 0, "unregistered at once");
         assert_eq!(lt::read(&mut a).await, (SHUTDOWN, vec![]));
         tokio::time::sleep(SHUTDOWN_GRACE - Duration::from_millis(1)).await;

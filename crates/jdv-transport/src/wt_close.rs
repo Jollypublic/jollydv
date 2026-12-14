@@ -16,7 +16,7 @@ pub(crate) async fn close(s: &Shared, st: &mut Streams, end: Closing) {
     let _ = timeout_at(end.at + CLOSE_TIMEOUT, async {
         let pop = || s.q.lock().unwrap().pop_control(Instant::now());
         while let Some(m) = end.drain.then(pop).flatten().and_then(|e| s.build(e)) {
-            if !st.write(m).await {
+            if !st.writes(m).await {
                 return;
             }
         }

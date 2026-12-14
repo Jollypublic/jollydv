@@ -960,7 +960,7 @@ impl AgentChannel {
                         let h = m.header;
                         // Without `welcome.audio`, `audio_request` is skipped.
                         let known = m.known && (audio || h.message_type != message_type::AUDIO_REQUEST);
-                        if !rate.count(h.channel, h.message_type, known) {
+                        if !rate.admits(h.channel, h.message_type, known) {
                             bad_message(client, "over the control or skipped-message cap");
                             return Ok(());
                         }

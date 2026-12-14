@@ -743,7 +743,7 @@ impl FileRelay {
         let mut t = Transfer::new(self.offers.iter().find(|o| o.id == a.id)?, now);
         let r = if self.download.is_some() {
             BUSY
-        } else if self.quota.take(now, t.size()) {
+        } else if self.quota.admits(now, t.size()) {
             self.download = Some(t);
             return None;
         } else {
@@ -871,10 +871,10 @@ impl FileRelay {
         } else if self.quota.full(now) {
             Some(QUOTA)
         } else if let Some((_, r)) = counted.into_iter().find(|(no, _)| *no) {
-            // Not full, so a 0-byte take passes.
-            self.quota.take(now, 0);
+            // Not full, so a 0-byte transfer is admitted.
+            self.quota.admits(now, 0);
             Some(r)
-        } else if !self.quota.take(now, o.size) {
+        } else if !self.quota.admits(now, o.size) {
             Some(QUOTA)
         } else {
             None

@@ -1,6 +1,6 @@
 //! The session lifecycle (spec/protocol.md §3 steps 4–5, spec/local-channel.md §3): attach
 //! (`start`, the relay, `pause`), `watch`, which ends a detached session, and the ends of an
-//! attached one (`Registry::close`, an agent failure inside `attach`). `bye sign_out` and the
+//! attached one (`Registry::closes`, an agent failure inside `attach`). `bye sign_out` and the
 //! token's 12 h limit end only the connection, and the session keeps running. The relay runs the
 //! connection's `clock_sync` and sends `stats`.
 
@@ -296,7 +296,7 @@ const EOF_WAIT: Duration = Duration::from_secs(2);
 /// agent has been full for 10 s, or `idle` has passed since the last detach; it never waits on the
 /// channel's lock, so an attach is never held up. An end from `exited` (the agent's or its Xorg's
 /// exit, or a final end from the platform) also ends an attached session; the other ends while
-/// attached are `attach`'s own and `Registry::close`'s.
+/// attached are `attach`'s own and `Registry::closes`'s.
 pub(crate) async fn watch<P: Platform>(
     reg: Weak<Registry<P>>,
     id: String,

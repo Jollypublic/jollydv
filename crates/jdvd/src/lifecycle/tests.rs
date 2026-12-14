@@ -533,7 +533,7 @@ async fn a_connection_waiting_for_the_channel_gets_bye_expired_on_the_revoke() {
 async fn close_of_an_attached_session_says_bye_ended_revokes_then_shutdown_and_kill() {
     let (r, fake) = reg(Fake::default(), Config::default());
     let (tokens, tok, (h, mut c), mut a) = attached_on(&r, &fake).await;
-    assert!(r.close("s1"));
+    assert!(r.closes("s1"));
     assert_eq!(bye_reason(&mut c).await, "ended");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
@@ -581,15 +581,15 @@ async fn close_of_a_detached_session_and_of_an_unknown_id() {
     let (r, fake) = reg(Fake::default(), Config::default());
     let old = select_id(&r, "alice").await;
     let mut a = agent(&fake).await;
-    assert!(!r.close("nope"));
+    assert!(!r.closes("nope"));
     assert_eq!(fake.kills.load(SeqCst), 0);
-    assert!(r.close(&old));
+    assert!(r.closes(&old));
     assert_eq!(
         read(&mut a).await,
         (local_channel::message_type::SHUTDOWN, vec![])
     );
     ended(&fake).await;
-    assert!(!r.close(&old), "gone now");
+    assert!(!r.closes(&old), "gone now");
     new_session(&r, &fake, &old).await;
 }
 
@@ -605,7 +605,7 @@ async fn close_after_the_page_detached_sends_nothing_and_revokes_nothing() {
         read(&mut a).await,
         (local_channel::message_type::PAUSE, vec![])
     );
-    assert!(r.close("s1"));
+    assert!(r.closes("s1"));
     assert_eq!(
         read(&mut a).await,
         (local_channel::message_type::SHUTDOWN, vec![])
@@ -793,7 +793,7 @@ async fn a_parked_connection_selects_nothing_after_logout() {
     }
 }
 
-/// After `Registry::close` (a final end, which
+/// After `Registry::closes` (a final end, which
 /// revokes the token), the parked connection selects: nothing is created for it.
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
@@ -808,7 +808,7 @@ async fn a_parked_connection_creates_nothing_after_session_close() {
         let mut a = agent(&fake).await;
         assert_eq!(started(&mut a).await.epoch, 1);
         let id = r.list()[0].id.clone();
-        assert!(r.close(&id));
+        assert!(r.closes(&id));
         while next_answering(&mut ca).await.is_some() {}
         ha.await.unwrap();
         assert!(!valid(&tokens, &tok));
@@ -825,7 +825,7 @@ async fn a_parked_connection_creates_nothing_after_session_close() {
 }
 
 /// #1198: a parked connection's select
-/// already sent when `Registry::close` runs finds the token revoked, not the session gone.
+/// already sent when `Registry::closes` runs finds the token revoked, not the session gone.
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_select_in_the_window_of_a_final_end_creates_nothing() {
@@ -841,7 +841,7 @@ async fn a_select_in_the_window_of_a_final_end_creates_nothing() {
         let id = r.list()[0].id.clone();
         let _ = cb.feed(select("owner")).await;
         let _ = cb.flush().await;
-        assert!(r.close(&id));
+        assert!(r.closes(&id));
         let told = tokio::time::timeout(Duration::from_secs(5), bye_reason(&mut cb)).await;
         assert_eq!(told.expect("a bye"), "expired");
         assert!(next_answering(&mut cb).await.is_none(), "then the close");

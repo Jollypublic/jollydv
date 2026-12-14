@@ -41,7 +41,7 @@ impl Streams {
 
 impl WriteMsg for Streams {
     /// Writes the whole message `m` (already checked) to its stream, paced; false if it can't.
-    async fn write(&mut self, m: Vec<u8>) -> bool {
+    async fn writes(&mut self, m: Vec<u8>) -> bool {
         let stream = match Header::decode(&m).map(|h| h.channel) {
             Ok(4) => 0,
             Ok(5) => 1,
