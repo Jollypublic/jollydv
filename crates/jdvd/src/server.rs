@@ -68,7 +68,7 @@ pub struct Config {
     /// The operator's sign-in logo; no flag sets it.
     pub brand_logo: PathBuf,
     pub agent_path: PathBuf,
-    /// The session lifecycle's flags (`--max-bitrate-bps`, `--max-fps`, `--idle-timeout`, `--file-transfer`,
+    /// The session lifecycle's flags (`--max-bitrate-bps`, `--max-fps`, `--idle-timeout-s`, `--file-transfer`,
     /// `--audio`).
     pub lifecycle: crate::lifecycle::Config,
     /// `--allow-root`: root may sign in, with a warning each time.

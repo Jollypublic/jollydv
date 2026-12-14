@@ -296,7 +296,7 @@ Every flag is set through `JDVD_OPTS` in `/etc/default/jdvd`, on one line. Value
 flag keeps its last value, so a flag there overrides the package's own `--web-dir` and `--agent-path`.
 
 ```sh
-JDVD_OPTS="--idle-timeout 3600 --xkb-layout gb"
+JDVD_OPTS="--idle-timeout-s 3600 --xkb-layout gb"
 ```
 
 A change takes effect when `jdvd` restarts, and **a restart ends every session**. These are the flags that
@@ -308,7 +308,7 @@ A change takes effect when `jdvd` restarts, and **a restart ends every session**
 | `--xkb-layout NAME` | Keyboard layout of new sessions. | `us` |
 | `--max-bitrate-bps N` | Ceiling for the encoder's bitrate, in bits per second. | `10000000` |
 | `--max-fps N` | Ceiling for the frame rate. | `30` |
-| `--idle-timeout SECS` | Ends a session left unattended this many seconds. | Off |
+| `--idle-timeout-s SECS` | Ends a session left unattended this many seconds. | Off |
 | `--listen ADDR:PORT` | An address and port to serve on. It may be given more than once. See [Port and address](#port-and-address). | The loopback addresses, port 8443 |
 | `--file-transfer on\|off` | Lets sessions upload and download files. `off` stops every transfer. | `on` |
 | `--clipboard on\|off` | Relays clipboard text both ways. `off` relays none. See [File transfer limits](#file-transfer-limits). | `on` |
@@ -432,8 +432,9 @@ same name, the new account has another uid, so:
 
 ### The idle timeout
 
-By default a desktop runs until you close it. `--idle-timeout SECS` ends a session that has been left unattended for
-that many seconds. For example, `--idle-timeout 3600` is one hour. The user's unsaved work in the desktop is lost.
+By default a desktop runs until you close it. `--idle-timeout-s SECS` ends a session that has been left unattended
+for that many seconds. For example, `--idle-timeout-s 3600` is one hour. The user's unsaved work in the desktop is
+lost.
 
 ### File transfer limits
 

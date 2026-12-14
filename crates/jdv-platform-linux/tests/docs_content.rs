@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const DOCS: &[&str] = &[
@@ -383,16 +382,16 @@ fn docs_use_jollydv() {
         match read_doc(&root, doc) {
             Ok(text) => {
                 for (line, w) in check_old_name(&text) {
-                    found.push((Mode::Fail, format!("{doc}:{line}: {w}")));
+                    found.push(format!("{doc}:{line}: {w}"));
                 }
             }
-            Err(e) => found.push((Mode::Fail, e)),
+            Err(e) => found.push(e),
         }
     }
     for (path, text) in &tree(&root) {
         if path.starts_with("spec/") && path.ends_with(".md") {
             let lines = check_old_name(text).into_iter();
-            found.extend(lines.map(|(line, w)| (Mode::Fail, format!("{path}:{line}: {w}"))));
+            found.extend(lines.map(|(line, w)| format!("{path}:{line}: {w}")));
         }
     }
     settle("the old name", &found).unwrap();
@@ -555,22 +554,12 @@ fn readme_holds_copyright_and_notice() {
 
 // ---- shared by the old-name check, the retired names and the code spans ----
 
-/// Whether a finding fails the test or is only reported.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Mode {
-    Fail,
-    Report,
-}
+/// What a check that finds nothing returns, for the fixtures.
+const NO_FINDINGS: [String; 0] = [];
 
-/// Writes report-only findings to stderr, past the harness's capture, for the log; the failing ones are the error.
-fn settle(what: &str, found: &[(Mode, String)]) -> Result<(), String> {
-    let (mut fail, mut log) = (String::new(), std::io::stderr());
-    for (mode, f) in found {
-        match mode {
-            Mode::Report => writeln!(log, "{what} (report-only): {f}").unwrap(),
-            Mode::Fail => fail += &format!("\n{f}"),
-        }
-    }
+/// Every finding fails: the error lists them under `what`.
+fn settle(what: &str, found: &[String]) -> Result<(), String> {
+    let fail: String = found.iter().map(|f| format!("\n{f}")).collect();
     let err = format!("{what}:{fail}");
     if fail.is_empty() { Ok(()) } else { Err(err) }
 }
@@ -642,64 +631,22 @@ const LOCAL: Scope = |p| {
         || p.ends_with("/local_channel/tests.rs")
 };
 
-/// The retired names, `|` between them, with their form, the files they are looked for in, and whether a hit fails.
-/// The wire names (keys, quoted strings, `/login`, the clipboard messages) stay until the protocol's rename, and are
-/// only reported until then.
-const RETIRED: &[(&str, Form, Scope, Mode)] = &[
-    ("TYPE_", Form::TypeConst, ANY, Mode::Fail),
-    (
-        "as ctl|jdv_transport::Session",
-        Form::Exact,
-        ANY,
-        Mode::Fail,
-    ),
-    ("spike", Form::AnyCase, ANY, Mode::Fail),
-    (
-        "pub struct Win32|pub struct Fake",
-        Form::Word,
-        CRATE_SRC,
-        Mode::Fail,
-    ),
-    (
-        "clip_bridge|clip_gate|clip_text",
-        Form::Word,
-        ANY,
-        Mode::Fail,
-    ),
-    ("win_selftest_clip", Form::Word, ANY, Mode::Fail),
-    ("expires_ms|max_res", Form::Word, ANY, Mode::Report),
-    (
-        "clip_offer|clip_request|clip_data",
-        Form::Word,
-        ANY,
-        Mode::Report,
-    ),
-    (
-        "RESERVED_TYPES|retry_s|jdv unlock",
-        Form::Word,
-        ANY,
-        Mode::Report,
-    ),
-    ("/login", Form::UrlPath, ANY, Mode::Report),
-    ("--idle-timeout", Form::Flag, ANY, Mode::Report),
-    (
-        r#""monitor":|"session":|"proto":"#,
-        Form::Exact,
-        VECTORS,
-        Mode::Report,
-    ),
-    (
-        r#""logout"|"clock"|"unlock""#,
-        Form::Exact,
-        PROTO_SRC,
-        Mode::Report,
-    ),
-    (
-        r#""ack"|"keyframe_request""#,
-        Form::Exact,
-        LOCAL,
-        Mode::Report,
-    ),
+/// The retired names, `|` between them, with their form and the files they are looked for in. Every hit fails.
+const RETIRED: &[(&str, Form, Scope)] = &[
+    ("TYPE_", Form::TypeConst, ANY),
+    ("as ctl|jdv_transport::Session", Form::Exact, ANY),
+    ("spike", Form::AnyCase, ANY),
+    ("pub struct Win32|pub struct Fake", Form::Word, CRATE_SRC),
+    ("clip_bridge|clip_gate|clip_text", Form::Word, ANY),
+    ("win_selftest_clip", Form::Word, ANY),
+    ("expires_ms|max_res", Form::Word, ANY),
+    ("clip_offer|clip_request|clip_data", Form::Word, ANY),
+    ("RESERVED_TYPES|retry_s|jdv unlock", Form::Word, ANY),
+    ("/login", Form::UrlPath, ANY),
+    ("--idle-timeout", Form::Flag, ANY),
+    (r#""monitor":|"session":|"proto":"#, Form::Exact, VECTORS),
+    (r#""logout"|"clock"|"unlock""#, Form::Exact, PROTO_SRC),
+    (r#""ack"|"keyframe_request""#, Form::Exact, LOCAL),
 ];
 
 /// The marker, in a comment with its reason, on a line that must still spell a retired name.
@@ -727,17 +674,17 @@ fn holds(line: &str, term: &str, form: Form) -> bool {
     })
 }
 
-/// The retired names that `line` of the file at `path` holds, each with its mode.
-fn retired_in(path: &str, line: &str) -> Vec<(Mode, &'static str)> {
+/// The retired names that `line` of the file at `path` holds.
+fn retired_in(path: &str, line: &str) -> Vec<&'static str> {
     let rows = RETIRED.iter().filter(|r| (r.2)(path));
-    let terms = rows.flat_map(|&(t, f, _, m)| t.split('|').map(move |t| (t, f, m)));
-    let hits = terms.filter(|&(t, f, _)| holds(line, t, f));
-    hits.map(|(t, _, m)| (m, t)).collect()
+    let terms = rows.flat_map(|&(t, f, _)| t.split('|').map(move |t| (t, f)));
+    let hits = terms.filter(|&(t, f)| holds(line, t, f));
+    hits.map(|(t, _)| t).collect()
 }
 
-/// Each hit is found in its term's mode; a marker covers its own line, or the next if it is alone in a comment, and
+/// Each hit; a marker covers its own line, or the next if it is alone in a comment, and
 /// fails on no hit.
-fn retired(path: &str, text: &str) -> Vec<(Mode, String)> {
+fn retired(path: &str, text: &str) -> Vec<String> {
     let text = readable(path, text);
     let lines: Vec<&str> = text.lines().collect();
     let mut covered = vec![false; lines.len() + 1];
@@ -748,12 +695,12 @@ fn retired(path: &str, text: &str) -> Vec<(Mode, String)> {
         let stale = format!("{path}:{}: a marker that covers no hit", i + 1);
         match lines.get(at).filter(|l| !retired_in(path, l).is_empty()) {
             Some(_) => covered[at] = true,
-            None => out.push((Mode::Fail, stale)),
+            None => out.push(stale),
         }
     }
     for (i, l) in lines.iter().enumerate().filter(|(i, _)| !covered[*i]) {
         let hits = retired_in(path, l).into_iter();
-        out.extend(hits.map(|(m, t)| (m, format!("{path}:{}: {t}", i + 1))));
+        out.extend(hits.map(|t| format!("{path}:{}: {t}", i + 1)));
     }
     out
 }
@@ -794,43 +741,32 @@ jdv unlock | docs/a.md | sudo jdv unlock alice | jdv unlocked
 #[test]
 fn fixture_retired_names() {
     let cases = format!("\n{RETIRED_CASES}");
-    let terms = RETIRED
-        .iter()
-        .flat_map(|r| r.0.split('|').map(|t| (t, r.3)));
-    for (t, _) in terms.clone() {
+    for t in RETIRED.iter().flat_map(|r| r.0.split('|')) {
         assert!(cases.contains(&format!("\n{t} | ")), "no case for {t}");
     }
     for c in RETIRED_CASES.lines() {
         let c: Vec<&str> = c.split(" | ").collect();
         let (term, path, hit) = (c[0], c[1], c[2]);
-        let mode = terms.clone().find(|&(t, _)| t == term).unwrap().1;
-        let want = [(mode, format!("{path}:1: {term}"))];
+        let want = [format!("{path}:1: {term}")];
         assert_eq!(retired(path, hit), want);
-        // a failing term's hit fails the test; a wire name's is only reported
-        let fails = settle("fixture", &want).is_err();
-        assert_eq!(fails, mode == Mode::Fail, "{term}");
-        assert_eq!(retired(c.get(4).unwrap_or(&path), c[3]), [], "{c:?}");
+        assert!(settle("fixture", &want).is_err(), "{term}");
+        assert_eq!(
+            retired(c.get(4).unwrap_or(&path), c[3]),
+            NO_FINDINGS,
+            "{c:?}"
+        );
         let marked = format!("{hit} // {MARKER} kept\n  // {MARKER} next\n{hit}");
-        assert_eq!(retired(path, &marked), [], "{marked}");
+        assert_eq!(retired(path, &marked), NO_FINDINGS, "{marked}");
     }
-    // a marker that covers no hit fails, in every mode; it covers one line only
+    // a marker that covers no hit fails; it covers one line only
     let text = "a // retired-name-kept: x\n# retired-name-kept: y\nb\n/login // retired-name-kept: z\n/login\n";
     let found = retired("docs/a.md", text);
     let s = "a marker that covers no hit";
-    let want = format!("fixture:\ndocs/a.md:1: {s}\ndocs/a.md:2: {s}");
+    let want = format!("fixture:\ndocs/a.md:1: {s}\ndocs/a.md:2: {s}\ndocs/a.md:5: /login");
     assert_eq!(settle("fixture", &found), Err(want));
-    assert_eq!(found[2], (Mode::Report, "docs/a.md:5: /login".to_string()));
-    // report-only: a wire name's hits alone pass, and any other term's fails
-    let hits = retired("docs/a.md", "/login\nmax_res\n");
-    assert_eq!((hits.len(), settle("fixture", &hits)), (2, Ok(())));
-    let hits = retired("docs/a.md", "/login\nspike\n");
-    assert_eq!(
-        settle("fixture", &hits),
-        Err("fixture:\ndocs/a.md:2: spike".into())
-    );
     // the glossary's "Replaces" column is not read
     let naming = "## Glossary\n| sign-in | `/login`, spike |\n";
-    assert_eq!(retired("docs/NAMING.md", naming), []);
+    assert_eq!(retired("docs/NAMING.md", naming), NO_FINDINGS);
     assert_eq!(retired("docs/OTHER.md", naming).len(), 2);
 }
 
@@ -849,16 +785,10 @@ fn retired_names() {
 
 // ---- code spans ----
 
-/// The docs set and `spec/`, but not CHANGELOG (its releases' names) or THIRD_PARTY (upstream's). NAMING and the
-/// two protocol specs name items that later changes add, so for now they are only reported.
-fn span_mode(path: &str) -> Option<Mode> {
+/// The docs set and `spec/`, but not CHANGELOG (its releases' names) or THIRD_PARTY (upstream's).
+fn spans_read(path: &str) -> bool {
     let read = path.ends_with(".md") && (path.starts_with("docs/") || path.starts_with("spec/"));
-    match path {
-        "docs/NAMING.md" | "spec/protocol.md" | "spec/local-channel.md" => Some(Mode::Report),
-        "README.md" | "CONTRIBUTING.md" => Some(Mode::Fail),
-        "docs/THIRD_PARTY.md" => None,
-        _ => read.then_some(Mode::Fail),
-    }
+    matches!(path, "README.md" | "CONTRIBUTING.md") || (read && path != "docs/THIRD_PARTY.md")
 }
 
 /// The workspace crate's `src/`, by its package name with `-` as `_`.
@@ -911,10 +841,10 @@ fn resolves(tree: &Tree, w: &str) -> Option<bool> {
 }
 
 /// Each word of a code span, outside fenced blocks, that does not resolve.
-fn span_findings(tree: &Tree, path: &str, text: &str) -> Vec<(Mode, String)> {
-    let Some(mode) = span_mode(path) else {
+fn span_findings(tree: &Tree, path: &str, text: &str) -> Vec<String> {
+    if !spans_read(path) {
         return Vec::new();
-    };
+    }
     let mut found = Vec::new();
     let mut fenced = false;
     for (i, line) in readable(path, text).lines().enumerate() {
@@ -922,7 +852,7 @@ fn span_findings(tree: &Tree, path: &str, text: &str) -> Vec<(Mode, String)> {
         let spans = line.split('`').skip(1).step_by(2).filter(|_| !fenced);
         for w in spans.flat_map(str::split_whitespace) {
             if resolves(tree, w) == Some(false) {
-                found.push((mode, format!("{path}:{}: {w}", i + 1)));
+                found.push(format!("{path}:{}: {w}", i + 1));
             }
         }
     }
@@ -942,18 +872,21 @@ crates/jdvd/src/win/pnp.rs | "#;
     let good = "`src/win/pnp.rs` and `pnp.rs`, `jdv_proto::local::Request::Unlock`, `jdv_proto::Header<T>`,\n\
                 `jdv_proto::inline::f()` `jdv_proto::local` `io::copy` `jdv::auth` `<file>.rs` `INetFwRules::Add`\n\
                 ```\n`nope.rs`\n```\n";
-    assert_eq!(span_findings(&tree, "docs/A.md", good), []);
+    assert_eq!(span_findings(&tree, "docs/A.md", good), NO_FINDINGS);
     let bad = "`in/pnp.rs`, `nope.ts`\n`jdv_proto::gone::X` and `jdv_proto::local::Gone`\n";
     let found = span_findings(&tree, "docs/A.md", bad);
     let want = "fixture:\ndocs/A.md:1: in/pnp.rs\ndocs/A.md:1: nope.ts\ndocs/A.md:2: jdv_proto::gone::X\n\
                 docs/A.md:2: jdv_proto::local::Gone";
     assert_eq!(settle("fixture", &found), Err(want.to_string()));
-    // report-only in NAMING and the protocol specs; not read in CHANGELOG, THIRD_PARTY or "Replaces"
+    // failing in NAMING and the protocol specs too; not read in CHANGELOG, THIRD_PARTY or "Replaces"
     for path in "docs/NAMING.md spec/protocol.md spec/local-channel.md".split(' ') {
-        assert_eq!(settle("fixture", &span_findings(&tree, path, bad)), Ok(()));
+        assert_eq!(span_findings(&tree, path, bad).len(), 4, "{path}");
     }
-    assert_eq!(span_findings(&tree, "CHANGELOG.md", bad), []);
-    assert_eq!(span_findings(&tree, "docs/THIRD_PARTY.md", bad), []);
+    assert_eq!(span_findings(&tree, "CHANGELOG.md", bad), NO_FINDINGS);
+    assert_eq!(
+        span_findings(&tree, "docs/THIRD_PARTY.md", bad),
+        NO_FINDINGS
+    );
     let naming = "## Glossary\n| a | `jdv_proto::gone` | `nope.rs` |\n";
     assert_eq!(span_findings(&tree, "docs/NAMING.md", naming).len(), 1);
 }
