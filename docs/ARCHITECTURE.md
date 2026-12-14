@@ -34,7 +34,7 @@ Xorg (dummy driver) and XFCE, one desktop per user
 - **The `jdv` CLI** (`jdv status`, `jdv session list`, `jdv session close <id>`) talks to jdvd over a Unix socket at
   `/run/jdv/control.sock`. The socket is mode 0600 and owned by root, so only root can use it.
 
-> Each session is a systemd-logind login session (ADR-001, amendment A1). jdvd starts
+> Each session is a logind session, a systemd-logind session (ADR-001, amendment A1). jdvd starts
 > a small root helper per session, `jdv-session-worker`, which opens the PAM session and then starts Xorg, the
 > desktop and the agent inside the session's logind scope. jdvd itself never opens a PAM session.
 > [spec/local-channel.md](../spec/local-channel.md) §1.1 gives the helper's contract.
@@ -143,10 +143,11 @@ The Rust workspace is in `crates/`, and the web client is in `web/`.
 
 | Path | What it is |
 |---|---|
-| `crates/jdvd` | The daemon: listener, TLS, HTTP routes, sign-in, tokens, sessions, the agent relay and the control socket. |
-| `crates/jdv-agent` | The per-session agent: capture, encode, tiles, rate control, input, clipboard, file transfer and the audio bridge. |
-| `crates/jdv-proto` | The wire protocol and the local channel: header, type registry, limits, CBOR profile and bodies. |
-| `crates/jdv-transport` | The `Transport` trait and its WebSocket implementation, with the per-channel queues and video slots. |
+| `crates/jdvd` | The daemon: the listener and TLS (`server.rs`, `tls.rs`), the HTTP routes and sign-in (`sign_in.rs`, with `sign_in_rate_limit.rs` and `failure_budget.rs`), tokens (`tokens.rs`), the sessions (`sessions.rs`, `lifecycle.rs`), the relays between a client and its agent (`agent_relay.rs` and the other `*_relay.rs` files) and the control socket (`control_socket.rs`). Its platform code is in `linux/` and `windows/`. |
+| `crates/jdv-agent` | The per-session agent: its loop (`agent_loop.rs`), capture and encode, the lossless tiles (`tile_router.rs`), bitrate control (`bitrate_control.rs`), input, and the bridges to the OS for sound, the clipboard and files (`audio_bridge.rs`, `clipboard_bridge.rs`, `file_bridge.rs`). Its platform code is in `linux/` and `windows/`. |
+| `crates/jdv-proto` | The wire protocol and the local channel: the message header (`header.rs`), the message types and channels (`message_type.rs`, `channel.rs`, `registry.rs`), the CBOR profile and the bodies, the local channel (`local_channel.rs`), the control socket's messages (`control_socket.rs`), and the checks `jdvd` and the agent share (`rate_window.rs`, `line_throttle.rs`, `geometry.rs`, `closed_map.rs`). |
+| `crates/jdv-clock` | The host's monotonic clock in microseconds: the `MonotonicClock` trait that a time source implements, the read of `CLOCK_MONOTONIC` on Unix, and a fake for tests. |
+| `crates/jdv-transport` | The server's side of a connection: the `Transport` and `ServerConnection` traits, their WebSocket implementation (`ws.rs`) and, behind the Cargo feature `webtransport`, their WebTransport one (`wt.rs`), with the per-channel queues and video slots. |
 | `crates/jdv-capture` | X11 screen capture with MIT-SHM and XDamage, PulseAudio sound capture, and on Windows the Desktop Duplication frame, damage and recovery logic. |
 | `crates/jdv-codec` | The H.264 (OpenH264, loaded at run time) and VP9 (libvpx) encoders, the Opus audio encoder, the tile grid and the lossless tiles. |
 | `crates/jdv-input` | Input injection through XTest, and on Windows through `SendInput` with scancodes, with the held-key and pointer state. |
@@ -164,8 +165,8 @@ other crate forbids it.
 
 ## Where the tests live
 
-- **Unit tests** sit beside the code: in each Rust file's `tests` module, and in `web/src/*.test.ts` for the web
-  client.
+- **Unit tests** sit beside the code: in each Rust file's `tests` module, which moves to a sibling file (the tests of
+  foo.rs go in foo/tests.rs) once it passes 300 lines, and in `web/src/*.test.ts` for the web client.
 - **Integration tests** are in each crate's `tests/` directory. For example, `crates/jdv-agent/tests/` runs the real
   agent binary, and `crates/jdv-platform-linux/tests/` builds and checks the `.deb`.
 - **Golden test vectors** for the protocol are in `crates/jdv-proto/tests/vectors/`. Both the Rust and the

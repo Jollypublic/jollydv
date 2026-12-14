@@ -3,6 +3,40 @@
 All notable changes to JollyDV are listed here. To install it, see
 [docs/INSTALL.md](docs/INSTALL.md). To use it, see [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
+## v0.2.1 (unreleased)
+
+- Names in the Rust crates, the web client and the tests now follow the rules and the glossary of
+  [docs/NAMING.md](docs/NAMING.md): one term for each concept, in every layer. The internal renames change no
+  behaviour; the names an operator sees, and the new protocol version check, are under "Upgrading".
+
+### Upgrading
+
+No old name below is kept as an alias: each one is refused, or answered as an unknown one would be.
+
+- **The protocol is version 2, and `jdvd` checks it.** The page's `hello` carries `protocol_version` and
+  `max_resolution`, which were `proto` and `max_res`, and `welcome` and the agent's `ready` take the same names. A
+  `hello` with another version gets `error` `unsupported`, with `detail` `protocol_version`, and the connection
+  closes; the page then reloads once to fetch the server's own page. **A page left open across the upgrade** is the
+  previous release's, so its `hello` gets `bad_message` once instead: reload it.
+- **The other renamed keys and types.** `monitor` is `monitor_id` (in `resize` and `keyframe_request`), `session` is
+  `session_id` (in `session_select` and `layout`), `expires_ms` is `expires_in_ms` (in the sign-in reply and
+  `auth_ok`) and `retry_s` is `retry_after_s` (in `file_cancel`). The message types `clip_offer`, `clip_request` and
+  `clip_data` are `clipboard_offer`, `clipboard_request` and `clipboard_data`, and `clock` is `clock_sync`; on the
+  local channel, `ack` is `relayed_frame_ack` and `keyframe_request` is `local_keyframe_request`. No number changed.
+  The registry no longer lists the reserved types 0x000A and 0x0103, which are skipped like any unknown type.
+- **The page signs in at `/sign-in`.** The old path, `/login`, answers as any unknown path does: 404 to a `GET`, 405
+  to a `POST`. The `bye` reason that signs out is `sign_out`, which was `logout`.
+- **`jdv sign-in reset <name>` clears a name's failed sign-ins.** It replaces jdv unlock, which is refused, and
+  prints `sign-in reset` where the old command printed `unlocked`. On the control socket the operation is
+  `sign_in_reset`, and `jdvd`'s audit line now starts `sign-in reset:`. Update any script or log filter that uses
+  the old command, operation or line.
+- **The idle timeout's flag is `--idle-timeout-s`.** A host whose `jdvd` flags still say `--idle-timeout` won't
+  start `jdvd` until the flag is renamed: on Linux, edit `JDVD_OPTS` in `/etc/default/jdvd`; on Windows, run the
+  installer again with `-JdvdArgs` holding `--idle-timeout-s`.
+- **The single-client development mode is `--no-sign-in`,** built with the Cargo feature `no-sign-in`, and its page
+  is `/no_sign_in.html` (`npm run build:no-sign-in`). They were `--spike`, `spike` and `/spike.html`. Release builds
+  and the packages still leave the mode out.
+
 ## v0.2.0 (7 Dec 2026)
 
 This is the v0.2.0 release. The entries here are the changes since v0.2.0-rc.1; the [changelog](CHANGELOG.md)'s
