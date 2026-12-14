@@ -9,9 +9,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-jdv-clock = { version = "0.2.0", path = "../jdv-clock" } # console_query (the clock's trait and fake)
-jdv-input = { version = "0.2.0", path = "../jdv-input" } # probe (to_absolute's axis)
-jdv-proto = { version = "0.2.0", path = "../jdv-proto" } # user_file_plan (file_name::suffixed)
+jdv-clock = { version = "0.3.0", path = "../jdv-clock" } # console_query (the clock's trait and fake)
+jdv-input = { version = "0.3.0", path = "../jdv-input" } # probe (to_absolute's axis)
+jdv-proto = { version = "0.3.0", path = "../jdv-proto" } # user_file_plan (file_name::suffixed)
 zeroize = "1" # logon (the password's writes the compiler cannot remove)
 
 # Only the features holding the Win32 calls the modules' doc comments name; `cargo doc --target

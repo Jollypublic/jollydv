@@ -26,10 +26,10 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 log = "0.4"
 hyper-util = { version = "0.1", features = ["tokio"] }
-jdv-clock = { version = "0.2.0", path = "../jdv-clock" }
+jdv-clock = { version = "0.3.0", path = "../jdv-clock" }
 # The supervisor's machines on every target; on Windows the service seam and the console query.
 jdv-platform-win = { path = "../jdv-platform-win" }
-jdv-proto = { version = "0.2.0", path = "../jdv-proto" }
+jdv-proto = { version = "0.3.0", path = "../jdv-proto" }
 jdv-transport = { path = "../jdv-transport" } # jdvd only: the agent never holds the network or TLS (ADR-001 §2)
 rcgen = "0.14"
 sha2 = "0.10"
