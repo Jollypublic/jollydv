@@ -345,7 +345,7 @@ async fn dispatch_drops_what_has_no_handler_yet() {
     ] {
         agent.write_all(&m).await.unwrap();
     }
-    let kr = control::KeyframeRequest { monitor: 9 };
+    let kr = control::KeyframeRequest { monitor_id: 9 };
     client.send(cmsg(0, 0x0101, true, &kr.encode())).unwrap();
     client.send(cmsg(0, 0x0102, false, &[0; 12])).unwrap();
     assert!(pump(&mut ch, &mut server).await);
@@ -1210,7 +1210,10 @@ async fn every_attach_gets_the_layout_before_the_first_frame() {
         let (mut server, mut client) = authed_pair().await;
         assert!(pump(&mut ch, &mut server).await);
         let l = recv_layout(&mut client).await;
-        assert_eq!((l.session.as_str(), l.kind), ("s-1", SessionKind::Virtual));
+        assert_eq!(
+            (l.session_id.as_str(), l.kind),
+            ("s-1", SessionKind::Virtual)
+        );
         let [m] = &l.monitors[..] else { panic!() };
         let want = (0, 1920, 1080, 0, 0, 1.0, Codec::Vp9);
         assert_eq!((m.id, m.w, m.h, m.x, m.y, m.scale, m.codec), want);
@@ -2872,8 +2875,8 @@ fn bad_bodies(key: &str, wrong: &[u8]) -> [Vec<u8>; 2] {
 async fn a_malformed_resize_request_ack_or_bye_is_bad_message() {
     let text = [0x61, b'x']; // a text where a number goes; the integer 1 where `reason` goes
     let cases = [
-        (message_type::RESIZE, "monitor", &text[..]),
-        (message_type::KEYFRAME_REQUEST, "monitor", &text[..]),
+        (message_type::RESIZE, "monitor_id", &text[..]),
+        (message_type::KEYFRAME_REQUEST, "monitor_id", &text[..]),
         (message_type::TILE_ACK, "tile_seq", &text[..]),
         (message_type::BYE, "reason", &[0x01][..]),
     ];
@@ -2908,11 +2911,11 @@ async fn a_well_formed_resize_request_or_ack_that_is_dropped_stays_open() {
     let (mut ch, mut agent) = started().await;
     let (mut server, client) = authed_pair().await;
     let rz = control::Resize {
-        monitor: 9,
+        monitor_id: 9,
         w: 800,
         h: 600,
     };
-    let kr = control::KeyframeRequest { monitor: 9 };
+    let kr = control::KeyframeRequest { monitor_id: 9 };
     let bye = Bye {
         reason: "idle".into(),
     };
@@ -2985,7 +2988,7 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     let sel = control::SessionSelect {
         role: control::Role::Owner,
         kind: None,
-        session: None,
+        session_id: None,
     };
     let err = ErrorMessage {
         code: ErrorCode::BadMessage,
@@ -3007,7 +3010,7 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     assert!(read.is_err(), "an ignored message reached the agent");
     // A later valid resize still gets through.
     let rz = control::Resize {
-        monitor: 0,
+        monitor_id: 0,
         w: 800,
         h: 600,
     };

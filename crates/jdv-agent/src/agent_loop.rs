@@ -769,10 +769,10 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             }
         };
         let (w, h) = (r.w & !1, r.h & !1);
-        if r.monitor != 0 || !SIZE_LIMITS.contains(&w) || !SIZE_LIMITS.contains(&h) {
+        if r.monitor_id != 0 || !SIZE_LIMITS.contains(&w) || !SIZE_LIMITS.contains(&h) {
             eprintln!(
                 "jdv-agent: resize {}x{} of monitor {} refused",
-                r.w, r.h, r.monitor
+                r.w, r.h, r.monitor_id
             );
             return Ok(());
         }

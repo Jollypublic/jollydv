@@ -359,7 +359,16 @@ fn with_resizer(a: &mut TestAgent, size: &Size, refuse: bool) -> Asked {
     asked
 }
 fn resize_msg(monitor: u64, w: u64, h: u64) -> Message {
-    msg(0x0007, Resize { monitor, w, h }.encode().to_vec())
+    msg(
+        0x0007,
+        Resize {
+            monitor_id: monitor,
+            w,
+            h,
+        }
+        .encode()
+        .to_vec(),
+    )
 }
 
 #[test]

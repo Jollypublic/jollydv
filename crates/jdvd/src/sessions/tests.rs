@@ -135,7 +135,7 @@ fn req(role: Role, kind: Option<SessionKind>, session: Option<&str>) -> SessionS
     SessionSelect {
         role,
         kind,
-        session: session.map(str::to_owned),
+        session_id: session.map(str::to_owned),
     }
 }
 

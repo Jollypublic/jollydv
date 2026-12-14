@@ -289,7 +289,7 @@ pub struct SessionSelect {
     /// vector's last byte is the id's own (see the test's `session_select`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "some")]
-    pub session: Option<String>,
+    pub session_id: Option<String>,
 }
 impl Control for SessionSelect {}
 
@@ -432,7 +432,7 @@ fn monitors<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<LayoutMonitor>, D::Er
 /// `layout` (0x0006, S→C).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
-    pub session: String,
+    pub session_id: String,
     pub kind: SessionKind,
     #[serde(deserialize_with = "monitors")]
     pub monitors: Vec<LayoutMonitor>,
@@ -442,7 +442,7 @@ impl Control for Layout {}
 /// `resize` (0x0007, C→S).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resize {
-    pub monitor: u64,
+    pub monitor_id: u64,
     pub w: u64,
     pub h: u64,
 }
@@ -631,7 +631,7 @@ impl Control for ConsoleState {
 /// `keyframe-request` (0x0101, C→S).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyframeRequest {
-    pub monitor: u64,
+    pub monitor_id: u64,
 }
 impl Control for KeyframeRequest {}
 

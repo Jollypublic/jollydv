@@ -214,7 +214,10 @@ async fn each_monitor_waits_for_its_first_keyframe_of_the_epoch() {
 async fn a_client_request_is_converted_coalesced_and_ended() {
     let (mut ch, mut agent, mut server, client) = open().await;
     let req = |monitor: u64| {
-        let body = ClientRequest { monitor }.encode();
+        let body = ClientRequest {
+            monitor_id: monitor,
+        }
+        .encode();
         client
             .send(encode_message(
                 message_type::KEYFRAME_REQUEST,

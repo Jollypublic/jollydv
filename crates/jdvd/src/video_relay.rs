@@ -145,7 +145,7 @@ impl Video {
         monitors: &[ReportedMonitor],
     ) -> Option<Vec<u8>> {
         let r = ClientRequest::decode(body).ok()?;
-        let id = u16::try_from(r.monitor).ok()?;
+        let id = u16::try_from(r.monitor_id).ok()?;
         if !monitors.iter().any(|m| m.id == id) {
             return None;
         }

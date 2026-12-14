@@ -343,13 +343,13 @@ impl<P: Platform> Registry<P> {
         // under `CONSOLE` with uid 0, so each user attaches to the one session and the newest connection
         // supersedes. A key that is not its id gets the unknown-session answer.
         let console = self.platform.console();
-        if console && req.session.as_deref().is_some_and(|id| id != CONSOLE) {
+        if console && req.session_id.as_deref().is_some_and(|id| id != CONSOLE) {
             return Some(Err(SelectError::Forbidden));
         }
         let (user, uid, session) = if console {
             (CONSOLE, 0, &None)
         } else {
-            (user, uid, &req.session)
+            (user, uid, &req.session_id)
         };
         if let Some(id) = session
             && st.sessions.get(id).is_none_or(|e| e.owner != user)

@@ -94,12 +94,12 @@ impl Resizer {
 fn fix(r: Resize, monitors: &[ReportedMonitor]) -> Option<Vec<u8>> {
     monitors
         .iter()
-        .any(|m| u64::from(m.id) == r.monitor)
+        .any(|m| u64::from(m.id) == r.monitor_id)
         .then_some(())?;
     let size = |v: u64, max: u64| v.clamp(MIN, max) & !1;
     Some(
         Resize {
-            monitor: r.monitor,
+            monitor_id: r.monitor_id,
             w: size(r.w, FB_MAX.0),
             h: size(r.h, FB_MAX.1),
         }
@@ -162,7 +162,12 @@ mod tests {
     }
 
     fn rz(monitor: u64, w: u64, h: u64) -> Vec<u8> {
-        Resize { monitor, w, h }.encode()
+        Resize {
+            monitor_id: monitor,
+            w,
+            h,
+        }
+        .encode()
     }
 
     fn got(b: Option<Vec<u8>>) -> (u64, u64) {

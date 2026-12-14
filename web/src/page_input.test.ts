@@ -67,7 +67,7 @@ class El extends Target {
 }
 
 const layout = (w: number, h: number): Value => ({
-  session: "a", kind: "virtual", monitors: [{ id: 0, w, h, scale: 1, x: 0, y: 0, codec: "vp9" }],
+  session_id: "a", kind: "virtual", monitors: [{ id: 0, w, h, scale: 1, x: 0, y: 0, codec: "vp9" }],
 });
 const key = (type: string, code: string, ctrl = false) => Object.assign(new Event(type, { cancelable: true }), {
   code, ctrlKey: ctrl, getModifierState: (k: string) => ctrl && k === "Control",
@@ -192,7 +192,7 @@ test("each module is attached once per page; later layouts (a reconnect) and mes
   assert.equal(r.controls().length, 3);
   assert.deepEqual([r.layoutCbs.length, r.rawCbs.length], [1, 1]);
 
-  r.newLayout({ session: "b", kind: "virtual", monitors: [] }); // as after a reconnect
+  r.newLayout({ session_id: "b", kind: "virtual", monitors: [] }); // as after a reconnect
   r.newLayout(layout(1280, 720));
   r.raw(cbor(MESSAGE_TYPE.stats, { fps: 30 }));
   assert.deepEqual(listeners(), want);
@@ -301,7 +301,7 @@ test("a later layout resizes the tracker and the cursor layer", (t) => {
   r.canvas.dispatchEvent(mouse(640, 360));
   assert.deepEqual([r.tracker.x, r.tracker.y], [1919, 1079]);
   assert.equal(r.types().at(-1), MESSAGE_TYPE.pointer_move);
-  r.newLayout({ session: "a", kind: "virtual", monitors: [] }); // no monitor: the size stays
+  r.newLayout({ session_id: "a", kind: "virtual", monitors: [] }); // no monitor: the size stays
   assert.deepEqual([r.tracker.w, r.tracker.h], [1920, 1080]);
 });
 
@@ -309,12 +309,12 @@ test("the first resize follows the first layout and a burst of window resizes se
   const r = rig(t);
   const resizes = () => r.sent.filter((m) => decodeHeader(m).message_type === MESSAGE_TYPE.resize).map((m) => decode(m.subarray(HEADER_LEN)));
   t.mock.timers.tick(300);
-  assert.deepEqual(resizes(), [{ monitor: 0, w: 1600, h: 1200 }]); // window size in physical pixels
+  assert.deepEqual(resizes(), [{ monitor_id: 0, w: 1600, h: 1200 }]); // window size in physical pixels
   for (const w of [900, 1000, 1100]) (r.win.innerWidth = w), r.win.dispatchEvent(new Event("resize"));
   t.mock.timers.tick(299);
   assert.equal(resizes().length, 1);
   t.mock.timers.tick(1);
-  assert.deepEqual(resizes(), [{ monitor: 0, w: 1600, h: 1200 }, { monitor: 0, w: 2200, h: 1200 }]);
+  assert.deepEqual(resizes(), [{ monitor_id: 0, w: 1600, h: 1200 }, { monitor_id: 0, w: 2200, h: 1200 }]);
 });
 
 test("the overlay key toggles the overlay, isn't sent, and the overlay follows session.stats", async (t) => {

@@ -1078,7 +1078,7 @@ impl AgentChannel {
             codec,
         });
         let layout = Layout {
-            session: self.session.clone(),
+            session_id: self.session.clone(),
             kind: SessionKind::Virtual,
             monitors: monitors.collect(),
         };

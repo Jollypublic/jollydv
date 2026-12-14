@@ -1,6 +1,6 @@
 {
-  "cbor_b64": "oWdtb25pdG9yAg==",
+  "cbor_b64": "oWptb25pdG9yX2lkAg==",
   "value": {
-    "monitor": 2
+    "monitor_id": 2
   }
 }

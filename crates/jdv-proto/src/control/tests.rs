@@ -96,7 +96,7 @@ fn welcome_clipboard_switch() {
 /// for text and would append a newline; the id ends in one, so the file already does.
 fn session_select() -> SessionSelect {
     SessionSelect {
-        session: Some("s1\n".into()),
+        session_id: Some("s1\n".into()),
         role: Role::Owner,
         kind: Some(SessionKind::Console),
     }
@@ -156,9 +156,9 @@ macro_rules! media {
 // Each vector holds a byte under 0x20 (a small uint), so pre-commit takes the `.cbor` for binary.
 media! {
     layout: Layout = Layout {
-        session: "s1".into(), kind: SessionKind::Virtual, monitors: vec![monitor()],
+        session_id: "s1".into(), kind: SessionKind::Virtual, monitors: vec![monitor()],
     };
-    resize: Resize = Resize { monitor: 1, w: 1280, h: 720 };
+    resize: Resize = Resize { monitor_id: 1, w: 1280, h: 720 };
     stats: Stats = Stats {
         rtt_us: Some(900), offset_us: Some(-40), fps: Some(59.5), bitrate_bps: Some(4_000_000),
         codec: Some(Codec::H264), encode_us_p50: Some(2500), drops: Some(3),
@@ -168,7 +168,7 @@ media! {
         audio: Some(AudioStat::Shed), audio_drops: Some(7), ..stats()
     };
     cursor: Cursor = Cursor { w: 1, h: 1, hot_x: 0, hot_y: 0, rgba: Bstr(vec![255, 0, 0, 128]) };
-    keyframe_request: KeyframeRequest = KeyframeRequest { monitor: 2 };
+    keyframe_request: KeyframeRequest = KeyframeRequest { monitor_id: 2 };
     tile_ack: TileAck = TileAck { tile_seq: 4, decoded_us: 1234 };
     clip_offer: ClipOffer = ClipOffer { id: 2, mime: vec!["text/plain".into()], size: 5 };
     clip_request: ClipRequest = ClipRequest { id: 2, mime: "text/plain".into() };
@@ -560,7 +560,7 @@ fn wrong_types<T: Control>(v: &T) {
             // Valid: any text `user`; an empty list or map where `[* x]` / `{* x}` allows it.
             // Also: `mime` as `clip-request`'s tstr or `clip-offer`'s list, an `int`, a `float`,
             // `last`'s bool, and `data`'s bstr (`rgba`'s single byte breaks `w*h*4`).
-            let texty = ["user", "session", "detail", "reason", "name"].contains(&k.as_str())
+            let texty = ["user", "session_id", "detail", "reason", "name"].contains(&k.as_str())
                 || (k == "mime" && orig.is_text());
             let listy = matches!(k.as_str(), "codecs" | "transport" | "monitors")
                 || (k == "mime" && orig.is_array());
@@ -755,7 +755,7 @@ fn ext_decl_keys_must_be_text() {
 fn session_select_optional_keys() {
     let m = vec![(text("role"), text("owner"))];
     let s = SessionSelect::decode(&bytes_of(m)).unwrap();
-    assert_eq!((s.session, s.kind), (None, None));
+    assert_eq!((s.session_id, s.kind), (None, None));
     let no_role = vec![(text("kind"), text("virtual"))];
     assert_eq!(
         SessionSelect::decode(&bytes_of(no_role)),

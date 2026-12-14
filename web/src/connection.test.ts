@@ -52,7 +52,7 @@ function connect(codecs?: Codec[]) {
   c.ws.onopen!();
   c.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
   c.ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-  c.ws.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+  c.ws.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   return c;
 }
 
@@ -72,7 +72,7 @@ test("console_state is kept, listened to, and a bad one is counted without endin
   ws.onopen!();
   ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
   ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-  ws.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+  ws.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   ws.recv(0xc, { desktop: "secure", capture: "ok", sas: "sent", more: 1 });
   assert.deepEqual(s.consoleState, { desktop: "secure", capture: "ok", sas: "sent" });
   ws.recv(0xc, { desktop: "future", capture: "ok" });
@@ -115,7 +115,7 @@ test("the whole sequence: binary auth, hello, session_select, layout, stats, clo
   assert.equal(s.state, "selecting");
   assert.deepEqual([ws.last().type, ws.last().body], [5, { role: "owner" }]);
 
-  ws.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+  ws.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   assert.equal(s.state, "active");
   ws.recv(T.stats, { fps: 30, codec: "vp9" });
   ws.recv(0x00ee, {}); // an unknown channel-0 type is skipped
@@ -249,7 +249,7 @@ test("logout is true only with nothing buffered and a message within 3000 ms; th
     wire.onopen!();
     wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
     wire.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-    wire.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+    wire.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
     assert.equal(s.state, "active");
     t += ago * 1000;
     wire.buffered = buffered;
@@ -417,7 +417,7 @@ test("a_custom_wire_is_used", async () => {
   assert.deepEqual([decodeHeader(wire.sent[0]).message_type, wire.sent[0].length - HEADER_LEN], [1, 32]);
   wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
   wire.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-  wire.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
+  wire.recv(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   assert.deepEqual([s.state, s.codec], ["active", "vp9"]);
   wire.buffered = 42;
   assert.equal(s.bufferedAmount, 42);

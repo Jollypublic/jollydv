@@ -1,8 +1,8 @@
 {
-  "cbor_b64": "o2Ryb2xlZW93bmVyZGtpbmRnY29uc29sZWdzZXNzaW9uY3MxCg==",
+  "cbor_b64": "o2Ryb2xlZW93bmVyZGtpbmRnY29uc29sZWpzZXNzaW9uX2lkY3MxCg==",
   "value": {
     "kind": "console",
     "role": "owner",
-    "session": "s1\n"
+    "session_id": "s1\n"
   }
 }

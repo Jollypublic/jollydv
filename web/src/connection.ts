@@ -219,7 +219,7 @@ export class Connection {
         if (typeof m.audio === "string") this.audio = m.audio;
         this.clipboard = m.clipboard !== false;
         this.state = "selecting";
-        // No `session` key: the user's own virtual session (protocol §3 step 4).
+        // No `session_id` key: the user's own virtual session (protocol §3 step 4).
         this.send(MESSAGE_TYPE.session_select, { role: "owner" });
         break;
       case "layout":

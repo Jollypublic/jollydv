@@ -417,7 +417,7 @@ async fn select(
     let req = SessionSelect {
         role: Role::Owner,
         kind,
-        session,
+        session_id: session,
     };
     let peer = IpAddr::from([192, 0, 2, 1]);
     r.select_as(user, uid(user), peer, &req, revoker).await

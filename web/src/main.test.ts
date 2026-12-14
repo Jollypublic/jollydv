@@ -66,7 +66,7 @@ class Ws {
     this.onopen!();
     this.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
     this.cbor(T.welcome, { protocol_version: 2, codecs: [codec], default_codec: codec, extensions: {}, ...more });
-    this.cbor(T.layout, { session: "a", kind: "virtual", monitors: [] });
+    this.cbor(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
   }
 }
 
@@ -121,7 +121,7 @@ class FakeWt {
     await flush();
     this.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
     this.cbor(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
-    this.cbor(T.layout, { session: "a", kind: "virtual", monitors: [] });
+    this.cbor(T.layout, { session_id: "a", kind: "virtual", monitors: [] });
     await flush();
   }
 }
@@ -247,9 +247,9 @@ test("sign-in, then the first layout mounts the canvas, decoder and tiles once, 
 
   const raws: Uint8Array[] = [];
   r.hooks[0].onRaw((m) => raws.push(m));
-  ws.cbor(T.layout, { session: "a", kind: "virtual", monitors: [1] });
+  ws.cbor(T.layout, { session_id: "a", kind: "virtual", monitors: [1] });
   assert.equal(raws.length, 1);
-  assert.deepEqual(r.hooks[0].layout(), { session: "a", kind: "virtual", monitors: [1] });
+  assert.deepEqual(r.hooks[0].layout(), { session_id: "a", kind: "virtual", monitors: [1] });
   assert.equal(r.app.children[0], canvas);
   assert.equal(r.decoders.length, 1);
   assert.equal(r.hooks.length, 1);
@@ -269,7 +269,7 @@ test("a reconnect remounts nothing, needs no second sign-in, resets the gate and
   assert.equal(r.hooks.length, 1);
   assert.deepEqual(r.decoders.map((d) => [d.codec, d.state]), [["vp09.00.10.08", "closed"], ["avc1.42E01F", "configured"]]);
   assert.equal(r.hookTarget.__jdv?.state, "active");
-  assert.deepEqual(r.hooks[0].layout(), { session: "a", kind: "virtual", monitors: [] });
+  assert.deepEqual(r.hooks[0].layout(), { session_id: "a", kind: "virtual", monitors: [] });
   r.hooks[0].sendRaw(encodeMessage(0, MESSAGE_TYPE.frame_ack, new Uint8Array(16)));
   assert.equal(ws.sent.at(-1), MESSAGE_TYPE.frame_ack); // sendRaw follows the current session
 });
