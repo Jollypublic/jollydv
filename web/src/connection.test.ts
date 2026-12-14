@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, HEADER_LEN, decodeHeader, encodeMessage, type Codec } from "./proto.ts";
-import { Connection, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken } from "./connection.ts";
+import { Connection, RELOADED_KEY, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken } from "./connection.ts";
 import type { TransportKind, Transport } from "./transport.ts";
 
 const TOKEN = Buffer.alloc(32, 7).toString("base64url");
@@ -51,7 +51,7 @@ function connect(codecs?: Codec[]) {
   const c = setup(codecs);
   c.ws.onopen!();
   c.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
-  c.ws.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  c.ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
   c.ws.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
   return c;
 }
@@ -71,7 +71,7 @@ test("console_state is kept, listened to, and a bad one is counted without endin
   });
   ws.onopen!();
   ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-  ws.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
   ws.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
   ws.recv(0xc, { desktop: "secure", capture: "ok", sas: "sent", more: 1 });
   assert.deepEqual(s.consoleState, { desktop: "secure", capture: "ok", sas: "sent" });
@@ -87,7 +87,7 @@ test("welcome.clipboard is recorded; off only when it is the boolean false", () 
     const { ws, s } = setup();
     ws.onopen!();
     ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-    ws.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {}, ...(v === undefined ? {} : { clipboard: v }) });
+    ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {}, ...(v === undefined ? {} : { clipboard: v }) });
     assert.equal(s.clipboard, want, String(v));
   }
 });
@@ -108,9 +108,9 @@ test("the whole sequence: binary auth, hello, session_select, layout, stats, clo
   assert.equal(s.state, "negotiating");
   const hello = ws.last();
   assert.deepEqual([hello.type, hello.flags], [3, FLAG_CBOR]);
-  assert.deepEqual(hello.body, { proto: 1, codecs: ["vp9", "h264"], max_res: [1920, 1080], transport: ["websocket"], extensions: {} });
+  assert.deepEqual(hello.body, { protocol_version: 2, codecs: ["vp9", "h264"], max_resolution: [1920, 1080], transport: ["websocket"], extensions: {} });
 
-  ws.recv(T.welcome, { proto: 1, codecs: ["vp9", "h264"], default_codec: "vp9", extensions: {} });
+  ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9", "h264"], default_codec: "vp9", extensions: {} });
   assert.equal(s.codec, "vp9");
   assert.equal(s.state, "selecting");
   assert.deepEqual([ws.last().type, ws.last().body], [5, { role: "owner" }]);
@@ -141,6 +141,35 @@ test("bye superseded shows the notice, drops the token and closes", () => {
   assert.match(s.notice, /superseded/);
   assert.ok(ws.closed);
   assert.equal(store.has(TOKEN_KEY), false);
+});
+
+test("a protocol_version refusal reloads once, a second one shows the error, and a welcome clears the mark", () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  };
+  let reloads = 0;
+  const negotiating = () => {
+    const ws = new MockWs();
+    const s = new Connection({
+      url: "wss://desk.example:8443/ws", codecs: ["vp9"], token: TOKEN, storage, maxRes: [1920, 1080],
+      ws: () => ws as unknown as WebSocket, reload: () => void reloads++,
+    });
+    ws.onopen!();
+    ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
+    return { ws, s };
+  };
+  const refusal = { code: "unsupported", detail: "protocol_version" };
+  const first = negotiating();
+  first.ws.recv(T.error, refusal);
+  assert.deepEqual([reloads, first.ws.closed, store.get(RELOADED_KEY)], [1, true, "1"]);
+  const second = negotiating();
+  second.ws.recv(T.error, refusal);
+  assert.deepEqual([reloads, second.s.state, second.s.notice], [1, "error", "error: unsupported (protocol_version)"]);
+  negotiating().ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  assert.equal(store.has(RELOADED_KEY), false);
 });
 
 test("error auth_failed drops the token; another error keeps it; both close", () => {
@@ -189,7 +218,7 @@ const inState: Record<string, () => ReturnType<typeof setup>> = {
   connecting: () => setup(),
   authenticating: () => { const c = setup(); c.ws.onopen!(); return c; },
   negotiating: () => { const c = inState.authenticating(); c.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 }); return c; },
-  selecting: () => { const c = inState.negotiating(); c.ws.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} }); return c; },
+  selecting: () => { const c = inState.negotiating(); c.ws.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} }); return c; },
   active: () => connect(),
   superseded: () => { const c = connect(); c.ws.recv(T.bye, { reason: "superseded" }); return c; },
   closed: () => { const c = connect(); c.ws.onclose!(); return c; },
@@ -219,7 +248,7 @@ test("logout is true only with nothing buffered and a message within 3000 ms; th
     });
     wire.onopen!();
     wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-    wire.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+    wire.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
     wire.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
     assert.equal(s.state, "active");
     t += ago * 1000;
@@ -387,7 +416,7 @@ test("a_custom_wire_is_used", async () => {
   assert.equal(s.state, "authenticating");
   assert.deepEqual([decodeHeader(wire.sent[0]).message_type, wire.sent[0].length - HEADER_LEN], [1, 32]);
   wire.recv(T.auth_ok, { user: "u", role: "owner", expires_ms: 1 });
-  wire.recv(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+  wire.recv(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
   wire.recv(T.layout, { session: "a", kind: "virtual", monitors: [] });
   assert.deepEqual([s.state, s.codec], ["active", "vp9"]);
   wire.buffered = 42;

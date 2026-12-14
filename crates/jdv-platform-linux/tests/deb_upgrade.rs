@@ -567,6 +567,9 @@ fn live_session_starts_logind_first_and_attaches_after_the_sign_in() {
         "{log}"
     );
     assert!(log.contains("useradd -m "), "{log}");
+    // the release before the upgrade takes protocol 1's hello
+    let attach = log.lines().find(|l| l.starts_with("python3 "));
+    assert!(attach.is_some_and(|l| l.ends_with(" older")), "{log}");
 }
 
 #[test]

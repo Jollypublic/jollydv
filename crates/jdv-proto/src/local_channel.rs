@@ -43,7 +43,7 @@ const fn e(id: u16, name: &'static str, channel: u8, cbor: bool, limit: u32) -> 
     }
 }
 
-/// The local channel's version, that the agent's `ready` carries in `proto` (§3). jdvd refuses an agent whose
+/// The local channel's version, that the agent's `ready` carries in `protocol_version` (§3). jdvd refuses an agent whose
 /// version differs.
 pub const PROTOCOL_VERSION: u64 = 1;
 
@@ -531,7 +531,7 @@ impl CaptureState {
 /// `ready` (agent → jdvd): the protocol version and the codecs the agent can really encode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
-    pub proto: u64,
+    pub protocol_version: u64,
     pub codecs: Vec<Codec>,
     /// Audio codecs the agent can encode; absent reads as empty, empty is not written.
     pub audio: Vec<AudioCodec>,
@@ -540,7 +540,8 @@ pub struct Ready {
 impl Ready {
     pub fn encode(&self) -> Vec<u8> {
         let codecs = self.codecs.iter().map(|c| t(c.name())).collect();
-        let mut m = vec![("proto", V::U(self.proto)), ("codecs", V::A(codecs))];
+        let version = ("protocol_version", V::U(self.protocol_version));
+        let mut m = vec![version, ("codecs", V::A(codecs))];
         if !self.audio.is_empty() {
             let a = self.audio.iter().map(|_| t("opus")).collect();
             m.push(("audio", V::A(a)));
@@ -550,7 +551,7 @@ impl Ready {
 
     pub fn decode(body: &[u8]) -> Result<Ready, ClosedMapError> {
         let mut f = Fields::parse(body)?;
-        let proto = field!(f, "proto", U);
+        let protocol_version = field!(f, "protocol_version", U);
         let codecs = field!(f, "codecs", A).into_iter().map(codec);
         let codecs = codecs.collect::<Result<_, _>>()?;
         let audio = match f.take("audio") {
@@ -559,7 +560,7 @@ impl Ready {
             Ok(_) => return Err(ClosedMapError::Shape),
         };
         Ok(Ready {
-            proto,
+            protocol_version,
             codecs,
             audio,
         })

@@ -139,9 +139,9 @@ async fn attach_takes_any_client() {
         c.send(msg(0x0001, 0, &tok)).await.unwrap();
         assert_eq!(next_answering(&mut c).await.unwrap().0, 0x0002);
         let hello = Hello {
-            proto: 1,
+            protocol_version: 2,
             codecs: vec![Codec::Vp9],
-            max_res: [1920, 1080],
+            max_resolution: [1920, 1080],
             transport: vec!["websocket-binary-frames".into()],
             extensions: Default::default(),
             audio: vec![],

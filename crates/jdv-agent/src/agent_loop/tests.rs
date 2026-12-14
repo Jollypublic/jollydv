@@ -256,14 +256,17 @@ fn layout(b: &[u8]) -> (u32, u32) {
 fn scripted_jdvd_ready_start_started_pause_shutdown() {
     let (mut a, size, built) = agent();
 
-    // Starts paused: ready (proto, codecs) then layout_report, no media, even on a tick.
+    // Starts paused: ready (protocol_version, codecs) then layout_report, no media, even on a tick.
     a.begin().unwrap();
     a.tick(1).unwrap();
     let got = written(&mut a);
     let ids: Vec<u16> = got.iter().map(|g| g.0).collect();
     assert_eq!(ids, [0x7F07, 0x7F10]);
     let ready = Ready::decode(&got[0].1).unwrap();
-    assert_eq!((ready.proto, ready.codecs), (1, vec![Codec::Vp9]));
+    assert_eq!(
+        (ready.protocol_version, ready.codecs),
+        (1, vec![Codec::Vp9])
+    );
     assert_eq!(layout(&got[1].1), (64, 32));
     assert_eq!(a.src.pauses, 1);
 

@@ -328,12 +328,12 @@ impl Host for FakeHost {
         } else {
             vec![Codec::H264]
         };
-        let (proto, audio) = (1, vec![]);
+        let (protocol_version, audio) = (1, vec![]);
         says(
             &screen,
             "ready",
             &local_channel::Ready {
-                proto,
+                protocol_version,
                 codecs,
                 audio,
             }

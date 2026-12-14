@@ -65,7 +65,7 @@ class Ws {
   up(codec = "vp9", more: { [k: string]: Value } = {}) {
     this.onopen!();
     this.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
-    this.cbor(T.welcome, { proto: 1, codecs: [codec], default_codec: codec, extensions: {}, ...more });
+    this.cbor(T.welcome, { protocol_version: 2, codecs: [codec], default_codec: codec, extensions: {}, ...more });
     this.cbor(T.layout, { session: "a", kind: "virtual", monitors: [] });
   }
 }
@@ -120,7 +120,7 @@ class FakeWt {
     this.open();
     await flush();
     this.cbor(T.auth_ok, { user: "u", role: "owner", expires_ms: 1800000 });
-    this.cbor(T.welcome, { proto: 1, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
+    this.cbor(T.welcome, { protocol_version: 2, codecs: ["vp9"], default_codec: "vp9", extensions: {} });
     this.cbor(T.layout, { session: "a", kind: "virtual", monitors: [] });
     await flush();
   }

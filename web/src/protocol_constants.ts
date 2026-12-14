@@ -51,7 +51,7 @@ export const CHANNEL = {
 } as const;
 
 /** The client protocol's version, that `hello` and `welcome` carry. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** The type registry's rows (spec/protocol.md §2), each type's name as the wire carries it. */
 export const REGISTRY = [

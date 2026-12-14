@@ -116,7 +116,7 @@ print(" ".join(s for s in socks if not loopback(s)) if socks else "nothing")
 }
 
 # test_client.py, with the /login answer and its token in $log: the session is up once it exits 0; otherwise it
-# says on stderr why it gave up.
+# says on stderr why it gave up. `attach older` attaches to the upgrade test's release before the upgrade.
 attach() {
-    python3 "$test_lib_dir/test_client.py" "$log"
+    python3 "$test_lib_dir/test_client.py" "$log" "$@"
 }

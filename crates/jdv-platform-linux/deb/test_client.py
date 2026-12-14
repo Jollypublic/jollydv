@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The package tests' protocol client, for spec/protocol.md §3 steps 2 to 4.
 
-Usage: python3 test_client.py <login answer>. With the token from the /login answer it sends `auth`, `hello` and
-`session_select` over /ws on 127.0.0.1:8443, echoing each `clock`, until `layout` says the session is up, and exits 0.
-Otherwise it says on stderr why it gave up. test-lib.sh's `attach` runs it; it is not shipped in the package.
+Usage: python3 test_client.py <login answer> [older]. With the token from the /login answer it sends `auth`, `hello`
+and `session_select` over /ws on 127.0.0.1:8443, echoing each `clock`, until `layout` says the session is up, and exits
+0. Otherwise it says on stderr why it gave up. With `older` its `hello` is the one the upgrade test's older release
+takes, protocol 1's. test-lib.sh's `attach` runs it; it is not shipped in the package.
 """
 import base64, json, os, socket, ssl, struct, sys, time
 
@@ -46,7 +47,11 @@ if " 101" not in status:
     sys.exit("the /ws upgrade answered " + (status or "nothing"))
 while f.readline() not in (b"\r\n", b""):
     pass
-hello = {"proto": 1, "codecs": ["vp9"], "max_res": [1280, 720], "transport": ["websocket"], "extensions": {}}
+hello = {"protocol_version": 2, "codecs": ["vp9"], "max_resolution": [1280, 720], "transport": ["websocket"],
+         "extensions": {}}
+if sys.argv[2:] == ["older"]:  # the release before the upgrade speaks protocol 1
+    hello = {"proto": 1, "codecs": ["vp9"], "max_res": [1280, 720],  # retired-name-kept: the older release's hello
+             "transport": ["websocket"], "extensions": {}}
 replies = {2: (3, cbor(hello)), 4: (5, cbor({"role": "owner"}))}  # auth_ok: hello; welcome: session_select
 send(1, base64.urlsafe_b64decode(token + "="), 0)
 end = time.monotonic() + 60

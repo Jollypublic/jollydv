@@ -91,14 +91,14 @@ impl Control for AuthOk {}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
     /// Protocol version.
-    pub proto: u64,
+    pub protocol_version: u64,
     /// Codecs the browser can decode, in preference order.
     /// Names other than `h264`, `vp9` and `vp8` are skipped.
     #[serde(deserialize_with = "known_codecs")]
     pub codecs: Vec<Codec>,
     /// Maximum resolution, width then height.
     #[serde(deserialize_with = "pair")]
-    pub max_res: [u64; 2],
+    pub max_resolution: [u64; 2],
     /// Transports offered.
     pub transport: Vec<String>,
     /// Extension name to version.
@@ -257,7 +257,7 @@ fn ext_map<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ExtDecl>,
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Welcome {
     /// Protocol version.
-    pub proto: u64,
+    pub protocol_version: u64,
     /// Negotiated codec set.
     pub codecs: Vec<Codec>,
     /// The codec jdvd chose.

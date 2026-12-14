@@ -1092,7 +1092,7 @@ fn local_bodies_reach_every_fixed_point_path() {
     assert!(ClientAlive::decode(&[]).is_ok());
     local_bodies(&[]);
     let ready = Ready {
-        proto: 1,
+        protocol_version: 1,
         codecs: vec![Codec::H264],
         audio: vec![],
     }

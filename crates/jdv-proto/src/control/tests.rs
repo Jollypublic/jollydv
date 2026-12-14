@@ -27,9 +27,9 @@ fn auth_ok() -> AuthOk {
 
 fn hello() -> Hello {
     Hello {
-        proto: 1,
+        protocol_version: 2,
         codecs: vec![Codec::H264, Codec::Vp9],
-        max_res: [1920, 1080],
+        max_resolution: [1920, 1080],
         transport: vec!["ws".into()],
         extensions: BTreeMap::from([("clipboard".to_string(), 1)]),
         audio: vec![],
@@ -59,7 +59,7 @@ fn welcome() -> Welcome {
         max_body: Some(65536),
     };
     Welcome {
-        proto: 1,
+        protocol_version: 2,
         codecs: vec![Codec::Vp9],
         default_codec: Codec::Vp9,
         extensions: BTreeMap::from([("clipboard".to_string(), ext)]),
@@ -806,7 +806,7 @@ fn enums_and_arrays_are_exact() {
     rejects(&h, "codecs", tagged_codecs.map(|c| arr(vec![c])).to_vec());
     let vp8 = Hello::decode(&replaced(&h, "codecs", arr(vec![text("vp8")]))).unwrap();
     assert_eq!(vp8.codecs, vec![Codec::Vp8]);
-    let max_res = [
+    let max_resolution = [
         vec![],
         vec![uint(1)],
         vec![uint(1), uint(2), uint(3)],
@@ -814,7 +814,7 @@ fn enums_and_arrays_are_exact() {
         vec![uint(1), Value::Null],
         vec![uint(1), Value::Float(2.0)],
     ];
-    rejects(&h, "max_res", max_res.map(arr).to_vec());
+    rejects(&h, "max_resolution", max_resolution.map(arr).to_vec());
     let ext = [
         vec![(text("a"), text("b"))],
         vec![(uint(1), uint(1))],

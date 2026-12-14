@@ -334,7 +334,7 @@ export async function mount(env: MountEnv): Promise<void> {
     held = token;
     const s: Connection = new Connection({
       url, codecs, audio: audioCodecs, token, storage: env.storage, ws: env.ws, wire,
-      maxRes: env.maxRes,
+      maxRes: env.maxRes, reload: env.reload,
       onRaw: (m) => {
         if (s !== cur) return; // a closing socket's late messages
         if (m[0] === 7) return onAudio(m); // channel 7 is the player's alone

@@ -1,7 +1,7 @@
 {
-  "cbor_b64": "o2Vwcm90bwFmY29kZWNzgWRoMjY0ZWF1ZGlvgWRvcHVz",
+  "cbor_b64": "o3Bwcm90b2NvbF92ZXJzaW9uAWZjb2RlY3OBZGgyNjRlYXVkaW+BZG9wdXM=",
   "value": {
-    "proto": 1,
+    "protocol_version": 1,
     "codecs": ["h264"],
     "audio": ["opus"]
   }

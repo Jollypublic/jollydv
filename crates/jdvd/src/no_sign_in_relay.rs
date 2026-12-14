@@ -302,7 +302,7 @@ mod tests {
         agent_msg(
             local::READY,
             &Ready {
-                proto: 1,
+                protocol_version: 1,
                 codecs,
                 audio: vec![],
             }

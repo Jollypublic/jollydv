@@ -11,7 +11,7 @@ fn hex(s: &str) -> Vec<u8> {
 }
 
 /// Golden vectors: header (channel, type LE, flags, length LE) plus body, per local type.
-/// The CBOR bodies are start (epoch 1, h264, 20000000, 30), ready (proto 1, one codec),
+/// The CBOR bodies are start (epoch 1, h264, 20000000, 30), ready (protocol_version 1, one codec),
 /// started (epoch 1), layout_report (no monitors), capture_state (`ok`), input_desktop
 /// (`Default`) and lock_result (initiated, 0 ms).
 const GOLDEN: &[(LocalDirection, &str, &str)] = &[
@@ -60,7 +60,7 @@ const GOLDEN: &[(LocalDirection, &str, &str)] = &[
     (
         AgentToJdvd,
         "ready",
-        "00 07 7f 01 15 00 00 00 a2 65 70 72 6f 74 6f 01 66 63 6f 64 65 63 73 81 64 68 32 36 34",
+        "00 07 7f 01 20 00 00 00 a2 70 70 72 6f 74 6f 63 6f 6c 5f 76 65 72 73 69 6f 6e 01 66 63 6f 64 65 63 73 81 64 68 32 36 34",
     ),
     (
         AgentToJdvd,
@@ -203,7 +203,7 @@ fn bodies_match_golden_vectors() {
     assert_eq!(Start::decode(&body("start")), Ok(start));
     assert_eq!(start.encode(), body("start"));
     let ready = Ready {
-        proto: 1,
+        protocol_version: 1,
         codecs: vec![Codec::H264],
         audio: vec![],
     };
@@ -321,7 +321,7 @@ fn vector(name: &str) -> Vec<u8> {
 fn ready_audio_vector_and_cuts() {
     let v = vector("local_ready_audio.hex");
     let r = Ready {
-        proto: 1,
+        protocol_version: 1,
         codecs: vec![Codec::H264],
         audio: vec![AudioCodec::Opus],
     };
@@ -792,5 +792,5 @@ fn each_local_constant_is_its_table_row_and_every_row_has_one() {
         }
     }
     assert_eq!(PROTOCOL_VERSION, 1);
-    assert_eq!(crate::PROTOCOL_VERSION, 1);
+    assert_eq!(crate::PROTOCOL_VERSION, 2);
 }

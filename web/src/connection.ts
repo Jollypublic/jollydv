@@ -4,9 +4,11 @@
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, decodeConsoleState, encodeMessage, parseMessage, type Codec, type ConsoleState } from "./proto.ts";
 import { createWebSocketTransport, type TransportKind, type Transport } from "./transport.ts";
-import { CHANNEL, MESSAGE_TYPE } from "./protocol_constants.ts";
+import { CHANNEL, MESSAGE_TYPE, PROTOCOL_VERSION } from "./protocol_constants.ts";
 
 export const TOKEN_KEY = "jdv.token";
+/** Set once the page has reloaded for jdvd's `protocol_version` refusal: a second refusal shows the error. */
+export const RELOADED_KEY = "jdv.protocol_version_reloaded";
 
 export type State = "connecting" | "authenticating" | "negotiating" | "selecting" | "active" | "superseded" | "closed" | "error";
 type Body = { [k: string]: Value };
@@ -89,6 +91,8 @@ export interface Options {
   onRaw?: (msg: Uint8Array) => void;
   /** Called with each valid `console_state`. */
   onConsoleState?: (s: ConsoleState) => void;
+  /** Reloads the page, once, when jdvd refuses this page's protocol version: the reload fetches jdvd's own page. */
+  reload?: () => void;
 }
 
 export class Connection {
@@ -201,13 +205,16 @@ export class Connection {
       case "auth_ok": {
         this.state = "negotiating";
         const res = this.o.maxRes ?? [screen.width * devicePixelRatio, screen.height * devicePixelRatio];
-        const max_res = res.map(Math.round);
-        const hello: Body = { proto: 1, codecs: this.o.codecs, max_res, transport: [this.transport], extensions: {} };
+        const max_resolution = res.map(Math.round);
+        const hello: Body = {
+          protocol_version: PROTOCOL_VERSION, codecs: this.o.codecs, max_resolution, transport: [this.transport], extensions: {},
+        };
         if (this.o.audio?.length) hello.audio = [...this.o.audio];
         this.send(MESSAGE_TYPE.hello, hello);
         break;
       }
       case "welcome":
+        this.o.storage.removeItem(RELOADED_KEY);
         this.codec = m.default_codec as Codec;
         if (typeof m.audio === "string") this.audio = m.audio;
         this.clipboard = m.clipboard !== false;
@@ -235,6 +242,11 @@ export class Connection {
         this.send(MESSAGE_TYPE.clock_sync, { seq: m.seq, t1_us: m.t1_us, t2_us: t2, t3_us: now() });
         break;
       case "error":
+        if (m.code === "unsupported" && m.detail === "protocol_version" && this.o.reload && !this.o.storage.getItem(RELOADED_KEY)) {
+          this.o.storage.setItem(RELOADED_KEY, "1");
+          this.fail("reloading for the server's version");
+          return this.o.reload();
+        }
         if (m.code === "auth_failed") this.o.storage.removeItem(TOKEN_KEY);
         this.fail(`error: ${String(m.code)}${typeof m.detail === "string" ? ` (${m.detail})` : ""}`);
         break;

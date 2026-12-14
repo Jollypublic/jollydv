@@ -96,7 +96,7 @@ impl Platform for Arc<Fake> {
             peer.write_all(&agent_msg(
                 READY,
                 &Ready {
-                    proto: 1,
+                    protocol_version: 1,
                     codecs,
                     audio: vec![],
                 }
@@ -678,9 +678,9 @@ pub(crate) mod serving {
         );
         send_n(&mut client, &stray_clock(), strays).await;
         let hello = Hello {
-            proto: 1,
+            protocol_version: 2,
             codecs: vec![codec],
-            max_res: [1920, 1080],
+            max_resolution: [1920, 1080],
             transport: vec!["websocket-binary-frames".into()],
             extensions: Default::default(),
             audio: vec![],
@@ -1329,9 +1329,9 @@ pub(crate) mod serving {
                 message_type::AUTH_OK
             );
             let hello = Hello {
-                proto: 1,
+                protocol_version: 2,
                 codecs: vec![Codec::Vp9],
-                max_res: [1920, 1080],
+                max_resolution: [1920, 1080],
                 transport: vec!["websocket-binary-frames".into()],
                 extensions: Default::default(),
                 audio: vec![],

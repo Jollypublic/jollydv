@@ -71,12 +71,12 @@ pub(crate) fn msg(id: u16, body: &[u8]) -> Vec<u8> {
     jdv_proto::testing::local_message(LocalDirection::AgentToJdvd, id, body)
 }
 
-pub(crate) fn ready(proto: u64) -> Vec<u8> {
+pub(crate) fn ready(protocol_version: u64) -> Vec<u8> {
     let codecs = vec![Codec::H264, Codec::Vp9];
     msg(
         local_channel::message_type::READY,
         &Ready {
-            proto,
+            protocol_version,
             codecs,
             audio: vec![],
         }
@@ -230,7 +230,9 @@ async fn each_general_fatal_row_ends_the_channel() {
 async fn unknown_keys_are_dropped_and_a_split_message_is_read_whole() {
     let (mut ch, mut agent) = scripted(&[]).await;
     // ready with an extra key: {"proto": 1, "codecs": [], "x": 0}
-    let body = hex_body("a3 65 70 72 6f 74 6f 01 66 63 6f 64 65 63 73 80 61 78 00");
+    let body = hex_body(
+        "a3 70 70 72 6f 74 6f 63 6f 6c 5f 76 65 72 73 69 6f 6e 01 66 63 6f 64 65 63 73 80 61 78 00",
+    );
     let (a, b) = (ready_bytes(&body), report());
     let writer = tokio::spawn(async move {
         for m in [a, b] {
@@ -2720,7 +2722,7 @@ async fn audio_open(can: bool, on: bool) -> (AgentChannel, DuplexStream) {
     let r = msg(
         local_channel::message_type::READY,
         &Ready {
-            proto: 1,
+            protocol_version: 1,
             codecs,
             audio,
         }
@@ -2937,7 +2939,7 @@ async fn a_well_formed_resize_request_or_ack_that_is_dropped_stays_open() {
 async fn a_malformed_hello_session_select_stats_or_error_is_bad_message() {
     let text = [0x61, b'x']; // a text where a number goes; the integer 1 where a text goes
     let cases = [
-        (message_type::HELLO, "proto", &text[..]),
+        (message_type::HELLO, "protocol_version", &text[..]),
         (message_type::SESSION_SELECT, "role", &[0x01][..]),
         (message_type::STATS, "rtt_us", &text[..]),
         (message_type::ERROR, "code", &[0x01][..]),
@@ -2973,9 +2975,9 @@ async fn a_well_formed_hello_session_select_stats_or_error_is_ignored() {
     let (mut ch, mut agent) = started().await;
     let (mut server, client) = authed_pair().await;
     let hello = control::Hello {
-        proto: 1,
+        protocol_version: 2,
         codecs: vec![],
-        max_res: [1920, 1080],
+        max_resolution: [1920, 1080],
         transport: vec![],
         extensions: Default::default(),
         audio: vec![],
@@ -3300,7 +3302,7 @@ async fn audio_before_started_reaches_no_client_and_takes_no_place_in_the_rate()
         msg(
             local_channel::message_type::READY,
             &Ready {
-                proto: 1,
+                protocol_version: 1,
                 codecs: vec![Codec::Vp9],
                 audio: vec![AudioCodec::Opus],
             }

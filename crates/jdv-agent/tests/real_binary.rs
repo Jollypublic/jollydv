@@ -224,7 +224,10 @@ fn real_binary_sends_ready_then_layout_report() {
         "ready, then layout_report"
     );
     let ready = Ready::decode(&ready).unwrap();
-    assert_eq!((ready.proto, ready.codecs), (1, vec![Codec::Vp9]));
+    assert_eq!(
+        (ready.protocol_version, ready.codecs),
+        (1, vec![Codec::Vp9])
+    );
     let m = &LayoutReport::decode(&layout).unwrap().monitors[0];
     assert_eq!((m.w, m.h), (320, 200));
 

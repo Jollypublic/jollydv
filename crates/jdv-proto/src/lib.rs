@@ -31,7 +31,8 @@ pub mod stream;
 pub mod testing;
 pub mod tiles;
 
-/// The client protocol's version, that `hello` and `welcome` carry in `proto` (spec/protocol.md §3).
-pub const PROTOCOL_VERSION: u64 = 1;
+/// The client protocol's version, that `hello` and `welcome` carry in `protocol_version` (spec/protocol.md §3). jdvd
+/// refuses a client whose version differs.
+pub const PROTOCOL_VERSION: u64 = 2;
 
 pub use header::encode_message;

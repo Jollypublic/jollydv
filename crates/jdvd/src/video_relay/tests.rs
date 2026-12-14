@@ -69,7 +69,7 @@ async fn open() -> (AgentChannel, DuplexStream, Ws, Ws) {
         y: 0,
     };
     let ready = Ready {
-        proto: 1,
+        protocol_version: 1,
         codecs: vec![Codec::Vp9],
         audio: vec![],
     };

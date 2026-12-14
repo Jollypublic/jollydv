@@ -546,7 +546,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             audio.push(jdv_proto::control::AudioCodec::Opus);
         }
         let ready = Ready {
-            proto: local_channel::PROTOCOL_VERSION,
+            protocol_version: local_channel::PROTOCOL_VERSION,
             codecs: self.codecs.clone(),
             audio,
         };

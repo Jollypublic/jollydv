@@ -108,7 +108,7 @@ pub enum ChannelError {
     Io(std::io::ErrorKind),
     /// `ready` and `layout_report` did not both arrive in time.
     Timeout,
-    /// `ready.proto` differs from jdvd's.
+    /// `ready.protocol_version` differs from jdvd's.
     ProtoMismatch { agent: u64, jdvd: u64 },
     /// A message other than the one startup expects, or a second `ready`.
     Unexpected(&'static str),
@@ -619,14 +619,14 @@ impl AgentChannel {
             return Err(ChannelError::Unexpected(m.ty.name));
         }
         let ready = Ready::decode(&m.body).map_err(bad)?;
-        if ready.proto != local_channel::PROTOCOL_VERSION {
+        if ready.protocol_version != local_channel::PROTOCOL_VERSION {
             eprintln!(
-                "jdvd: agent ready.proto {} differs from jdvd's {}",
-                ready.proto,
+                "jdvd: agent ready.protocol_version {} differs from jdvd's {}",
+                ready.protocol_version,
                 local_channel::PROTOCOL_VERSION
             );
             return Err(ChannelError::ProtoMismatch {
-                agent: ready.proto,
+                agent: ready.protocol_version,
                 jdvd: local_channel::PROTOCOL_VERSION,
             });
         }
