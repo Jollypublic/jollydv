@@ -229,7 +229,7 @@ async fn each_general_fatal_row_ends_the_channel() {
 #[tokio::test]
 async fn unknown_keys_are_dropped_and_a_split_message_is_read_whole() {
     let (mut ch, mut agent) = scripted(&[]).await;
-    // ready with an extra key: {"proto": 1, "codecs": [], "x": 0}
+    // ready with an extra key: {"protocol_version": 1, "codecs": [], "x": 0}
     let body = hex_body(
         "a3 70 70 72 6f 74 6f 63 6f 6c 5f 76 65 72 73 69 6f 6e 01 66 63 6f 64 65 63 73 80 61 78 00",
     );

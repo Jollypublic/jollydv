@@ -159,7 +159,7 @@ live_session() {
         curl -ksS -o "$log" -w '%{http_code}' -H 'Origin: https://127.0.0.1:8443' \
             -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/login)
     if [ "$code" = 200 ] && grep -q '"token"' "$log"; then
-        out=$(attach older 2>&1)
+        out=$(attach 2>&1)
         r=$?
     else
         out="POST /login returned ${code:-nothing}"
