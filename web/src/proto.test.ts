@@ -48,7 +48,7 @@ test("the page's registry holds exactly the generated rows", () => {
   assert.deepEqual(p.typeInfo(0x000b), { id: 0x000b, name: "cursor", channel: 0, dir: "s2c", cbor: true });
   // The rows carry the wire names, which the connection dispatches on.
   assert.equal(p.typeInfo(0x0008)?.name, "clock");
-  assert.equal(p.typeInfo(0x0400)?.name, "clip_offer");
+  assert.equal(p.typeInfo(0x0400)?.name, "clipboard_offer");
 });
 
 // A declaration of a type or channel number: a name like `TYPE_KEY`, `CHANNEL_FILE` or `TYPE` (one name, an array

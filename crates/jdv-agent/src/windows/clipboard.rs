@@ -123,7 +123,7 @@ where
         }
     }
 
-    /// One message from jdvd, and a marked chunk's report. Every `clip_data` asks the gate's `on_data`, and an offer
+    /// One message from jdvd, and a marked chunk's report. Every `clipboard_data` asks the gate's `on_data`, and an offer
     /// or a request whether anything crosses: when not, nothing is taken and a paste is "not owned"; a
     /// transfer's complete text is placed with `write`, which takes ownership, once asked again just before it.
     fn on_jdvd(&mut self, m: &Message) -> Option<Pasted> {

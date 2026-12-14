@@ -37,7 +37,7 @@ pub enum Update {
     Drop,
 }
 
-/// A `clip_data` the agent takes.
+/// A `clipboard_data` the agent takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Accept;
 
@@ -77,7 +77,7 @@ impl Gate {
         }
     }
 
-    /// Every arriving `clip_data`, a paste or not. `paste` is the chunk's `paste` key (spec/protocol.md §4.3): an
+    /// Every arriving `clipboard_data`, a paste or not. `paste` is the chunk's `paste` key (spec/protocol.md §4.3): an
     /// accepted paste waits for [`Gate::before_press`]. A new chunk replaces any paste still waiting.
     pub fn on_data(&mut self, at: At, paste: bool) -> Result<Accept, NotOwned> {
         let crosses = at.crosses();

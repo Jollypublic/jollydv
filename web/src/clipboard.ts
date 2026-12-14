@@ -10,7 +10,7 @@ import type { ConsoleState } from "./proto.ts";
 import { CHANNEL, MAX_CLIPBOARD_BYTES, MESSAGE_TYPE } from "./protocol_constants.ts";
 
 export const MIME = "text/plain;charset=utf-8";
-/** The largest `clip_data` chunk (§4). */
+/** The largest `clipboard_data` chunk (§4). */
 export const CHUNK = 32768;
 /** How long after Ctrl+C the arriving text may still be written (transient user activation). */
 export const ACTIVATION_MS = 4000;

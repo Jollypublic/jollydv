@@ -80,7 +80,7 @@ const IGNORED_WINDOW: Duration = Duration::from_secs(1);
 pub(crate) const QUEUE_LIMIT: usize = 1 << 20;
 /// A queue full for this long is an agent failure (§2).
 pub(crate) const QUEUE_STALL: Duration = Duration::from_secs(10);
-/// `clip_offer`, `clip_request` and `clip_data`, on the clipboard channel (protocol §2).
+/// `clipboard_offer`, `clipboard_request` and `clipboard_data`, on the clipboard channel (protocol §2).
 const CLIP: [u16; 3] = [
     message_type::CLIPBOARD_OFFER,
     message_type::CLIPBOARD_REQUEST,
@@ -122,7 +122,7 @@ pub enum ChannelError {
     Tile(&'static str),
     /// A `layout_report` failed a §3 check: geometry out of range.
     Geometry,
-    /// A `clip_offer` from the agent with an odd id (§2, Fatal).
+    /// A `clipboard_offer` from the agent with an odd id (§2, Fatal).
     Clipboard,
     /// A `clip_*` body from the agent that does not decode (§2, Fatal).
     ClipboardBody,

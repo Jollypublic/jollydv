@@ -646,7 +646,7 @@ impl Control for TileAck {}
 /// The most bytes one clipboard transfer carries (16 MiB): an offer's `size` above it is refused.
 pub const MAX_CLIPBOARD_BYTES: u64 = 16 << 20;
 
-/// `clip-offer` (0x0400, both directions): ids are odd from the client, even from the server.
+/// `clipboard-offer` (0x0400, both directions): ids are odd from the client, even from the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipOffer {
     pub id: u64,
@@ -655,7 +655,7 @@ pub struct ClipOffer {
 }
 impl Control for ClipOffer {}
 
-/// `clip-request` (0x0401, both directions): one MIME type of the offer `id`.
+/// `clipboard-request` (0x0401, both directions): one MIME type of the offer `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipRequest {
     pub id: u64,
@@ -663,7 +663,7 @@ pub struct ClipRequest {
 }
 impl Control for ClipRequest {}
 
-/// `clip-data` (0x0402, both directions): `offset` is the bytes sent so far, `data` ≤ 32768 bytes.
+/// `clipboard-data` (0x0402, both directions): `offset` is the bytes sent so far, `data` ≤ 32768 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipData {
     pub id: u64,

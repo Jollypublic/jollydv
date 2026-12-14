@@ -103,9 +103,9 @@ fn control_bodies_reach_every_fixed_point_path() {
     reaches::<Cursor>("control_cursor");
     reaches::<KeyframeRequest>("control_keyframe_request");
     reaches::<TileAck>("control_tile_ack");
-    reaches::<ClipOffer>("control_clip_offer");
-    reaches::<ClipRequest>("control_clip_request");
-    reaches::<ClipData>("control_clip_data");
+    reaches::<ClipOffer>("control_clipboard_offer");
+    reaches::<ClipRequest>("control_clipboard_request");
+    reaches::<ClipData>("control_clipboard_data");
     reaches::<FileOffer>("control_file_offer");
     reaches::<FileAccept>("control_file_accept");
     reaches::<FileChunk>("control_file_chunk");
