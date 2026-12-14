@@ -131,7 +131,7 @@ export interface LockEnv {
  * calls `onChange(locked)` on each change. Returns false (and never calls it) where the browser
  * has no Keyboard Lock: the key menu then stays the only way to send OS shortcuts.
  */
-export function lockOnFullscreen(env: LockEnv, onChange: (locked: boolean) => void): boolean {
+export function locksOnFullscreen(env: LockEnv, onChange: (locked: boolean) => void): boolean {
   const kb = env.keyboard;
   if (!kb || typeof kb.lock !== "function") return false;
   env.doc.addEventListener("fullscreenchange", async () => {

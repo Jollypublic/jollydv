@@ -97,7 +97,7 @@ impl<D: Desktop, S: Sender> WinInput<D, S> {
     /// Runs the follower: on a change of input desktop the held set's releases go out around
     /// the step, as `ORDER` says; an `Attach` (or a `Stay`, when `force`) attaches the thread.
     /// True when the batch may be sent.
-    fn follow(&mut self, force: bool) -> bool {
+    fn follows(&mut self, force: bool) -> bool {
         let thread = self.desktop.thread_name().ok();
         let thread = thread.as_deref().and_then(|t| t.rsplit('\\').next());
         let followed = thread.is_some_and(|t| FOLLOWED.contains(&t));
@@ -117,7 +117,10 @@ impl<D: Desktop, S: Sender> WinInput<D, S> {
         }
         // Whether the batch may go, and whether the thread is now on a followed desktop.
         let (go, landed) = match step.action {
-            Action::Wait(why) => (self.drop_batch(why), false),
+            Action::Wait(why) => {
+                self.drop_batch(why);
+                (false, false)
+            }
             Action::Stay if !force => (true, true),
             Action::Stay | Action::Attach => match self.desktop.follow() {
                 Ok(name) if input == Ok(name.as_str()) => (true, true),
@@ -126,7 +129,8 @@ impl<D: Desktop, S: Sender> WinInput<D, S> {
                 // the change; the releases owed still go out there if it is followed.
                 Ok(name) => {
                     let followed = FOLLOWED.contains(&name.as_str());
-                    (self.drop_batch(Why::OtherDesktop), followed)
+                    self.drop_batch(Why::OtherDesktop);
+                    (false, followed)
                 }
                 Err(e) => {
                     eprintln!("jdv-agent: input: attach: {e}; dropped");
@@ -152,8 +156,8 @@ impl<D: Desktop, S: Sender> WinInput<D, S> {
         sent
     }
 
-    /// Counts a dropped batch, logging at most once a second; false, as the batch isn't sent.
-    fn drop_batch(&mut self, why: Why) -> bool {
+    /// Counts a dropped batch, logging at most once a second.
+    fn drop_batch(&mut self, why: Why) {
         self.dropped += 1;
         let now = Instant::now();
         if self.logged.is_none_or(|t| now.duration_since(t) >= LOG_GAP) {
@@ -161,24 +165,23 @@ impl<D: Desktop, S: Sender> WinInput<D, S> {
             let n = self.dropped;
             eprintln!("jdv-agent: input: {why:?}: dropped ({n} so far)");
         }
-        false
     }
 
     /// The follower, then the batch; a short count gets one re-attach and one retry of what
     /// was not inserted, then a logged drop. True when the batch went out.
-    fn inject(&mut self, batch: &[Record]) -> bool {
-        let sent = !batch.is_empty() && self.follow(false) && self.send(batch);
+    fn injects(&mut self, batch: &[Record]) -> bool {
+        let sent = !batch.is_empty() && self.follows(false) && self.sends(batch);
         self.unsent += u64::from(!batch.is_empty() && !sent);
         sent
     }
 
     /// The batch, after the follower; a short count gets one re-attach and one retry.
-    fn send(&mut self, batch: &[Record]) -> bool {
+    fn sends(&mut self, batch: &[Record]) -> bool {
         let Sent::Short(n) = self.send_once(batch) else {
             return true;
         };
         let rest = &batch[(n as usize).min(batch.len())..];
-        if self.follow(true) && self.send_once(rest) == Sent::Sent {
+        if self.follows(true) && self.send_once(rest) == Sent::Sent {
             return true;
         }
         eprintln!("jdv-agent: input: dropped after one re-attach and retry");
@@ -190,8 +193,8 @@ impl<D: Desktop, S: Sender> WinInput<D, S> {
         let batch = records(event(input, down));
         if !down {
             self.held.up(input);
-            self.inject(&batch);
-        } else if self.inject(&batch) {
+            self.injects(&batch);
+        } else if self.injects(&batch) {
             self.held.down(input);
         }
     }
@@ -232,7 +235,7 @@ impl<D: Desktop, S: Sender> Injector for WinInput<D, S> {
 
     fn motion(&mut self, x: i16, y: i16) -> Res {
         let (x, y, screen) = (x.into(), y.into(), (self.screen)());
-        self.inject(&records(Event::Move { x, y, screen }));
+        self.injects(&records(Event::Move { x, y, screen }));
         Ok(())
     }
 
@@ -242,7 +245,7 @@ impl<D: Desktop, S: Sender> Injector for WinInput<D, S> {
     }
 
     fn wheel(&mut self, dx: i32, dy: i32, mode: WheelMode) -> Res {
-        self.inject(&records(Event::Wheel { dx, dy, mode }));
+        self.injects(&records(Event::Wheel { dx, dy, mode }));
         Ok(())
     }
 
@@ -250,7 +253,7 @@ impl<D: Desktop, S: Sender> Injector for WinInput<D, S> {
     fn release_all(&mut self) {
         self.repeat.on(repeat::Event::Pause, (self.now)());
         let ups = ups(self.held.release_all());
-        self.inject(&ups);
+        self.injects(&ups);
     }
 
     fn client_alive(&mut self) {
@@ -271,7 +274,7 @@ impl<D: Desktop, S: Sender> Injector for WinInput<D, S> {
             return;
         };
         let batch = records(event(Input::Key(key), true));
-        if self.follow(false) && self.repeat.next_due().is_some() && self.send(&batch) {
+        if self.follows(false) && self.repeat.next_due().is_some() && self.sends(&batch) {
             self.held.down(Input::Key(key));
         }
     }

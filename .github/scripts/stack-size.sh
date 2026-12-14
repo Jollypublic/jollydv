@@ -15,7 +15,8 @@ set -uo pipefail
 export LC_ALL=C
 LIMIT=400
 
-die() { echo "::error::$*" >&2; exit 1; }
+# shellcheck source=.github/scripts/ci-lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ci-lib.sh" || exit 1
 
 plain_size() {
   local n

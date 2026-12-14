@@ -1547,7 +1547,7 @@ fn relay_accepted_upload_past_10_refusals_still_gets_its_record() {
 fn quota_relay(n: usize, bytes: u64, now: Instant) -> FileRelay {
     let mut q = Quota::default();
     for _ in 0..n {
-        assert!(q.take(now, bytes));
+        assert!(q.admits(now, bytes));
     }
     relay().with_quota(q)
 }
@@ -1594,7 +1594,7 @@ fn relay_offer_ten_minutes_into_a_full_quota_gets_retry_after_s_and_one_reached_
 fn relay_reached_line_escapes_the_user_as_the_record_does() {
     let t0 = Instant::now();
     let mut q = Quota::default();
-    assert!((0..QUOTA_TRANSFERS).all(|_| q.take(t0, 1)));
+    assert!((0..QUOTA_TRANSFERS).all(|_| q.admits(t0, 1)));
     let mut r = FileRelay::new("s1", "al\"ice\n held=0", true).with_quota(q);
     let out = cl(&mut r, FILE_OFFER, &offer(ID, "a.txt", 1), t0);
     let user = "user=\"al\\\"ice\\n held=0\"";

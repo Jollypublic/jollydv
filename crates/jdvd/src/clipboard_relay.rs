@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control, ErrorCode};
+use jdv_proto::control::{ClipboardData, ClipboardOffer, ClipboardRequest, Control, ErrorCode};
 use jdv_proto::line_throttle::LineThrottle;
 use jdv_proto::message_type;
 use jdv_proto::rate_window::RateWindow;
@@ -85,16 +85,16 @@ impl Side {
 }
 
 enum Msg {
-    Offer(ClipOffer),
-    Request(ClipRequest),
-    Data(ClipData),
+    Offer(ClipboardOffer),
+    Request(ClipboardRequest),
+    Data(ClipboardData),
 }
 
 fn parse(ty: u16, body: &[u8]) -> Option<Msg> {
     match ty {
-        message_type::CLIPBOARD_OFFER => ClipOffer::decode(body).ok().map(Msg::Offer),
-        message_type::CLIPBOARD_REQUEST => ClipRequest::decode(body).ok().map(Msg::Request),
-        message_type::CLIPBOARD_DATA => ClipData::decode(body).ok().map(Msg::Data),
+        message_type::CLIPBOARD_OFFER => ClipboardOffer::decode(body).ok().map(Msg::Offer),
+        message_type::CLIPBOARD_REQUEST => ClipboardRequest::decode(body).ok().map(Msg::Request),
+        message_type::CLIPBOARD_DATA => ClipboardData::decode(body).ok().map(Msg::Data),
         _ => None,
     }
 }
@@ -226,7 +226,7 @@ impl Clipboard {
     }
 
     /// A new offer replaces the sender's previous one, even one that is refused or not text.
-    fn offer(&mut self, who: Who, o: ClipOffer) -> ClipboardVerdict {
+    fn offer(&mut self, who: Who, o: ClipboardOffer) -> ClipboardVerdict {
         let side = self.side(who);
         side.live = None;
         if !o.mime.iter().any(|m| text(m)) {
@@ -241,11 +241,11 @@ impl Clipboard {
             ..Live::default()
         });
         let mime = vec![MIME.into()];
-        ClipboardVerdict::Forward(ClipOffer { mime, ..o }.encode())
+        ClipboardVerdict::Forward(ClipboardOffer { mime, ..o }.encode())
     }
 
     /// A request names the other side's live offer, once, while it is still sending.
-    fn request(&mut self, who: Who, r: ClipRequest) -> ClipboardVerdict {
+    fn request(&mut self, who: Who, r: ClipboardRequest) -> ClipboardVerdict {
         let other = match who {
             Who::Client => &mut self.agent,
             Who::Agent => &mut self.client,
@@ -258,12 +258,12 @@ impl Clipboard {
         }
         l.requested = true;
         let mime = MIME.into();
-        ClipboardVerdict::Forward(ClipRequest { mime, ..r }.encode())
+        ClipboardVerdict::Forward(ClipboardRequest { mime, ..r }.encode())
     }
 
     /// Data names the sender's own live offer, from offset 0 and in sequence, within its `size`;
     /// `last` ends it at exactly `size`. A fault drops the transfer.
-    fn data(&mut self, who: Who, d: ClipData) -> ClipboardVerdict {
+    fn data(&mut self, who: Who, d: ClipboardData) -> ClipboardVerdict {
         let side = self.side(who);
         let Some(l) = side.live.as_mut().filter(|l| l.id == d.id && !l.done) else {
             return ClipboardVerdict::Drop;
@@ -285,7 +285,7 @@ impl Clipboard {
         (l.next, l.done) = (end, d.last);
         // `paste` survives only on a client's last chunk (ADR-004 Amendment 1).
         let paste = d.paste.filter(|_| who == Who::Client && d.last);
-        ClipboardVerdict::Forward(ClipData { paste, ..d }.encode())
+        ClipboardVerdict::Forward(ClipboardData { paste, ..d }.encode())
     }
 }
 

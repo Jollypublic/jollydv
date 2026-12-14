@@ -8,14 +8,7 @@ use std::path::Path;
 use jdv_platform_win::data_dir::DirRefused;
 use jdv_platform_win::trusted::{self, Kind, Refused, Rule, Trusted};
 
-use crate::bundle::LoadError;
-
-fn err(path: &Path, reason: impl Into<String>) -> LoadError {
-    LoadError {
-        path: path.to_path_buf(),
-        reason: reason.into(),
-    }
-}
+use crate::bundle::{LoadError, err};
 
 /// The refusal as one line, in main.rs's `refused_text` words.
 pub(crate) fn refused(why: Refused) -> String {

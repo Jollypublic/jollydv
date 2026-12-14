@@ -86,7 +86,7 @@ pub fn connect_flags() -> FlagSet {
 }
 
 /// Whether to make the session's sink the default, given the server's current default sink.
-pub fn set_default(current: Option<&str>) -> bool {
+pub fn should_set_default(current: Option<&str>) -> bool {
     match current {
         None => true,
         Some(name) => name == PLACEHOLDER_SINK || name.starts_with(SINK_PREFIX),
@@ -177,7 +177,7 @@ impl Requests {
         let id = &self.sink[SINK_PREFIX.len()..];
         let absent = sinks.iter().all(|s| s.name != self.sink);
         let load = absent.then_some(Step::Load);
-        let default = set_default(default).then_some(Step::SetDefault);
+        let default = should_set_default(default).then_some(Step::SetDefault);
         let unload = stale(sinks, id).into_iter().map(Step::Unload);
         unload.chain(load).chain(default).collect()
     }
@@ -536,15 +536,15 @@ mod tests {
 
     #[test]
     fn default_is_taken_only_from_none_the_placeholder_or_a_jdv_sink() {
-        assert!(set_default(None));
-        assert!(set_default(Some("auto_null")));
-        assert!(set_default(Some("jdv-old")));
-        assert!(!set_default(Some(
+        assert!(should_set_default(None));
+        assert!(should_set_default(Some("auto_null")));
+        assert!(should_set_default(Some("jdv-old")));
+        assert!(!should_set_default(Some(
             "alsa_output.pci-0000_00_1f.3.analog-stereo"
         )));
-        assert!(!set_default(Some("jdv")));
-        assert!(!set_default(Some("auto_null.monitor")));
-        assert!(!set_default(Some("")));
+        assert!(!should_set_default(Some("jdv")));
+        assert!(!should_set_default(Some("auto_null.monitor")));
+        assert!(!should_set_default(Some("")));
     }
 
     #[test]

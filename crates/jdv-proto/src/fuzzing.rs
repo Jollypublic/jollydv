@@ -6,8 +6,9 @@ use crate::audio_relay::{AudioRelay, AudioVerdict, StateVerdict};
 use crate::cbor;
 use crate::control::Bstr;
 use crate::control::{
-    AuthOk, Bye, ClipData, ClipOffer, ClipRequest, ClockSync, ConsoleState, Control, Cursor,
-    ErrorMessage, Hello, KeyframeRequest, Layout, Resize, SessionSelect, Stats, TileAck, Welcome,
+    AuthOk, Bye, ClipboardData, ClipboardOffer, ClipboardRequest, ClockSync, ConsoleState, Control,
+    Cursor, ErrorMessage, Hello, KeyframeRequest, Layout, Resize, SessionSelect, Stats, TileAck,
+    Welcome,
 };
 use crate::control_socket::{Request, Response};
 use crate::file::CHUNK;
@@ -156,9 +157,9 @@ pub fn control_bodies(data: &[u8]) {
     control_fixed_point::<ConsoleState>(data);
     control_fixed_point::<KeyframeRequest>(data);
     control_fixed_point::<TileAck>(data);
-    control_fixed_point::<ClipOffer>(data);
-    control_fixed_point::<ClipRequest>(data);
-    control_fixed_point::<ClipData>(data);
+    control_fixed_point::<ClipboardOffer>(data);
+    control_fixed_point::<ClipboardRequest>(data);
+    control_fixed_point::<ClipboardData>(data);
     control_fixed_point::<FileOffer>(data);
     control_fixed_point::<FileAccept>(data);
     control_fixed_point::<FileChunk>(data);

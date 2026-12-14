@@ -118,7 +118,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for PreAuthCap<S> {
 type Sink<S> = SplitSink<WebSocketStream<PreAuthCap<S>>, Message>;
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> WriteMsg for Sink<S> {
-    async fn write(&mut self, m: Vec<u8>) -> bool {
+    async fn writes(&mut self, m: Vec<u8>) -> bool {
         self.send(Message::Binary(m.into())).await.is_ok()
     }
 }

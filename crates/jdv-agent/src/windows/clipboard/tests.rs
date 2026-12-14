@@ -8,7 +8,7 @@ use jdv_platform_win::desktop::Rights;
 use jdv_platform_win::lock_plan::Console;
 use jdv_platform_win::probe::Code;
 use jdv_platform_win::session_state::FakeSessionState;
-use jdv_proto::control::ClipOffer;
+use jdv_proto::control::ClipboardOffer;
 use jdv_proto::input::WheelMode;
 use jdv_proto::message_type::CLIPBOARD_OFFER;
 
@@ -75,7 +75,7 @@ fn copied(b: &mut Bridge, text: &str) {
 /// What the bridge has for jdvd now.
 fn out(b: &mut Bridge) -> Vec<Out> {
     let (tx, rx) = sync_channel(64);
-    assert!(b.feed(&tx));
+    assert!(b.feeds_loop(&tx));
     rx.try_iter().collect()
 }
 
@@ -183,11 +183,11 @@ fn a_copy_is_offered_exactly_once() {
     let (to_bridge, from_bridge, _pasted) = spawn_with(b);
     let next = |ms| from_bridge.recv_timeout(Duration::from_millis(ms));
     let got = next(5_000).expect("an offer");
-    let o = ClipOffer::decode(&got.1).unwrap();
+    let o = ClipboardOffer::decode(&got.1).unwrap();
     assert_eq!((got.0, o.size), (CLIPBOARD_OFFER, 11));
     to_bridge.send(request(o.id)).unwrap();
     let got = next(5_000).expect("its data");
-    let d = ClipData::decode(&got.1).unwrap();
+    let d = ClipboardData::decode(&got.1).unwrap();
     assert_eq!(
         (got.0, d.last, &d.data.0[..]),
         (CLIPBOARD_DATA, true, &b"copied\nhere"[..])
@@ -226,7 +226,7 @@ fn a_lock_stops_the_live_offers_data() {
     let mut b = reads("Default", [Ok(1), Ok(1), Ok(0)]);
     copied(&mut b, &"x".repeat(100_000));
     b.poll(Duration::ZERO);
-    let id = ClipOffer::decode(&out(&mut b)[0].1).unwrap().id;
+    let id = ClipboardOffer::decode(&out(&mut b)[0].1).unwrap().id;
     b.on_jdvd(&request(id));
     assert!(out(&mut b).is_empty());
 }

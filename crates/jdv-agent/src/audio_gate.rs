@@ -2,8 +2,8 @@
 //!
 //! Pure: no OS call. The control loop passes CLOCK_MONOTONIC times in microseconds, feeds every
 //! `start`, `pause` and `audio_on` from jdvd, the audio thread's `Source` results and each
-//! dropped packet, and asks: [`Gate::want_source`] (send `Cmd::Open`), [`Gate::sending`]
-//! (`Cmd::Sending` on each change), [`Gate::take_first`] (`Cmd::First`) and
+//! dropped packet, and asks: [`Gate::is_source_try_due`] (send `Cmd::Open`), [`Gate::sending`]
+//! (`Cmd::Sending` on each change), [`Gate::is_first_due`] (`Cmd::First`) and
 //! [`Gate::take_state`] (write `audio_state`). Each rate controller tick goes to
 //! [`Gate::rate`], and the loop's once-a-period housekeeping calls [`Gate::poll`].
 #![cfg_attr(
@@ -102,7 +102,7 @@ impl Gate {
 
     /// True when a try is due: the wish is on, there is no source and the last try is at least
     /// [`RETRY_US`] old. A true answer records the try.
-    pub fn want_source(&mut self, now_us: u64) -> bool {
+    pub fn is_source_try_due(&mut self, now_us: u64) -> bool {
         let due = self
             .last_try
             .is_none_or(|t| now_us.saturating_sub(t) >= RETRY_US);
@@ -179,7 +179,7 @@ impl Gate {
     }
 
     /// True once after each time `sending()` became true or `dropped()` was called.
-    pub fn take_first(&mut self) -> bool {
+    pub fn is_first_due(&mut self) -> bool {
         std::mem::take(&mut self.first)
     }
 
@@ -209,12 +209,12 @@ mod tests {
 
     const S: u64 = 1_000_000;
 
-    /// The times in `from_s..=to_s` seconds, every 100 ms, at which `want_source` said yes.
+    /// The times in `from_s..=to_s` seconds, every 100 ms, at which `is_source_try_due` said yes.
     fn tries(g: &mut Gate, from_s: u64, to_s: u64) -> Vec<u64> {
         (from_s * 10..=to_s * 10)
             .map(|t| t * S / 10)
             .filter(|&t| {
-                let yes = g.want_source(t);
+                let yes = g.is_source_try_due(t);
                 if yes {
                     g.source(false);
                 }
@@ -226,10 +226,10 @@ mod tests {
     #[test]
     fn no_try_before_the_wish() {
         let mut g = Gate::new();
-        assert!(!g.want_source(0));
-        assert!(!g.want_source(60 * S));
+        assert!(!g.is_source_try_due(0));
+        assert!(!g.is_source_try_due(60 * S));
         g.on_audio_on(false);
-        assert!(!g.want_source(70 * S));
+        assert!(!g.is_source_try_due(70 * S));
         assert_eq!(g.take_state(), None);
         assert!(!g.sending());
     }
@@ -239,35 +239,35 @@ mod tests {
         let mut g = Gate::new();
         g.on_audio_on(true);
         assert_eq!(tries(&mut g, 0, 12), vec![0, 5 * S, 10 * S]);
-        assert!(g.want_source(15 * S));
+        assert!(g.is_source_try_due(15 * S));
         g.source(true);
-        assert!((15..60).all(|s| !g.want_source(s * S)));
+        assert!((15..60).all(|s| !g.is_source_try_due(s * S)));
     }
 
     #[test]
     fn audio_on_after_5_s_tries_at_once() {
         let mut g = Gate::new();
         g.on_audio_on(true);
-        assert!(g.want_source(0));
+        assert!(g.is_source_try_due(0));
         g.source(false);
         g.on_pause();
-        assert!(!g.want_source(7 * S));
+        assert!(!g.is_source_try_due(7 * S));
         g.on_audio_on(true);
-        assert!(g.want_source(7 * S));
-        assert!(!g.want_source(9 * S));
+        assert!(g.is_source_try_due(7 * S));
+        assert!(!g.is_source_try_due(9 * S));
     }
 
     #[test]
     fn a_lost_source_is_tried_again() {
         let mut g = Gate::new();
         g.on_audio_on(true);
-        assert!(g.want_source(0));
+        assert!(g.is_source_try_due(0));
         g.source(true);
         assert!(g.sending());
-        assert!(!g.want_source(20 * S));
+        assert!(!g.is_source_try_due(20 * S));
         g.source(false);
         assert!(!g.sending());
-        assert!(g.want_source(20 * S));
+        assert!(g.is_source_try_due(20 * S));
         g.source(true);
         assert!(g.sending());
     }
@@ -276,7 +276,7 @@ mod tests {
     fn start_and_pause_stop_sending_with_no_state() {
         let mut g = Gate::new();
         g.on_audio_on(true);
-        assert!(g.want_source(0));
+        assert!(g.is_source_try_due(0));
         g.source(true);
         assert_eq!(g.take_state(), Some(CAPTURING));
         g.on_pause();
@@ -292,7 +292,7 @@ mod tests {
         g.on_start();
         assert!(!g.sending());
         assert_eq!(g.take_state(), None);
-        assert!(!g.want_source(10 * S), "no try with the wish off");
+        assert!(!g.is_source_try_due(10 * S), "no try with the wish off");
     }
 
     #[test]
@@ -304,15 +304,15 @@ mod tests {
             None,
             "not known before the first try's outcome"
         );
-        assert!(g.want_source(0));
+        assert!(g.is_source_try_due(0));
         assert_eq!(g.take_state(), None);
         g.source(false);
         assert_eq!(g.take_state(), Some(NO_SOURCE));
         assert_eq!(g.take_state(), None);
-        assert!(g.want_source(5 * S));
+        assert!(g.is_source_try_due(5 * S));
         g.source(false);
         assert_eq!(g.take_state(), None, "no change, no message");
-        assert!(g.want_source(10 * S));
+        assert!(g.is_source_try_due(10 * S));
         g.source(true);
         assert_eq!(g.take_state(), Some(CAPTURING));
         assert_eq!(g.take_state(), None);
@@ -321,23 +321,23 @@ mod tests {
     #[test]
     fn first_after_a_resume_and_after_a_drop() {
         let mut g = Gate::new();
-        assert!(!g.take_first());
+        assert!(!g.is_first_due());
         g.on_audio_on(true);
-        assert!(!g.take_first(), "not sending yet");
-        assert!(g.want_source(0));
+        assert!(!g.is_first_due(), "not sending yet");
+        assert!(g.is_source_try_due(0));
         g.source(true);
-        assert!(g.take_first());
-        assert!(!g.take_first());
+        assert!(g.is_first_due());
+        assert!(!g.is_first_due());
         g.on_pause();
-        assert!(!g.take_first());
+        assert!(!g.is_first_due());
         g.on_audio_on(true);
-        assert!(g.take_first(), "a resume");
-        assert!(!g.take_first());
+        assert!(g.is_first_due(), "a resume");
+        assert!(!g.is_first_due());
         g.on_audio_on(true);
-        assert!(!g.take_first(), "already sending");
+        assert!(!g.is_first_due(), "already sending");
         g.dropped();
-        assert!(g.take_first(), "a drop");
-        assert!(!g.take_first());
+        assert!(g.is_first_due(), "a drop");
+        assert!(!g.is_first_due());
     }
 
     const FLOOR: u32 = 250_000;
@@ -347,10 +347,10 @@ mod tests {
     fn sending_gate() -> Gate {
         let mut g = Gate::new();
         g.on_audio_on(true);
-        assert!(g.want_source(0));
+        assert!(g.is_source_try_due(0));
         g.source(true);
         assert_eq!(g.take_state(), Some(CAPTURING));
-        assert!(g.take_first());
+        assert!(g.is_first_due());
         g
     }
 
@@ -371,7 +371,7 @@ mod tests {
         assert!(g.sending(), "a held second neither counts nor resets");
         cuts(&mut g, 4, 1, FLOOR, FLOOR, MAX);
         assert!(!g.sending(), "the third");
-        assert!(!g.take_first());
+        assert!(!g.is_first_due());
     }
 
     #[test]
@@ -437,7 +437,7 @@ mod tests {
         assert!(!g.sending(), "9.9 s");
         g.poll(3 * S + SHED_HOLD_US);
         assert!(g.sending(), "10 s after the last cut");
-        assert!(g.take_first());
+        assert!(g.is_first_due());
         g.poll(30 * S);
         cuts(&mut g, 31, 2, FLOOR, FLOOR, MAX);
         assert!(g.sending(), "the count starts again after a shed");
@@ -462,11 +462,11 @@ mod tests {
         assert_eq!(g.take_state(), None);
         cuts(&mut g, 4, 3, FLOOR, FLOOR, MAX);
         assert_eq!(g.take_state(), None, "still shed");
-        assert!(!g.take_first());
+        assert!(!g.is_first_due());
         g.rate(7 * S, Some(Step::Up), SHED_UP_BPS, FLOOR, MAX);
         assert_eq!(g.take_state(), Some(CAPTURING));
         assert_eq!(g.take_state(), None);
-        assert!(g.take_first());
-        assert!(!g.take_first());
+        assert!(g.is_first_due());
+        assert!(!g.is_first_due());
     }
 }

@@ -155,7 +155,7 @@ fn first_copy(a: usize, o: usize) -> Result<Image, Failure> {
                     present: info.LastPresentTime,
                 };
                 let copied = resource
-                    .filter(|_| frame.update())
+                    .filter(|_| frame.updates_image())
                     .map(|frame| dxgi::copy(&device, &context, &frame));
                 // SAFETY: `dupl` is live and holds the frame acquired above, whose resource is released already.
                 let released = unsafe { dupl.ReleaseFrame() }.map_err(hr("ReleaseFrame"));

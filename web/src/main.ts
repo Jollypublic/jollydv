@@ -81,7 +81,7 @@ export interface MountEnv {
   /** Returns `localStorage` for the toolbar's corner; may throw; none means no saving. */
   prefs?: () => Storage;
   hookTarget?: object; // where `__jdv` goes (default globalThis)
-  maxRes?: [number, number];
+  maxResolution?: [number, number];
   surface?: typeof offscreenSurface;
   /** Called once, on the first layout. */
   mounted?: (page: PageEnv) => void;
@@ -247,7 +247,7 @@ export async function mount(env: MountEnv): Promise<void> {
     const v = decodeVideoFrame(body);
     if (v.codec !== cur.codec || !codecs.includes(v.codec)) return;
     if (v.keyframe && (!decoder || decoderCodec !== v.codec)) newDecoder(v.codec);
-    if (!decoder || !gate.accept(v.keyframe)) return;
+    if (!decoder || !gate.admits(v.keyframe)) return;
     // frame_seq is unique per chunk, so it is the chunk timestamp (µs units are nominal).
     const ts = tiles.queued(v);
     captures.set(ts, v.captureUs);
@@ -272,14 +272,14 @@ export async function mount(env: MountEnv): Promise<void> {
       out.onclick = () => {
         const s = cur;
         if (!s) return;
-        // logout() first: rec.stop() closes the current socket, which may still carry the `bye`. rec.stop(): a
+        // signOut() first: rec.stop() closes the current socket, which may still carry the `bye`. rec.stop(): a
         // retry already scheduled would reuse the token. With no `bye` sent, revoke on a connection of its own
         // with the token still in memory; `end` makes a second click a no-op.
         end("sign_out", () => {
           say("Signing out…"); // until the reload
           const token = held;
           held = undefined; // the page keeps no copy once Sign out has the token
-          const sent = s.logout();
+          const sent = s.signOut();
           rec?.stop();
           return sent || !token ? undefined : revokeToken({ url, token, ws: env.ws });
         });
@@ -301,7 +301,7 @@ export async function mount(env: MountEnv): Promise<void> {
     if (first) {
       env.mounted?.({
         app, canvas: canvas!, toolbar: toolbar!, sendRaw, layout: () => cur?.layout, stats: () => cur?.stats,
-        transport: () => cur?.transport,
+        transport: () => cur?.transportKind,
         buffered: () => cur?.bufferedAmount ?? 0,
         clipboardOff: () => cur?.clipboard === false,
         consoleState: () => cur?.consoleState ?? null, pasteBlocked: () => notices?.pasteBlocked(),
@@ -326,15 +326,15 @@ export async function mount(env: MountEnv): Promise<void> {
   let held: string | undefined; // the current attempt's token, for Sign out's revoke
   const url = `wss://${env.location.host}/ws`;
   const origin = `https://${env.location.host}`;
-  /** One session on `wire` (WebSocket if omitted); `onMessage` gets each message, `onClose` the close. */
-  const open = (token: string, onMessage: () => void, onClose: () => void, wire?: () => Transport) => {
+  /** One session on `createTransport` (a WebSocket if omitted); `onMessage` gets each message, `onClose` the close. */
+  const open = (token: string, onMessage: () => void, onClose: () => void, createTransport?: () => Transport) => {
     resetVideo(); // every attempt waits for a keyframe
     notices?.onState(null); // a new connection starts again from no console state
     let [seen, seenStats]: (Value | undefined)[] = [];
     held = token;
     const s: Connection = new Connection({
-      url, codecs, audio: audioCodecs, token, storage: env.storage, ws: env.ws, wire,
-      maxRes: env.maxRes, reload: env.reload,
+      url, codecs, audio: audioCodecs, token, storage: env.storage, ws: env.ws, createTransport,
+      maxResolution: env.maxResolution, reload: env.reload,
       onRaw: (m) => {
         if (s !== cur) return; // a closing socket's late messages
         if (m[0] === 7) return onAudio(m); // channel 7 is the player's alone
@@ -358,7 +358,7 @@ export async function mount(env: MountEnv): Promise<void> {
       onConsoleState: (c) => void (s === cur && notices?.onState(c)),
     });
     cur = s;
-    exposeHook(s, env.hookTarget, () => Object.assign({ transport: s.transport, audio: audioHook() }, counts));
+    exposeHook(s, env.hookTarget, () => Object.assign({ transport: s.transportKind, audio: audioHook() }, counts));
     return s;
   };
 

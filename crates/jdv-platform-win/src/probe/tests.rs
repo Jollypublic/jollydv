@@ -535,22 +535,22 @@ const UPDATE: Frame = Frame {
 
 #[test]
 fn a_frame_with_frames_accumulated_or_a_present_time_is_an_update() {
-    assert!(!POINTER_ONLY.update());
+    assert!(!POINTER_ONLY.updates_image());
     assert!(
         Frame {
             accumulated: 0,
             present: 7
         }
-        .update()
+        .updates_image()
     );
     assert!(
         Frame {
             accumulated: 2,
             present: 0
         }
-        .update()
+        .updates_image()
     );
-    assert!(UPDATE.update());
+    assert!(UPDATE.updates_image());
 }
 
 /// A black line came from one acquired frame with no update, copied because it came first.

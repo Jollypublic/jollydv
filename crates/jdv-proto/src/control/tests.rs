@@ -170,9 +170,9 @@ media! {
     cursor: Cursor = Cursor { w: 1, h: 1, hot_x: 0, hot_y: 0, rgba: Bstr(vec![255, 0, 0, 128]) };
     keyframe_request: KeyframeRequest = KeyframeRequest { monitor_id: 2 };
     tile_ack: TileAck = TileAck { tile_seq: 4, decoded_us: 1234 };
-    clipboard_offer: ClipOffer = ClipOffer { id: 2, mime: vec!["text/plain".into()], size: 5 };
-    clipboard_request: ClipRequest = ClipRequest { id: 2, mime: "text/plain".into() };
-    clipboard_data: ClipData = ClipData { id: 2, offset: 0, last: true, data: Bstr(b"hi".to_vec()), paste: None };
+    clipboard_offer: ClipboardOffer = ClipboardOffer { id: 2, mime: vec!["text/plain".into()], size: 5 };
+    clipboard_request: ClipboardRequest = ClipboardRequest { id: 2, mime: "text/plain".into() };
+    clipboard_data: ClipboardData = ClipboardData { id: 2, offset: 0, last: true, data: Bstr(b"hi".to_vec()), paste: None };
     file_offer: FileOffer = FileOffer { id: 2, name: "report.txt".into(), size: 5 };
     file_accept: FileAccept = FileAccept { id: 2, offset: Some(32768) };
     file_chunk: FileChunk = FileChunk { id: 2, offset: 0, data: Bstr(b"hi".to_vec()) };
@@ -249,8 +249,8 @@ fn write_vectors() {
     write_media(w);
 }
 
-fn clipboard_paste() -> ClipData {
-    ClipData {
+fn clipboard_paste() -> ClipboardData {
+    ClipboardData {
         id: 1,
         offset: 0,
         last: true,
@@ -267,14 +267,14 @@ fn clipboard_data_paste_vector_round_trips() {
 #[test]
 fn clipboard_data_paste_key() {
     let base = clipboard_data();
-    assert_eq!(ClipData::decode(&base.encode()).unwrap().paste, None);
-    let with = ClipData::decode(&clipboard_paste().encode()).unwrap();
+    assert_eq!(ClipboardData::decode(&base.encode()).unwrap().paste, None);
+    let with = ClipboardData::decode(&clipboard_paste().encode()).unwrap();
     assert_eq!(with.paste, Some(true));
     for bad in [Value::Integer(1.into()), text("yes")] {
         let mut m = map_of(&base);
         m.push((text("paste"), bad));
         assert!(matches!(
-            ClipData::decode(&bytes_of(m)),
+            ClipboardData::decode(&bytes_of(m)),
             Err(DecodeError::Schema)
         ));
     }
@@ -623,8 +623,8 @@ fn media_rules_are_exact() {
     rejects(&cursor(), "rgba", vec![Value::Bytes(vec![0; 3])]);
     rejects(&cursor(), "rgba", vec![arr(vec![uint(0); 4])]);
     let big = |n: usize| replaced(&clipboard_data(), "data", Value::Bytes(vec![0; n]));
-    assert!(ClipData::decode(&big(32768)).is_ok());
-    assert_eq!(ClipData::decode(&big(32769)), Err(DecodeError::Schema));
+    assert!(ClipboardData::decode(&big(32768)).is_ok());
+    assert_eq!(ClipboardData::decode(&big(32769)), Err(DecodeError::Schema));
     let full = Cursor {
         w: 64,
         h: 64,
@@ -903,16 +903,16 @@ fn mutated_vector(name: &str, idx: usize, val: u8) {
         "error" => mutant_is_stable::<ErrorMessage>(&b),
         "bye" => mutant_is_stable::<Bye>(&b),
         "clock_sync" => mutant_is_stable::<ClockSync>(&b),
-        "clipboard_data_paste" => mutant_is_stable::<ClipData>(&b),
+        "clipboard_data_paste" => mutant_is_stable::<ClipboardData>(&b),
         "layout" => mutant_is_stable::<Layout>(&b),
         "resize" => mutant_is_stable::<Resize>(&b),
         "stats" | "stats_audio" => mutant_is_stable::<Stats>(&b),
         "cursor" => mutant_is_stable::<Cursor>(&b),
         "keyframe_request" => mutant_is_stable::<KeyframeRequest>(&b),
         "tile_ack" => mutant_is_stable::<TileAck>(&b),
-        "clipboard_offer" => mutant_is_stable::<ClipOffer>(&b),
-        "clipboard_request" => mutant_is_stable::<ClipRequest>(&b),
-        "clipboard_data" => mutant_is_stable::<ClipData>(&b),
+        "clipboard_offer" => mutant_is_stable::<ClipboardOffer>(&b),
+        "clipboard_request" => mutant_is_stable::<ClipboardRequest>(&b),
+        "clipboard_data" => mutant_is_stable::<ClipboardData>(&b),
         "file_offer" => mutant_is_stable::<FileOffer>(&b),
         "file_accept" => mutant_is_stable::<FileAccept>(&b),
         "file_chunk" => mutant_is_stable::<FileChunk>(&b),

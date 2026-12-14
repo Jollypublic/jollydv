@@ -125,7 +125,7 @@ impl Bridge {
                 self.outbox.rescan();
                 self.last_scan = now;
             }
-            if !self.feed(out) {
+            if !self.feeds_loop(out) {
                 break;
             }
         }
@@ -190,7 +190,7 @@ impl Bridge {
 
     /// Hands messages to `out`, the upload's first, until it is full; false once agent_loop.rs has
     /// gone. A stored upload's receipt is followed by a rescan, so the new file is offered.
-    fn feed(&mut self, out: &SyncSender<Tagged>) -> bool {
+    fn feeds_loop(&mut self, out: &SyncSender<Tagged>) -> bool {
         let epoch = self.epoch.unwrap_or_default(); // paused, nothing is queued: `reset` cleared it
         while let Some(m) = (self.pending.take()).or_else(|| Some(epoch).zip(self.next_out())) {
             match out.try_send(m) {

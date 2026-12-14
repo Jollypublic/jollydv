@@ -182,7 +182,7 @@ impl Shared {
             }
             // Audio drops its own oldest and is never `replaced_unsent`.
             (7, _) => {
-                self.slots.lock().unwrap().push_audio(msg);
+                self.slots.lock().unwrap().pushes_out_oldest_audio(msg);
                 false
             }
             (2, _) => {
@@ -310,7 +310,7 @@ async fn send_one(
 
 /// Where a writer puts one whole message; the future is true once it is written.
 pub(crate) trait WriteMsg {
-    fn write(&mut self, m: Vec<u8>) -> impl Future<Output = bool> + Send;
+    fn writes(&mut self, m: Vec<u8>) -> impl Future<Output = bool> + Send;
 }
 
 /// The writer's loop, both transports': it takes [`Shared::next`] and hands each whole message
@@ -328,7 +328,7 @@ pub(crate) async fn write_loop(s: &Shared, write: &mut impl WriteMsg) -> Closing
         match next {
             Some((e, is_layout)) => {
                 let step = match s.build(e) {
-                    Some(m) => send_one(s, &mut link, &mut close, write.write(m)).await,
+                    Some(m) => send_one(s, &mut link, &mut close, write.writes(m)).await,
                     None => Step::Failed, // a stamped message failing `check`: as a bad write
                 };
                 match step {

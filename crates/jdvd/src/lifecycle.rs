@@ -1,6 +1,6 @@
 //! The session lifecycle (spec/protocol.md §3 steps 4–5, spec/local-channel.md §3): attach
 //! (`start`, the relay, `pause`), `watch`, which ends a detached session, and the ends of an
-//! attached one (`Registry::close`, an agent failure inside `attach`). `bye sign_out` and the
+//! attached one (`Registry::closes`, an agent failure inside `attach`). `bye sign_out` and the
 //! token's 12 h limit end only the connection, and the session keeps running. The relay runs the
 //! connection's `clock_sync` and sends `stats`.
 
@@ -137,7 +137,7 @@ async fn attach_one<C: Client>(
                     let _ = n.authed.liveness.answered(message_type::CLOCK_SYNC, &m.body);
                 }
                 Ok(Some(m)) if is_logout(m.header.channel, m.header.message_type, &m.body) => {
-                    left(&mut a.leaving, Event::ByeLogout);
+                    left(&mut a.leaving, Event::ByeSignOut);
                     return log_out(&ws, &n.authed, n.peer);
                 }
                 Ok(Some(_)) => {}
@@ -211,7 +211,7 @@ async fn attach_one<C: Client>(
     let why = match gone {
         _ if lapsed => Event::TokenExpired,
         Some(Ok(Gone::Superseded)) => Event::Superseded,
-        _ if ch.logged_out() => Event::ByeLogout,
+        _ if ch.signed_out() => Event::ByeSignOut,
         _ => Event::Dropped,
     };
     left(&mut a.leaving, why);
@@ -219,7 +219,7 @@ async fn attach_one<C: Client>(
         let_go(&ws, &n.authed, n.peer, g);
     } else if lapsed {
         expired(&ws);
-    } else if ch.logged_out() {
+    } else if ch.signed_out() {
         // The session keeps running; only this login ends.
         revoke(&n.authed, n.peer, "sign_out");
         ws.close(CloseReason::Normal);
@@ -296,7 +296,7 @@ const EOF_WAIT: Duration = Duration::from_secs(2);
 /// agent has been full for 10 s, or `idle` has passed since the last detach; it never waits on the
 /// channel's lock, so an attach is never held up. An end from `exited` (the agent's or its Xorg's
 /// exit, or a final end from the platform) also ends an attached session; the other ends while
-/// attached are `attach`'s own and `Registry::close`'s.
+/// attached are `attach`'s own and `Registry::closes`'s.
 pub(crate) async fn watch<P: Platform>(
     reg: Weak<Registry<P>>,
     id: String,

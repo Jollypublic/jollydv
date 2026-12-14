@@ -38,7 +38,7 @@ use jdv_proto::audio_relay::{AudioRelay, AudioVerdict, StateVerdict};
 use jdv_proto::control::{self, AudioCodec, Layout, SessionKind};
 use jdv_proto::control::{Bye, Stats};
 use jdv_proto::control::{
-    ClipData, ClipOffer, ClipRequest, Control, Cursor, ErrorCode, ErrorMessage,
+    ClipboardData, ClipboardOffer, ClipboardRequest, Control, Cursor, ErrorCode, ErrorMessage,
 };
 use jdv_proto::file::{FileAccept, FileCancel, FileChunk, FileDone, FileOffer, IO};
 use jdv_proto::file_quota::{Quota, QuotaLimits};
@@ -109,7 +109,7 @@ pub enum ChannelError {
     /// `ready` and `layout_report` did not both arrive in time.
     Timeout,
     /// `ready.protocol_version` differs from jdvd's.
-    ProtoMismatch { agent: u64, jdvd: u64 },
+    ProtocolVersionMismatch { agent: u64, jdvd: u64 },
     /// A message other than the one startup expects, or a second `ready`.
     Unexpected(&'static str),
     /// A `started` for an epoch jdvd never sent, or a second one for the open epoch.
@@ -215,9 +215,9 @@ fn reencode(id: u16, b: &[u8]) -> Result<Vec<u8>, ChannelError> {
             local_channel::LockResult::decode(b).map_err(bad)?.encode()
         }
         message_type::CURSOR => Cursor::decode(b).map_err(bad)?.encode(),
-        message_type::CLIPBOARD_OFFER => ClipOffer::decode(b).map_err(clip_bad)?.encode(),
-        message_type::CLIPBOARD_REQUEST => ClipRequest::decode(b).map_err(clip_bad)?.encode(),
-        message_type::CLIPBOARD_DATA => ClipData::decode(b).map_err(clip_bad)?.encode(),
+        message_type::CLIPBOARD_OFFER => ClipboardOffer::decode(b).map_err(clip_bad)?.encode(),
+        message_type::CLIPBOARD_REQUEST => ClipboardRequest::decode(b).map_err(clip_bad)?.encode(),
+        message_type::CLIPBOARD_DATA => ClipboardData::decode(b).map_err(clip_bad)?.encode(),
         message_type::FILE_OFFER => FileOffer::decode(b).map_err(bad)?.encode(),
         message_type::FILE_ACCEPT => FileAccept::decode(b).map_err(bad)?.encode(),
         message_type::FILE_CHUNK => FileChunk::decode(b).map_err(bad)?.encode(),
@@ -362,7 +362,7 @@ pub struct AgentChannel {
     ignored: (Instant, u32),
     tasks: [JoinHandle<()>; 2],
     /// Whether the last `attach` ended on the client's `bye sign_out`.
-    logout: bool,
+    signed_out: bool,
     /// The attached client's clipboard offers and rate windows.
     clip: Clipboard,
     /// The attached client's input checks: the monitors of the `layout` it was sent and its rate
@@ -406,8 +406,8 @@ pub struct AgentChannel {
 
 impl AgentChannel {
     /// Whether the last `attach` ended because the client sent `bye sign_out`.
-    pub fn logged_out(&self) -> bool {
-        self.logout
+    pub fn signed_out(&self) -> bool {
+        self.signed_out
     }
 
     /// Takes the agent's socket right after spawn; `_queue` is unused (the bound is `QUEUE_LIMIT`, 1 MiB).
@@ -451,7 +451,7 @@ impl AgentChannel {
             bp_full: false,
             drained: 0,
             ignored: (Instant::now(), 0),
-            logout: false,
+            signed_out: false,
             clip: Clipboard::default(),
             gate: InputGate::new(&[]),
             user: String::new(),
@@ -625,7 +625,7 @@ impl AgentChannel {
                 ready.protocol_version,
                 local_channel::PROTOCOL_VERSION
             );
-            return Err(ChannelError::ProtoMismatch {
+            return Err(ChannelError::ProtocolVersionMismatch {
                 agent: ready.protocol_version,
                 jdvd: local_channel::PROTOCOL_VERSION,
             });
@@ -855,7 +855,7 @@ impl AgentChannel {
         self.tx_since = Instant::now();
         let client = &mut crate::sent_message_count::Counted::new(client, self.count.clone());
         let mut q = self.queued.subscribe();
-        self.logout = false;
+        self.signed_out = false;
         // Here too: a supersede or an expired token drops `attach` before its own reset.
         self.clip.reset();
         // A dropped attach not yet paused detaches here at the latest.
@@ -960,7 +960,7 @@ impl AgentChannel {
                         let h = m.header;
                         // Without `welcome.audio`, `audio_request` is skipped.
                         let known = m.known && (audio || h.message_type != message_type::AUDIO_REQUEST);
-                        if !rate.count(h.channel, h.message_type, known) {
+                        if !rate.admits(h.channel, h.message_type, known) {
                             bad_message(client, "over the control or skipped-message cap");
                             return Ok(());
                         }
@@ -1041,7 +1041,7 @@ impl AgentChannel {
                                 message_type::BYE
                                     if Bye::decode(&m.body).is_ok_and(|b| b.reason == "sign_out") =>
                                 {
-                                    self.logout = true;
+                                    self.signed_out = true;
                                     return Ok(());
                                 }
                                 _ => {}
@@ -1382,7 +1382,7 @@ impl AgentChannel {
                 if r == Err(TransportError::Full) {
                     if ty != message_type::CLIPBOARD_REQUEST {
                         self.clip.overflow(now);
-                    } else if let Ok(r) = ClipRequest::decode(&b) {
+                    } else if let Ok(r) = ClipboardRequest::decode(&b) {
                         // Not part of the agent's transfer: it was never made, so a retry goes on.
                         self.clip.unrequest(r.id);
                     }

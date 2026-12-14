@@ -7,6 +7,8 @@ use std::error::Error;
 use std::time::Duration;
 use std::{fmt, io};
 
+use jdv_input::sendinput::pointer::absolute_axis;
+
 use crate::desktop::Rights;
 use crate::display_plan::{Decision, Layout, Mode};
 #[cfg(any(windows, test))]
@@ -255,7 +257,7 @@ pub struct Frame {
 impl Frame {
     /// Whether the frame updates the desktop image: frames accumulated or a present time. A frame with neither
     /// carries only pointer changes, and its image is not the desktop's.
-    pub fn update(&self) -> bool {
+    pub fn updates_image(&self) -> bool {
         self.accumulated > 0 || self.present != 0
     }
 }
@@ -283,7 +285,7 @@ pub fn level_name(level: u32) -> String {
 pub struct Duplication {
     /// `AcquireNextFrame` calls that returned a frame.
     pub acquired: u32,
-    /// Acquired frames with an update ([`Frame::update`]).
+    /// Acquired frames with an update ([`Frame::updates_image`]).
     pub updates: u32,
     /// Calls that returned `DXGI_ERROR_WAIT_TIMEOUT`.
     pub timeouts: u32,
@@ -305,12 +307,12 @@ impl Duplication {
     /// is to copy it: the first frame with an update, until one has been copied.
     pub fn on_frame(&mut self, frame: Frame) -> bool {
         self.acquired += 1;
-        self.updates += u32::from(frame.update());
+        self.updates += u32::from(frame.updates_image());
         let copying = self.copied.is_none();
         if copying && self.frames.len() < SHOWN {
             self.frames.push(frame);
         }
-        copying && frame.update()
+        copying && frame.updates_image()
     }
 }
 
@@ -426,24 +428,13 @@ pub struct VirtualScreen {
 /// `MOUSEINPUT` documentation has them, rounded to the nearest step. A point off the screen is clamped to its edge.
 pub fn to_absolute(point: (i32, i32), screen: VirtualScreen) -> (i32, i32) {
     (
-        to_absolute_axis(point.0, screen.left, screen.width),
-        to_absolute_axis(point.1, screen.top, screen.height),
+        absolute_axis(point.0, screen.left, screen.width),
+        absolute_axis(point.1, screen.top, screen.height),
     )
 }
 
-/// One axis of [`to_absolute`]: `at` on the `len` pixels from `start`, as 0 to 65,535; 0 when `len` is below 2.
-fn to_absolute_axis(at: i32, start: i32, len: i32) -> i32 {
-    let last = i64::from(len) - 1;
-    if last < 1 {
-        return 0;
-    }
-    let offset = (i64::from(at) - i64::from(start)).clamp(0, last);
-    // At most 65,535, so the conversion can't fail.
-    i32::try_from((offset * 65_535 + last / 2) / last).unwrap_or(65_535)
-}
-
 /// One acquired frame's metadata, as PA-10's damage check reads it:
-/// an update ([`Frame::update`]), its dirty rectangles and the sum of their areas, its move rectangles,
+/// an update ([`Frame::updates_image`]), its dirty rectangles and the sum of their areas, its move rectangles,
 /// `RectsCoalesced`, a non-zero `LastMouseUpdateTime` (`pointer`) and `PointerShapeBufferSize` (`shape`), and the
 /// output's area.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

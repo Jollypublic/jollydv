@@ -16,11 +16,11 @@ use jdv_proto::line_throttle::LineThrottle;
 #[cfg(unix)]
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-const LINES_PER_SEC: f64 = 20.0;
+const LINES_PER_S: f64 = 20.0;
 const BURST: f64 = 200.0;
 const BYTES_PER_HOUR: usize = 4 << 20;
 const HOUR: Duration = Duration::from_secs(3600);
-const HOP_LINES_PER_SEC: f64 = 120.0;
+const HOP_LINES_PER_S: f64 = 120.0;
 const HOP_BURST: f64 = 240.0;
 const HOP_BYTES_PER_HOUR: usize = 16 << 20;
 const REPORT_EVERY: Duration = Duration::from_secs(60);
@@ -52,10 +52,10 @@ struct Budget {
 
 impl Budget {
     /// Charges a line of `len` bytes; false if it's over the budget.
-    fn take(&mut self, now: Instant, len: usize) -> bool {
+    fn admits(&mut self, now: Instant, len: usize) -> bool {
         let dt = now.saturating_duration_since(self.refilled).as_secs_f64();
         self.refilled = self.refilled.max(now);
-        self.tokens = (self.tokens + dt * HOP_LINES_PER_SEC).min(HOP_BURST);
+        self.tokens = (self.tokens + dt * HOP_LINES_PER_S).min(HOP_BURST);
         if now.saturating_duration_since(self.hour_start) >= HOUR {
             self.hour_start = now;
             self.hour_bytes = 0;
@@ -126,7 +126,7 @@ impl<F: FnMut(&str)> Drain<F> {
         // they can't crowd out the agent's error lines nor fill the log at the default level.
         if DEBUG_PREFIXES.iter().any(|p| raw.starts_with(p)) {
             let text = escape(raw);
-            if self.hop.take(now, text.len()) {
+            if self.hop.admits(now, text.len()) {
                 log::debug!(target: "jdv::agent", "[{}] {text}", self.tag);
             } else {
                 self.suppressed.add();
@@ -136,7 +136,7 @@ impl<F: FnMut(&str)> Drain<F> {
         }
         let dt = now.saturating_duration_since(self.refilled).as_secs_f64();
         self.refilled = self.refilled.max(now);
-        self.tokens = (self.tokens + dt * LINES_PER_SEC).min(BURST);
+        self.tokens = (self.tokens + dt * LINES_PER_S).min(BURST);
         if now.saturating_duration_since(self.hour_start) >= HOUR {
             self.hour_start = now;
             self.hour_bytes = 0;

@@ -7,15 +7,15 @@ const A: Who = Who::Agent;
 
 pub(crate) fn offer(id: u64, size: u64) -> Vec<u8> {
     let mime = vec![MIME.to_string()];
-    ClipOffer { id, mime, size }.encode()
+    ClipboardOffer { id, mime, size }.encode()
 }
 pub(crate) fn req(id: u64) -> Vec<u8> {
     let mime = "text/plain".into();
-    ClipRequest { id, mime }.encode()
+    ClipboardRequest { id, mime }.encode()
 }
 pub(crate) fn data(id: u64, offset: u64, last: bool, n: usize) -> Vec<u8> {
     let data = Bstr(vec![b'x'; n]);
-    ClipData {
+    ClipboardData {
         id,
         offset,
         last,
@@ -61,7 +61,7 @@ fn both_orders_both_ways_and_stale_messages_are_dropped() {
 fn pasted(id: u64, offset: u64, last: bool, n: usize) -> Vec<u8> {
     let data = Bstr(vec![b'x'; n]);
     let paste = Some(true);
-    let d = ClipData {
+    let d = ClipboardData {
         id,
         offset,
         last,
@@ -74,7 +74,7 @@ fn forwarded(out: ClipboardVerdict) -> Option<bool> {
     let ClipboardVerdict::Forward(b) = out else {
         panic!("not forwarded: {out:?}");
     };
-    ClipData::decode(&b).unwrap().paste
+    ClipboardData::decode(&b).unwrap().paste
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn a_new_offer_replaces_the_previous_transfer() {
     ok(cb, A, CLIPBOARD_REQUEST, &req(3));
     ok(cb, C, CLIPBOARD_DATA, &data(3, 0, false, 1));
     // An offer with no text replaces it too, and is not relayed.
-    let png = ClipOffer {
+    let png = ClipboardOffer {
         id: 5,
         mime: vec!["image/png".into()],
         size: 1,
@@ -203,7 +203,7 @@ fn the_cap_is_16_mib_and_an_offer_over_it_is_an_error_that_replaces() {
 fn only_text_plain_is_relayed_and_bodies_are_re_encoded() {
     let cb = &mut Clipboard::default();
     let mime = vec!["image/png".into(), "Text/Plain; charset=UTF-8".into()];
-    let o = ClipOffer {
+    let o = ClipboardOffer {
         id: 1,
         mime,
         size: 1,
@@ -212,11 +212,11 @@ fn only_text_plain_is_relayed_and_bodies_are_re_encoded() {
     let ClipboardVerdict::Forward(b) = go(cb, C, CLIPBOARD_OFFER, &o) else {
         panic!("a text offer is relayed");
     };
-    assert_eq!(ClipOffer::decode(&b).unwrap().mime, [MIME]);
+    assert_eq!(ClipboardOffer::decode(&b).unwrap().mime, [MIME]);
     let ClipboardVerdict::Forward(b) = go(cb, A, CLIPBOARD_REQUEST, &req(1)) else {
         panic!("the request is relayed");
     };
-    assert_eq!(ClipRequest::decode(&b).unwrap().mime, MIME);
+    assert_eq!(ClipboardRequest::decode(&b).unwrap().mime, MIME);
     for (ty, body) in [
         (CLIPBOARD_OFFER, &[0xff][..]),
         (CLIPBOARD_DATA, &[0xa0]),
@@ -234,7 +234,7 @@ fn a_quoted_charset_in_any_case_is_text() {
         cb,
         C,
         CLIPBOARD_OFFER,
-        &ClipOffer {
+        &ClipboardOffer {
             id: 1,
             mime,
             size: 1,
@@ -246,7 +246,7 @@ fn a_quoted_charset_in_any_case_is_text() {
         cb,
         A,
         CLIPBOARD_REQUEST,
-        &ClipRequest { id: 1, mime }.encode(),
+        &ClipboardRequest { id: 1, mime }.encode(),
     );
 }
 

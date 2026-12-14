@@ -18,7 +18,7 @@ use jdv_capture::CapturedFrame;
 use jdv_capture::dxgi::{Failure, frame::Raw, pointer::ShapeError, recovery::ACCESS_LOST};
 use jdv_codec::h264::library_path;
 use jdv_platform_win::clipboard::Clipboard;
-use jdv_platform_win::clipboard_text::{from_clipboard, offer, to_clipboard};
+use jdv_platform_win::clipboard_text::{from_clipboard, is_offered, to_clipboard};
 use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::display_plan::{Decision, Kind, Mode, Target};
 use jdv_platform_win::line_grammar::Verdict;
@@ -346,7 +346,7 @@ fn clipboard_line(
         let wrote = board.write(units);
         wrote.map_err(|e| format!("the write: {e:?}"))?;
         let heard = board.updated(HEARD);
-        let offered = offer(board.owner_is_self(), "Default");
+        let offered = is_offered(board.owner_is_self(), "Default");
         let read = board.read().map_err(|e| format!("the read: {e:?}"))?;
         let back = from_clipboard(&read).map_err(|e| format!("the text read: {e:?}"))?;
         let n = differing(text.as_bytes(), back.as_bytes());

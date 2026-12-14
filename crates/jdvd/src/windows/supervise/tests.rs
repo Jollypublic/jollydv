@@ -212,7 +212,7 @@ async fn a_supersede_keeps_the_agent() {
     drop(old);
     assert!(within(&mut a, 2 * GRACE).await.is_empty());
     // The newer one's `bye sign_out` is a leave at once.
-    new.why = Event::ByeLogout;
+    new.why = Event::ByeSignOut;
     drop(new);
     assert_eq!(within(&mut a, 1).await, [PAUSE, SHUTDOWN]);
     assert_eq!(count(&host.kills), 0);

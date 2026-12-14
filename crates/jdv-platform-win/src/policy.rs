@@ -433,7 +433,7 @@ mod tests {
     const CODE: u32 = 7;
     /// `UF_NORMAL_ACCOUNT | UF_SCRIPT`, without [`DISABLED`].
     const NORMAL: u32 = 0x0201;
-    const TEN_MINUTES: Duration = Duration::from_secs(600);
+    const LOCKOUT_DURATION: Duration = Duration::from_secs(600);
 
     fn unread(_: ()) -> Result<(Sid, u32), u32> {
         panic!("read for a SID that names no user")
@@ -447,11 +447,11 @@ mod tests {
             enabled: true,
         };
         let fake = FakePolicy::new(
-            [Ok(Some((10, TEN_MINUTES))), Ok(None), Err(CODE)],
+            [Ok(Some((10, LOCKOUT_DURATION))), Ok(None), Err(CODE)],
             [Ok(found.clone()), Ok(Lookup::Missing), Err(CODE)],
             [Ok(vec![user.clone()]), Err(CODE)],
         );
-        assert_eq!(fake.lockout(), Ok(Some((10, TEN_MINUTES))));
+        assert_eq!(fake.lockout(), Ok(Some((10, LOCKOUT_DURATION))));
         assert_eq!(fake.lockout(), Ok(None));
         assert_eq!(fake.lockout(), Err(CODE));
         assert_eq!(fake.lockout(), Err(CODE), "the last answer repeats");
@@ -476,7 +476,7 @@ mod tests {
     fn threshold_0_is_no_lockout() {
         assert_eq!(modals(0, 600), None);
         assert_eq!(modals(0, 0), None);
-        assert_eq!(modals(10, 600), Some((10, TEN_MINUTES)));
+        assert_eq!(modals(10, 600), Some((10, LOCKOUT_DURATION)));
         assert_eq!(modals(3, 900), Some((3, Duration::from_secs(900))));
     }
 

@@ -19,7 +19,7 @@ use jdv_platform_win::followed_desktops::kind_of;
 use jdv_platform_win::lock_plan::LockState;
 use jdv_platform_win::sas_plan::Kind;
 use jdv_platform_win::session_state::SessionState;
-use jdv_proto::control::{ClipData, Control};
+use jdv_proto::control::{ClipboardData, Control};
 use jdv_proto::message_type::CLIPBOARD_DATA;
 
 use crate::clipboard_bridge::{Clip, DEPTH, Link, Out, POLL, Pasted, REPORTS};
@@ -129,7 +129,7 @@ where
     fn on_jdvd(&mut self, m: &Message) -> Option<Pasted> {
         let at = self.ask.at();
         let open = if m.ty.id == CLIPBOARD_DATA {
-            let d = ClipData::decode(&m.body).ok();
+            let d = ClipboardData::decode(&m.body).ok();
             let paste = d.filter(|d| d.paste == Some(true)).map(|d| d.id);
             let open = self.ask.gate().on_data(at, paste.is_some()).is_ok();
             self.pasting = paste.filter(|_| open);
@@ -142,7 +142,7 @@ where
         }
         let (board, ask) = (&mut self.board, &self.ask);
         self.clip
-            .deliver(m, |text| ask.at().crosses() && place(board, text))
+            .deliver(m, |text| ask.at().crosses() && places(board, text))
     }
 
     /// The "not owned" report of a paste a switch ended, once.
@@ -170,11 +170,11 @@ where
     }
 
     /// Hands messages to `outbox`, the live offer's data only while anything crosses; false once control.rs has gone.
-    fn feed(&mut self, outbox: &SyncSender<Out>) -> bool {
+    fn feeds_loop(&mut self, outbox: &SyncSender<Out>) -> bool {
         if self.clip.serving() && !self.ask.at().crosses() {
             self.clip.refuse(None);
         }
-        self.clip.feed(outbox)
+        self.clip.feeds_loop(outbox)
     }
 
     /// The bridge loop, until control.rs has gone. A report that finds its channel full is dropped, as on Linux:
@@ -197,7 +197,7 @@ where
                 let _ = reports.try_send(p);
             }
             self.poll(POLL);
-            if !self.feed(outbox) {
+            if !self.feeds_loop(outbox) {
                 return;
             }
         }
@@ -206,7 +206,7 @@ where
 
 /// Places the client's text: refused when it is not UTF-8 or holds a NUL, and "not owned" when every
 /// open the platform's `Retry` allows failed. True once the agent owns the clipboard with it.
-fn place(board: &mut impl Clipboard, text: &[u8]) -> bool {
+fn places(board: &mut impl Clipboard, text: &[u8]) -> bool {
     let units = std::str::from_utf8(text).map_err(|_| "not UTF-8".to_owned());
     let units = units.and_then(|t| to_clipboard(t).map_err(|e| format!("{e:?}")));
     let placed = units.and_then(|u| board.write(u).map_err(|e| format!("{e:?}")));

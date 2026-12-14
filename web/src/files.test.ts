@@ -75,17 +75,17 @@ test("malformed, odd-id, duplicate and surplus offers are not listed", () => {
   assert.equal(files.offers.length, f.MAX_OFFERS);
 });
 
-test("checkName agrees with every entry of the shared file_names.json", () => {
+test("isAcceptableName agrees with every entry of the shared file_names.json", () => {
   const v = JSON.parse(readFileSync(new URL("file_names.json", dir), "utf8")) as { accept: string[]; refuse: { name: string; rule: string }[] };
   assert.ok(v.accept.length > 0 && v.refuse.length > 0);
-  for (const n of v.accept) assert.equal(f.checkName(n), true, `accept ${JSON.stringify(n)}`);
-  for (const r of v.refuse) assert.equal(f.checkName(r.name), false, `refuse ${r.rule} ${JSON.stringify(r.name)}`);
+  for (const n of v.accept) assert.equal(f.isAcceptableName(n), true, `accept ${JSON.stringify(n)}`);
+  for (const r of v.refuse) assert.equal(f.isAcceptableName(r.name), false, `refuse ${r.rule} ${JSON.stringify(r.name)}`);
 });
 
-test("checkName refuses hidden and misleading names", () => {
+test("isAcceptableName refuses hidden and misleading names", () => {
   for (const n of ["a​b.txt", "­x", "x﻿.txt", "\u{E0041}x", " a.txt", "a.txt ", "-rf", "CONIN$", "conout$.log", "CON .txt", "nul  .txt"])
-    assert.equal(f.checkName(n), false, `refuse ${JSON.stringify(n)}`);
-  for (const n of ["a-b.txt", "a b.txt", "CONSOLE.txt", "con$.txt"]) assert.equal(f.checkName(n), true, `accept ${JSON.stringify(n)}`);
+    assert.equal(f.isAcceptableName(n), false, `refuse ${JSON.stringify(n)}`);
+  for (const n of ["a-b.txt", "a b.txt", "CONSOLE.txt", "con$.txt"]) assert.equal(f.isAcceptableName(n), true, `accept ${JSON.stringify(n)}`);
 });
 
 test("a server offer with a refused name is left out of the listing", () => {

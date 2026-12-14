@@ -4,7 +4,7 @@
 import type { Value } from "./cbor.ts";
 import { HEADER_LEN, decodeHeader } from "./proto.ts";
 import type { PageEnv } from "./main.ts";
-import { attachKeyboard, keyMenu, lockOnFullscreen, type KeyboardLock } from "./keyboard.ts";
+import { attachKeyboard, keyMenu, locksOnFullscreen, type KeyboardLock } from "./keyboard.ts";
 import { PointerTracker, attachPointer, decodeCursor, drawCursor, type CursorCtx, type CursorShape } from "./pointer.ts";
 import { createClipboard, skipForClipboard, type ClipboardEnv } from "./clipboard.ts";
 import { createResizer } from "./resize.ts";
@@ -81,7 +81,7 @@ export function inputMounted(env: InputEnv) {
     page.toolbar.add(menu);
     // The menu stays shown while locked (the local OS keeps Ctrl+Alt+Del from every page); the locking is unchanged.
     let kbLocked = false;
-    lockOnFullscreen({ doc, keyboard: env.keyboard }, (l) => void (kbLocked = l));
+    locksOnFullscreen({ doc, keyboard: env.keyboard }, (l) => void (kbLocked = l));
     // A brief hint at the first 3 pointer locks, beside the handle.
     createLockHint(doc, canvas, page.toolbar.el, { set: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id as number) }, () => kbLocked);
 

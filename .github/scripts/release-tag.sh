@@ -12,7 +12,8 @@
 set -uo pipefail
 export LC_ALL=C
 
-die() { echo "::error::$*" >&2; exit 1; }
+# shellcheck source=.github/scripts/ci-lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/ci-lib.sh" || exit 1
 
 check() {
   local v deb prerelease=false branch=main publish=false label

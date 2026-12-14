@@ -264,7 +264,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
 
     /// send_window.rs's stall check, counting the keyframes it forces.
     fn check_stall(&mut self, now_us: u64) {
-        self.counts.stall_keys += u64::from(self.ctl.check_stall(now_us));
+        self.counts.stall_keys += u64::from(self.ctl.writes_off_stall(now_us));
     }
 
     /// A lagging encoder holds inputs until later calls push them out, so it is fed while it
@@ -348,7 +348,7 @@ impl<E: Encode + ?Sized> Pipeline<E> {
         if !self.ctl.can_send() {
             return Ok(vec![]);
         }
-        let key = self.ctl.take_keyframe();
+        let key = self.ctl.is_keyframe_due();
         if !key && !self.holds() && self.carried.is_empty() && !self.carried_full {
             return Ok(vec![]);
         }

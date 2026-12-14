@@ -32,7 +32,7 @@ impl ControlRate {
 
     /// Counts one received message; `false` once it is over a cap. A skipped message (`known`
     /// false) counts only as skipped; acks and messages off channel 0 count as neither.
-    pub fn count(&mut self, channel: u8, message_type: u16, known: bool) -> bool {
+    pub fn admits(&mut self, channel: u8, message_type: u16, known: bool) -> bool {
         let now = now();
         if self.control.has_ended(now) {
             *self = Self::starting_at(now);
@@ -66,48 +66,48 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn allows_200_control_and_refuses_the_next() {
         let mut r = ControlRate::new();
-        assert!((0..200).all(|_| r.count(0, STATS, true)));
-        assert!(!r.count(0, STATS, true));
+        assert!((0..200).all(|_| r.admits(0, STATS, true)));
+        assert!(!r.admits(0, STATS, true));
     }
 
     #[tokio::test(start_paused = true)]
     async fn allows_100_skipped_and_refuses_the_next() {
         let mut r = ControlRate::new();
-        assert!((0..100).all(|_| r.count(3, 0x03F0, false)));
-        assert!(!r.count(0, 0x00F0, false));
+        assert!((0..100).all(|_| r.admits(3, 0x03F0, false)));
+        assert!(!r.admits(0, 0x00F0, false));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_new_window_starts_at_zero() {
         let mut r = ControlRate::new();
-        assert!((0..200).all(|_| r.count(0, STATS, true)));
-        assert!((0..100).all(|_| r.count(4, 0x04F0, false)));
+        assert!((0..200).all(|_| r.admits(0, STATS, true)));
+        assert!((0..100).all(|_| r.admits(4, 0x04F0, false)));
         tokio::time::advance(Duration::from_millis(999)).await;
-        assert!(!r.count(0, STATS, true));
+        assert!(!r.admits(0, STATS, true));
         tokio::time::advance(Duration::from_millis(1)).await;
-        assert!((0..200).all(|_| r.count(0, STATS, true)));
-        assert!((0..100).all(|_| r.count(4, 0x04F0, false)));
-        assert!(!r.count(0, STATS, true));
-        assert!(!r.count(4, 0x04F0, false));
+        assert!((0..200).all(|_| r.admits(0, STATS, true)));
+        assert!((0..100).all(|_| r.admits(4, 0x04F0, false)));
+        assert!(!r.admits(0, STATS, true));
+        assert!(!r.admits(4, 0x04F0, false));
     }
 
     #[tokio::test(start_paused = true)]
     async fn acks_are_never_counted() {
         let mut r = ControlRate::new();
         for _ in 0..1000 {
-            assert!(r.count(0, message_type::FRAME_ACK, true));
-            assert!(r.count(0, message_type::TILE_ACK, true));
+            assert!(r.admits(0, message_type::FRAME_ACK, true));
+            assert!(r.admits(0, message_type::TILE_ACK, true));
         }
-        assert!((0..200).all(|_| r.count(0, STATS, true)));
-        assert!(r.count(0, message_type::FRAME_ACK, true));
-        assert!(r.count(0, message_type::TILE_ACK, true));
+        assert!((0..200).all(|_| r.admits(0, STATS, true)));
+        assert!(r.admits(0, message_type::FRAME_ACK, true));
+        assert!(r.admits(0, message_type::TILE_ACK, true));
     }
 
     #[tokio::test(start_paused = true)]
     async fn input_messages_are_not_control() {
         let mut r = ControlRate::new();
-        assert!((0..1000).all(|_| r.count(3, 0x0301, true)));
-        assert!((0..200).all(|_| r.count(0, STATS, true)));
+        assert!((0..1000).all(|_| r.admits(3, 0x0301, true)));
+        assert!((0..200).all(|_| r.admits(0, STATS, true)));
     }
 
     /// The skipped cap counts in the control cap's window: a control message restarts both, and the next restart
@@ -116,10 +116,10 @@ mod tests {
     async fn the_two_caps_share_one_window() {
         let mut r = ControlRate::new();
         tokio::time::advance(Duration::from_millis(1000)).await;
-        assert!(r.count(0, STATS, true));
+        assert!(r.admits(0, STATS, true));
         tokio::time::advance(Duration::from_millis(500)).await;
-        assert!((0..100).all(|_| r.count(4, 0x04F0, false)));
+        assert!((0..100).all(|_| r.admits(4, 0x04F0, false)));
         tokio::time::advance(Duration::from_millis(500)).await;
-        assert!(r.count(4, 0x04F0, false));
+        assert!(r.admits(4, 0x04F0, false));
     }
 }
