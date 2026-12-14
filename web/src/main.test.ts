@@ -366,7 +366,7 @@ test("a prefs that throws still mounts the toolbar at bottom-right", async (t) =
   assert.deepEqual([bar.style.bottom, bar.style.right, bar.style.top], ["8px", "8px", ""]);
 });
 
-test("one sign-out button from the first layout; a click sends bye logout, says so and stays signed out", async (t) => {
+test("one sign-out button from the first layout; a click sends bye sign_out, says so and stays signed out", async (t) => {
   const r = rig(t);
   await mount(r.env);
   assert.equal(signOut(r.app).length, 0);
@@ -383,7 +383,7 @@ test("one sign-out button from the first layout; a click sends bye logout, says 
   b.onclick!();
   assert.equal(r.sockets[1].sent.at(-1), T.bye);
   assert.ok(r.sockets[1].closed);
-  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["logout", 1]); // the close that follows is the same end
+  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["sign_out", 1]); // the close that follows is the same end
   assert.equal(r.store.has("jdv.token"), false);
   b.onclick!(); // a second click does nothing
   t.mock.timers.tick(30000);
@@ -400,7 +400,7 @@ test("a Sign out click whose socket's send throws still stores the notice and re
   r.sockets[1].onopen!(); // the revoke on a socket of its own: no auth_ok, so it times out
   t.mock.timers.tick(3000);
   await flush();
-  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads(), r.store.has("jdv.token")], ["logout", 1, false]);
+  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads(), r.store.has("jdv.token")], ["sign_out", 1, false]);
   t.mock.timers.tick(30000);
   await flush();
   assert.deepEqual([r.sockets.length, r.reloads()], [2, 1]);
@@ -438,9 +438,9 @@ test("signing out while a reconnect is pending stops it and revokes on one new s
   const ws = r.sockets[1];
   ws.onopen!();
   ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
-  assert.deepEqual([ws.sent, ws.closed], [[1, T.bye], true]); // auth, then bye logout: no hello
+  assert.deepEqual([ws.sent, ws.closed], [[1, T.bye], true]); // auth, then bye sign_out: no hello
   await flush();
-  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["logout", 1]);
+  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["sign_out", 1]);
   t.mock.timers.tick(30000);
   await flush();
   assert.deepEqual([r.sockets.length, r.reloads()], [2, 1]); // no retry follows
@@ -454,7 +454,7 @@ test("signing out while a reconnect is pending reloads after 3 s with no auth_ok
   assert.equal(r.reloads(), 0);
   t.mock.timers.tick(1);
   await flush();
-  assert.deepEqual([r.sockets[1].sent, r.sockets[1].closed, r.store.get(ENDED_KEY), r.reloads()], [[1], true, "logout", 1]);
+  assert.deepEqual([r.sockets[1].sent, r.sockets[1].closed, r.store.get(ENDED_KEY), r.reloads()], [[1], true, "sign_out", 1]);
   t.mock.timers.tick(30000);
   await flush();
   assert.deepEqual([r.sockets.length, r.reloads()], [2, 1]);
@@ -470,7 +470,7 @@ for (const [why, after] of [
     ws.onopen!();
     after(ws);
     await flush();
-    assert.deepEqual([ws.sent, ws.closed, r.store.get(ENDED_KEY), r.reloads()], [[1], true, "logout", 1]);
+    assert.deepEqual([ws.sent, ws.closed, r.store.get(ENDED_KEY), r.reloads()], [[1], true, "sign_out", 1]);
     t.mock.timers.tick(30000);
     await flush();
     assert.deepEqual([r.sockets.length, r.reloads()], [2, 1]);
@@ -491,7 +491,7 @@ test("a Sign out clicked while a reconnect attempt is connecting stops it and re
   ws.cbor(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1800000 });
   assert.deepEqual([ws.sent, ws.closed], [[1, T.bye], true]);
   await flush();
-  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["logout", 1]);
+  assert.deepEqual([r.store.get(ENDED_KEY), r.reloads()], ["sign_out", 1]);
   t.mock.timers.tick(30000);
   await flush();
   assert.deepEqual([r.sockets.length, r.reloads()], [3, 1]);
@@ -593,7 +593,7 @@ test("a stored end notice shows the card even after a fresh reload with a saved 
 });
 
 for (const [ended, text] of [
-  ["logout", "You signed out. Your desktop should still be running: sign in to return to it."],
+  ["sign_out", "You signed out. Your desktop should still be running: sign in to return to it."],
   ["superseded", "This desktop was opened in another browser window. Sign in to use it here."],
   ["expired", "Your sign-in expired. Sign in again to return to your desktop."],
   ["ended", "Your desktop session ended. Sign in to start a new one."],

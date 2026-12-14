@@ -75,7 +75,7 @@ async fn start(cap: Capability) -> (JoinHandle<Outcome>, Client) {
     (h, c)
 }
 
-/// Revokes the connection's token in the store, as another connection's `bye logout` does.
+/// Revokes the connection's token in the store, as another connection's `bye sign_out` does.
 type Revoke = Box<dyn FnOnce()>;
 
 /// `start`, and what revokes its token.
@@ -543,13 +543,13 @@ fn bye(reason: &str) -> Message {
     msg(message_type::BYE, &body.encode())
 }
 
-/// `bye logout` after `auth_ok` revokes the token and closes, with
+/// `bye sign_out` after `auth_ok` revokes the token and closes, with
 /// no reply; any other `bye`, or one that doesn't decode, is `bad_message`.
 #[tokio::test(start_paused = true)]
 async fn bye_logout_after_auth_ok_revokes_and_closes_without_a_reply() {
     let tokens = Arc::new(Mutex::new(Tokens::default()));
     let (h, mut c, tok) = start_in(cap(true), tokens.clone()).await;
-    c.send(bye("logout")).await.unwrap();
+    c.send(bye("sign_out")).await.unwrap();
     // `close_code` panics on anything but a clock or the close: no `error`, no `bye`.
     assert_eq!(close_code(&mut c).await, CloseReason::Normal.code());
     assert!(h.await.unwrap().is_none());

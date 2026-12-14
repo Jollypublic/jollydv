@@ -216,9 +216,9 @@ pub(crate) mod tests {
             Fx { sh, port, client }
         }
 
-        /// alice's token from `POST /login`.
+        /// alice's token from `POST /sign-in`.
         async fn login(&self) -> [u8; 32] {
-            let req = http::Request::post("/login")
+            let req = http::Request::post("/sign-in")
                 .header("host", "localhost")
                 .header("origin", "https://localhost")
                 .header("content-type", "application/json")

@@ -14,9 +14,9 @@ export type State = "connecting" | "authenticating" | "negotiating" | "selecting
 type Body = { [k: string]: Value };
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** POSTs the credentials to /login (protocol §3 step 1) and returns the base64url token. Throws on any failure. */
-export async function login(user: string, password: string, f: typeof fetch = fetch): Promise<string> {
-  const r = await f("/login", {
+/** POSTs the credentials to /sign-in (protocol §3 step 1) and returns the base64url token. Throws on any failure. */
+export async function signIn(user: string, password: string, f: typeof fetch = fetch): Promise<string> {
+  const r = await f("/sign-in", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ user, password }),
   });
   const body = r.ok ? ((await r.json()) as { token?: unknown }) : undefined;
@@ -155,7 +155,7 @@ export class Connection {
     this.wire.close();
   }
 
-  /** Signs out (protocol §3 step 5): on a socket that has had `auth_ok`, `bye logout` so jdvd
+  /** Signs out (protocol §3 step 5): on a socket that has had `auth_ok`, `bye sign_out` so jdvd
    *  revokes the token; the stored token goes in every state, so the reconnect loop stops. Returns whether a
    *  `bye` was sent and is likely to arrive (nothing buffered before it, a message within 3 s): if
    *  not, the caller revokes with `revokeToken`. */
@@ -166,7 +166,7 @@ export class Connection {
     if (authed) {
       try {
         const safe = !(this.wire.buffered > 0) && this.now() - this.lastMsg <= 3_000_000;
-        this.send(MESSAGE_TYPE.bye, { reason: "logout" });
+        this.send(MESSAGE_TYPE.bye, { reason: "sign_out" });
         sent = safe;
       } catch { /* the caller revokes on a socket of its own */ }
       this.state = "closed";
@@ -256,7 +256,7 @@ export class Connection {
           this.state = "superseded";
           this.notice = "superseded: this session was opened in another browser";
         } else {
-          if (m.reason === "logout" || m.reason === "expired" || m.reason === "ended") this.o.storage.removeItem(TOKEN_KEY);
+          if (m.reason === "sign_out" || m.reason === "expired" || m.reason === "ended") this.o.storage.removeItem(TOKEN_KEY);
           this.state = "closed";
           this.notice = `disconnected: ${String(m.reason)}`;
         }
@@ -266,7 +266,7 @@ export class Connection {
   }
 }
 
-/** Revokes `token` on a connection of its own: `auth` on open, `bye logout` on `auth_ok`, then
+/** Revokes `token` on a connection of its own: `auth` on open, `bye sign_out` on `auth_ok`, then
  *  closes; never `hello`. True once the `bye` is sent; false on any other reply, a close before `auth_ok` or
  *  after `timeoutMs`. Never rejects. */
 export function revokeToken(o: {
@@ -296,7 +296,7 @@ export function revokeToken(o: {
         name = parseMessage(msg).info?.name;
       } catch { /* malformed: give up */ }
       if (name !== "auth_ok" || done) return finish(false);
-      ws.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.bye, encode({ reason: "logout" }), FLAG_CBOR));
+      ws.send(encodeMessage(CHANNEL.control, MESSAGE_TYPE.bye, encode({ reason: "sign_out" }), FLAG_CBOR));
       finish(true);
     };
   });

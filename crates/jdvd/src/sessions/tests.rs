@@ -975,7 +975,7 @@ pub(crate) mod serving {
         matches!(open, crate::tokens::Open::Opened(..))
     }
 
-    /// `bye logout` after `welcome` revokes the token and closes
+    /// `bye sign_out` after `welcome` revokes the token and closes
     /// with no reply; a second connection on the token gets `bye expired`.
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
@@ -986,12 +986,12 @@ pub(crate) mod serving {
         let (tok, (h, mut c)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
         let (h2, mut c2) = start_again(r, Codec::Vp9, tokens.clone(), tok).await;
         crate::log::capture::start();
-        c.send(bye("logout")).await.unwrap();
+        c.send(bye("sign_out")).await.unwrap();
         let next = tokio::time::timeout(Duration::from_secs(5), next_answering(&mut c));
         assert_eq!(next.await.expect("the close"), None, "no reply");
         h.await.unwrap();
         // The revoke's audit line, through lifecycle's one helper.
-        let why = r#"token revoked from=192.0.2.1 why=logout user="alice""#;
+        let why = r#"token revoked from=192.0.2.1 why=sign_out user="alice""#;
         assert_eq!(lt::audit(&tok), [format!("INFO jdv::auth: {why}")]);
         let told = tokio::time::timeout(Duration::from_secs(5), lt::bye_reason(&mut c2)).await;
         assert_eq!(told.expect("a bye"), "expired");
@@ -1001,7 +1001,7 @@ pub(crate) mod serving {
         assert_eq!(fake.calls.load(SeqCst), 0);
     }
 
-    /// `bye logout` while the select waits on the create: the
+    /// `bye sign_out` while the select waits on the create: the
     /// token is revoked at once, and the registry still finishes and registers the create.
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
@@ -1012,7 +1012,7 @@ pub(crate) mod serving {
         let (tok, (h, mut c)) = start_on(r.clone(), Codec::Vp9, tokens.clone()).await;
         c.send(select("owner")).await.unwrap();
         started(&fake).await;
-        c.send(bye("logout")).await.unwrap();
+        c.send(bye("sign_out")).await.unwrap();
         // The blocking create stops the paused clock, so the wait is bounded by hand; the
         // gate opens before any assert, or a failure would wait on the create for ever.
         let closed = tokio::select! {

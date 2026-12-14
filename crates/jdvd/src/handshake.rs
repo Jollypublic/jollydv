@@ -49,16 +49,16 @@ fn refuse_with<C: Client>(ws: &C, code: ErrorCode, detail: Option<&str>, reason:
     ws.close(reason);
 }
 
-/// Whether a known channel-0 message is a `bye` that decodes with reason `logout`.
+/// Whether a known channel-0 message is a `bye` that decodes with reason `sign_out`.
 pub(crate) fn is_logout(channel: u8, message_type: u16, body: &[u8]) -> bool {
     (channel, message_type) == (channel::CONTROL, message_type::BYE)
-        && Bye::decode(body).is_ok_and(|b| b.reason == "logout")
+        && Bye::decode(body).is_ok_and(|b| b.reason == "sign_out")
 }
 
-/// `bye logout` before attach: the token is revoked and the connection closed
+/// `bye sign_out` before attach: the token is revoked and the connection closed
 /// normally, with no reply, as the attach relay does.
 pub(crate) fn log_out<C: Client>(ws: &C, authed: &Authed, peer: IpAddr) {
-    crate::lifecycle::revoke(authed, peer, "logout");
+    crate::lifecycle::revoke(authed, peer, "sign_out");
     ws.close(CloseReason::Normal);
 }
 

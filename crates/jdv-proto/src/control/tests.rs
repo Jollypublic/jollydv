@@ -111,7 +111,7 @@ fn error() -> ErrorMessage {
 
 fn bye() -> Bye {
     Bye {
-        reason: "logout\n".into(),
+        reason: "sign_out\n".into(),
     }
 }
 

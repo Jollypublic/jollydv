@@ -341,7 +341,7 @@ pub struct ErrorMessage {
 }
 impl Control for ErrorMessage {}
 
-/// `bye` (0x000F, both directions). `reason` is one of "superseded", "logout", "idle", "expired",
+/// `bye` (0x000F, both directions). `reason` is one of "superseded", "sign_out", "idle", "expired",
 /// "shutdown", or any other text, so it is a plain string.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bye {

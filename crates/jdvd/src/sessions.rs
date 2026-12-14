@@ -772,7 +772,7 @@ pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Ar
                     // The lifecycle relays from here.
                     Ok(a) => return crate::lifecycle::attach(ws, n, a, &reg.config).await,
                     Err(e) => {
-                        // As for `bye logout`, the token is revoked.
+                        // As for `bye sign_out`, the token is revoked.
                         if e == SelectError::AccountChanged {
                             crate::lifecycle::revoke(&n.authed, n.peer, "account");
                         }

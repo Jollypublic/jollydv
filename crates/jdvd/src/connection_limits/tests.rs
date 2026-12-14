@@ -359,7 +359,7 @@ fn response_without_progress_for_10_s_after_its_first_byte_closes() {
     assert_eq!(t.deadline(), Some(at(t0, 38)));
 }
 
-/// A `/login` attempt queued behind other sources
+/// A `/sign-in` attempt queued behind other sources
 /// writes nothing for over 10 s; the timer must not close it before its first byte.
 #[test]
 fn queued_response_has_no_deadline_before_its_first_byte() {
@@ -395,7 +395,7 @@ fn a_queued_request_is_responding_after_the_previous_response_is_done() {
     t.read(at(t0, 1));
     t.request_done(); // queued behind the unflushed response
     t.response_done(at(t0, 2));
-    assert_eq!(t.deadline(), None); // none before its first byte: a queued `/login`
+    assert_eq!(t.deadline(), None); // none before its first byte: a queued `/sign-in`
     t.wrote(at(t0, 30));
     assert_eq!(t.deadline(), Some(at(t0, 40))); // its writes extend it: a download
     t.response_done(at(t0, 31));

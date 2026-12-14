@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The package tests' protocol client, for spec/protocol.md §3 steps 2 to 4.
 
-Usage: python3 test_client.py <login answer>. With the token from the /login answer it sends `auth`, `hello` and
-`session_select` over /ws on 127.0.0.1:8443, echoing each `clock_sync`, until `layout` says the session is up, and
-exits 0. Otherwise it says on stderr why it gave up. test-lib.sh's `attach` runs it; it is not shipped in the package.
+Usage: python3 test_client.py <sign-in answer>. With the token from the sign-in's answer it sends `auth`, `hello`
+and `session_select` over /ws on 127.0.0.1:8443, echoing each `clock_sync`, until `layout` says the session is up,
+and exits 0. Otherwise it says on stderr why it gave up. test-lib.sh's `attach` runs it; it is not shipped in the
+package.
 """
 import base64, json, os, socket, ssl, struct, sys, time
 

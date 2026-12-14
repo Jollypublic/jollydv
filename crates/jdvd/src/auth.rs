@@ -43,7 +43,7 @@ impl Drop for Authed {
 }
 
 impl Authed {
-    /// `bye logout`: the token stops working at once.
+    /// `bye sign_out`: the token stops working at once.
     pub fn revoke(&self) {
         lock(&self.tokens).revoke_hash(&self.hash);
     }
@@ -95,7 +95,7 @@ impl Revoker {
         Self { tokens, hash }
     }
 
-    /// The token stops working at once, as for `bye logout`.
+    /// The token stops working at once, as for `bye sign_out`.
     pub fn revoke(&self) {
         lock(&self.tokens).revoke_hash(&self.hash);
     }

@@ -1,6 +1,6 @@
 //! Rate limits of spec/protocol.md §3 step 1: no I/O and no clock; the caller passes `now`.
 //!
-//! Every `/login` attempt that isn't refused holds a [`Ticket`] until the caller hands it back
+//! Every `/sign-in` attempt that isn't refused holds a [`Ticket`] until the caller hands it back
 //! through [`SignInRateLimit::finish`], when the attempt completes or its connection drops. Waiting
 //! attempts are therefore bounded by live connections (the 64-connection cap), and attempts
 //! still in flight count towards the per-user threshold.
@@ -88,7 +88,7 @@ impl From<IpAddr> for SourceKey {
     }
 }
 
-/// Held by one live `/login` attempt; give it back with [`SignInRateLimit::finish`].
+/// Held by one live `/sign-in` attempt; give it back with [`SignInRateLimit::finish`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ticket(u64);
 
@@ -396,7 +396,7 @@ impl SignInRateLimit {
             .first_then_count(now)
     }
 
-    /// A `/login` attempt for `user` from `source`. A `trusted` source isn't counted in the
+    /// A `/sign-in` attempt for `user` from `source`. A `trusted` source isn't counted in the
     /// per-source attempts, may hold several delayed attempts, and isn't delayed by the global
     /// rule; the per-user rule applies to it as to any source, and its failures count.
     pub fn check_login(

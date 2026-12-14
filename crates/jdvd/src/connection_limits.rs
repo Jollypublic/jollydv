@@ -165,7 +165,7 @@ enum State {
     /// A later request: 5 s from its first byte.
     Reading(Instant),
     /// Request complete. `deadline`: 10 s after the last write, none before the response's first
-    /// byte (a queued `/login` attempt is bounded by its queue). `next`: the first byte of a
+    /// byte (a queued `/sign-in` attempt is bounded by its queue). `next`: the first byte of a
     /// pipelined request, whose 5 s start when this response is done. `queued`: pipelined
     /// requests already complete, each waiting for the response before it to be flushed.
     Responding {

@@ -119,13 +119,13 @@ sign_in() {
     # On stdin, so the password isn't in curl's arguments.
     code=$(printf '{"user":"%s","password":"%s"}' "$user" "$pw" |
         curl -ksS -o "$log" -w '%{http_code}' -H 'Origin: https://127.0.0.1:8443' \
-            -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/login)
+            -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/sign-in)
     usermod --lock --expiredate 1 "$user" || fail "locking $user failed" || return
-    [ "$code" = "${1:-200}" ] || fail "POST /login returned ${code:-nothing}, not ${1:-200}" || return
+    [ "$code" = "${1:-200}" ] || fail "POST /sign-in returned ${code:-nothing}, not ${1:-200}" || return
     if [ "$code" = 401 ]; then
-        grep -q '"auth_failed"' "$log" || fail "POST /login's 401 isn't auth_failed"
+        grep -q '"auth_failed"' "$log" || fail "POST /sign-in's 401 isn't auth_failed"
     else
-        grep -q '"token"' "$log" || fail "POST /login has no token"
+        grep -q '"token"' "$log" || fail "POST /sign-in has no token"
     fi
 }
 
@@ -143,7 +143,7 @@ check_allow_group() {
     sign_in
 }
 
-# A session is a client's `session_select`, which /login alone doesn't send. As test-install.sh's
+# A session is a client's `session_select`, which a sign-in alone doesn't send. As test-install.sh's
 # check_session makes one: logind first, the account with a home and unlocked until attach is done, then locked,
 # and the session shown by `jdv session list`. The session stays open.
 live_session() {
@@ -157,12 +157,12 @@ live_session() {
     usermod --expiredate '' "$user" || fail "unexpiring $user failed" || return
     code=$(printf '{"user":"%s","password":"%s"}' "$user" "$pw" |
         curl -ksS -o "$log" -w '%{http_code}' -H 'Origin: https://127.0.0.1:8443' \
-            -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/login)
+            -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/sign-in)
     if [ "$code" = 200 ] && grep -q '"token"' "$log"; then
         out=$(attach 2>&1)
         r=$?
     else
-        out="POST /login returned ${code:-nothing}"
+        out="POST /sign-in returned ${code:-nothing}"
         r=1
     fi
     usermod --lock --expiredate 1 "$user" || fail "locking $user failed" || return

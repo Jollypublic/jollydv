@@ -361,7 +361,7 @@ pub struct AgentChannel {
     /// The attached client's ignored acks: when their window opened and how many.
     ignored: (Instant, u32),
     tasks: [JoinHandle<()>; 2],
-    /// Whether the last `attach` ended on the client's `bye logout`.
+    /// Whether the last `attach` ended on the client's `bye sign_out`.
     logout: bool,
     /// The attached client's clipboard offers and rate windows.
     clip: Clipboard,
@@ -405,7 +405,7 @@ pub struct AgentChannel {
 }
 
 impl AgentChannel {
-    /// Whether the last `attach` ended because the client sent `bye logout`.
+    /// Whether the last `attach` ended because the client sent `bye sign_out`.
     pub fn logged_out(&self) -> bool {
         self.logout
     }
@@ -1039,7 +1039,7 @@ impl AgentChannel {
                                     }
                                 }
                                 message_type::BYE
-                                    if Bye::decode(&m.body).is_ok_and(|b| b.reason == "logout") =>
+                                    if Bye::decode(&m.body).is_ok_and(|b| b.reason == "sign_out") =>
                                 {
                                     self.logout = true;
                                     return Ok(());

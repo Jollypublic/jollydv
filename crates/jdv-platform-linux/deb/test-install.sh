@@ -175,12 +175,12 @@ check_page() {
     grep -q '<div id="app">' "$log" || fail 'GET / has no <div id="app">'
 }
 
-# POSTs /login for user $1 with password $2 and prints the status code; the answer is left in $log and its headers
+# POSTs /sign-in for user $1 with password $2 and prints the status code; the answer is left in $log and its headers
 # in $log.h. The password goes on stdin, so it isn't in curl's arguments.
 login_as() {
     printf '{"user":"%s","password":"%s"}' "$1" "$2" |
         curl -ksS -o "$log" -D "$log.h" -w '%{http_code}' -H 'Origin: https://127.0.0.1:8443' \
-            -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/login
+            -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/sign-in
 }
 
 # Makes account $1 if it is missing (with a home if $2 is -m), gives it a new password and unexpires it; the password
@@ -195,15 +195,15 @@ account() {
 }
 
 # Signs in as $user, made on first use and put in jdv-users, the group jdvd lets in by default, with a new password,
-# and leaves /login's answer, with its token, in $log. The account stays usable until lock_user.
+# and leaves /sign-in's answer, with its token, in $log. The account stays usable until lock_user.
 sign_in() {
     local pw code
     # With a home, as a desktop session needs one (check 9).
     account "$user" -m || return
     usermod -aG jdv-users "$user" || fail "adding $user to jdv-users failed" || return
     code=$(login_as "$user" "$pw")
-    [ "$code" = 200 ] || fail "POST /login returned ${code:-nothing}" || return
-    grep -q '"token"' "$log" || fail "POST /login has no token"
+    [ "$code" = 200 ] || fail "POST /sign-in returned ${code:-nothing}" || return
+    grep -q '"token"' "$log" || fail "POST /sign-in has no token"
 }
 
 # Locks and expires $1 (default $user). An earlier failure's reason is kept.
@@ -223,7 +223,7 @@ sign_ins() {
     for _ in $(seq "$1"); do
         printf '{"user":"%s","password":"%s"}' "$user" "$2" |
             curl -ksS -o /dev/null -w '%{http_code}\n' -H 'Origin: https://127.0.0.1:8443' \
-                -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/login 2>/dev/null || :
+                -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/sign-in 2>/dev/null || :
     done
 }
 

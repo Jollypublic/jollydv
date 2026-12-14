@@ -1092,7 +1092,7 @@ fn transports(method: &Method, wt: Option<&watch::Receiver<Vec<[u8; 32]>>>) -> R
     r
 }
 
-/// A `/login` body, which holds the token: zeroized when hyper drops its last `Bytes` handle, once
+/// A `/sign-in` body, which holds the token: zeroized when hyper drops its last `Bytes` handle, once
 /// the body is written or copied into hyper's write buffer (#1146). Only jdvd's copy is reached:
 /// hyper's write buffer and rustls's plaintext and record buffers are theirs, and stay out of reach.
 struct Wiped<T: AsRef<[u8]> + AsMut<[u8]>>(T);
@@ -1119,9 +1119,9 @@ async fn route<P: Platform>(
 ) -> Result<Response<BoxBody<Bytes, Infallible>>, Infallible> {
     let get = req.method() == Method::GET;
     let path = req.uri().path().to_owned();
-    // Only `/login`'s body is read here; hyper drains any other after the service returns, so the
+    // Only `/sign-in`'s body is read here; hyper drains any other after the service returns, so the
     // next request can reach this point before this response is flushed (see `request_done`).
-    if path != "/login" {
+    if path != "/sign-in" {
         clock.with(Timers::request_done);
     }
     let mut r = match path.as_str() {
@@ -1143,7 +1143,7 @@ async fn route<P: Platform>(
         ),
         "/licenses" if get => reply(S::OK, "text/plain; charset=utf-8", sh.licenses.clone()),
         "/transports" => transports(req.method(), sh.transports.as_ref()),
-        "/login" => router(&sh, &clock, req, ip).await,
+        "/sign-in" => router(&sh, &clock, req, ip).await,
         // The app page and the assets, from memory: GET and HEAD, else 405.
         _ => {
             let target = req.uri().path_and_query().map_or("", |p| p.as_str());
@@ -1169,7 +1169,7 @@ async fn route<P: Platform>(
     let len = r.body().len();
     r.headers_mut().entry(CONTENT_LENGTH).or_insert(len.into());
     let done = Done(clock);
-    let wipe = path == "/login";
+    let wipe = path == "/sign-in";
     Ok(r.map(|b| {
         let b = if wipe {
             Bytes::from_owner(Wiped(b))

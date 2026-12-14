@@ -189,7 +189,7 @@ async fn logout_revokes_the_token_and_the_session_keeps_running() {
     c.send(select("owner")).await.unwrap();
     let mut a = agent(&fake).await;
     assert_eq!(started(&mut a).await.epoch, 1);
-    c.send(bye("logout")).await.unwrap();
+    c.send(bye("sign_out")).await.unwrap();
     assert_eq!(
         read(&mut a).await,
         (local_channel::message_type::PAUSE, vec![])
@@ -197,7 +197,7 @@ async fn logout_revokes_the_token_and_the_session_keeps_running() {
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
     // The audit lines: the attach's, then the revoke's.
-    let why = r#"token revoked from=192.0.2.1 why=logout user="alice""#;
+    let why = r#"token revoked from=192.0.2.1 why=sign_out user="alice""#;
     assert_eq!(
         audit(&tok),
         [ATTACH.to_owned(), format!("INFO jdv::auth: {why}")]
@@ -537,7 +537,7 @@ async fn close_of_an_attached_session_says_bye_ended_revokes_then_shutdown_and_k
     assert_eq!(bye_reason(&mut c).await, "ended");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
-    assert!(!valid(&tokens, &tok), "revoked as for bye logout");
+    assert!(!valid(&tokens, &tok), "revoked as for bye sign_out");
     assert_eq!(
         read(&mut a).await,
         (local_channel::message_type::PAUSE, vec![])
@@ -626,7 +626,7 @@ async fn a_final_end_while_attached_says_bye_ended_revokes_then_shutdown_and_kil
     assert_eq!(bye_reason(&mut c).await, "ended");
     assert!(next_answering(&mut c).await.is_none(), "then the close");
     h.await.unwrap();
-    assert!(!valid(&tokens, &tok), "revoked as for bye logout");
+    assert!(!valid(&tokens, &tok), "revoked as for bye sign_out");
     // The revoke's audit line.
     let why = r#"token revoked from=192.0.2.1 why=ended user="alice""#;
     assert_eq!(
@@ -765,7 +765,7 @@ async fn select_dead(c: &mut Client, h: tokio::task::JoinHandle<()>) {
     h.await.unwrap();
 }
 
-/// After `bye logout` revoked the token, a
+/// After `bye sign_out` revoked the token, a
 /// connection that authenticated with it earlier selects the running session and types.
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
@@ -779,7 +779,7 @@ async fn a_parked_connection_selects_nothing_after_logout() {
         ca.send(select("owner")).await.unwrap();
         let mut a = agent(&fake).await;
         assert_eq!(started(&mut a).await.epoch, 1);
-        ca.send(bye("logout")).await.unwrap();
+        ca.send(bye("sign_out")).await.unwrap();
         assert_eq!(
             read(&mut a).await,
             (local_channel::message_type::PAUSE, vec![])

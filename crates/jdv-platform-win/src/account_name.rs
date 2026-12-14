@@ -1,6 +1,6 @@
 //! Account names and the failure table.
 //!
-//! No OS call. [`parse`] splits the name typed at `/login` into what `LogonUserW` is given, whether the account is
+//! No OS call. [`parse`] splits the name typed at `/sign-in` into what `LogonUserW` is given, whether the account is
 //! local, and the failure budget's key. [`outcome`] maps a `LogonUserW` failure code to the one answer every failure
 //! gets.
 

@@ -115,7 +115,7 @@ print(" ".join(s for s in socks if not loopback(s)) if socks else "nothing")
     [ -z "$got" ] || fail "8443 listens on $got, not on loopback only"
 }
 
-# test_client.py, with the /login answer and its token in $log: the session is up once it exits 0; otherwise it
+# test_client.py, with the /sign-in answer and its token in $log: the session is up once it exits 0; otherwise it
 # says on stderr why it gave up.
 attach() {
     python3 "$test_lib_dir/test_client.py" "$log"

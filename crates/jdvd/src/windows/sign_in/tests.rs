@@ -650,7 +650,7 @@ async fn served(
     (code, live, lines, policy.calls())
 }
 
-/// `served`, which must revoke the token as `bye logout` does and answer `error auth_failed`: the lookups
+/// `served`, which must revoke the token as `bye sign_out` does and answer `error auth_failed`: the lookups
 /// made.
 async fn revoked(policy: FakePolicy, win: Option<WinAccount>) -> Calls {
     let (code, live, lines, calls) = served(policy, win).await;

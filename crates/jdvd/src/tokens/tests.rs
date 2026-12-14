@@ -268,7 +268,7 @@ fn revoked_tokens_connections_still_count() {
     for _ in 0..MAX_OPEN_PER_USER {
         assert!(opened(s.open(&tok, t0)));
     }
-    s.revoke(&tok); // `bye logout` on one of them; the other 7 stay open
+    s.revoke(&tok); // `bye sign_out` on one of them; the other 7 stay open
     let again = s.issue("u", 1000, t0).unwrap();
     assert_eq!(s.open(&tok, t0), Open::Unknown);
     assert_eq!(s.open(&again, t0), Open::Busy);

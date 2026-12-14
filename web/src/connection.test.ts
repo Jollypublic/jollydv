@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { decode, encode, type Value } from "./cbor.ts";
 import { FLAG_CBOR, HEADER_LEN, decodeHeader, encodeMessage, type Codec } from "./proto.ts";
-import { Connection, RELOADED_KEY, TOKEN_KEY, codecList, exposeHook, login, revokeToken, savedToken } from "./connection.ts";
+import { Connection, RELOADED_KEY, TOKEN_KEY, codecList, exposeHook, revokeToken, signIn, savedToken } from "./connection.ts";
 import type { TransportKind, Transport } from "./transport.ts";
 
 const TOKEN = Buffer.alloc(32, 7).toString("base64url");
@@ -187,8 +187,8 @@ test("error auth_failed drops the token; another error keeps it; both close", ()
   assert.match(b.s.notice, /unsupported \(no common codec\)/);
 });
 
-test("bye logout and expired drop the token; malformed input and a plain close end the session", () => {
-  for (const reason of ["logout", "expired", "ended"]) {
+test("bye sign_out and expired drop the token; malformed input and a plain close end the session", () => {
+  for (const reason of ["sign_out", "expired", "ended"]) {
     const c = connect();
     c.ws.recv(T.bye, { reason });
     assert.deepEqual([c.s.state, c.ws.closed, c.store.has(TOKEN_KEY)], ["closed", true, false]);
@@ -225,7 +225,7 @@ const inState: Record<string, () => ReturnType<typeof setup>> = {
   error: () => { const c = inState.negotiating(); c.ws.recv(T.error, { code: "unsupported" }); return c; },
 };
 
-test("logout sends bye logout on its socket after auth_ok, never before or after the end; the token goes in every state", () => {
+test("logout sends bye sign_out on its socket after auth_ok, never before or after the end; the token goes in every state", () => {
   for (const [state, make] of Object.entries(inState)) {
     const c = make();
     assert.equal(c.s.state, state);
@@ -233,7 +233,7 @@ test("logout sends bye logout on its socket after auth_ok, never before or after
     const authed = ["negotiating", "selecting", "active"].includes(state);
     assert.equal(c.s.logout(), authed, state);
     assert.equal(c.ws.sent.length, sent + (authed ? 1 : 0), state);
-    if (authed) assert.deepEqual([c.ws.last().type, c.ws.last().flags, c.ws.last().body], [T.bye, FLAG_CBOR, { reason: "logout" }]);
+    if (authed) assert.deepEqual([c.ws.last().type, c.ws.last().flags, c.ws.last().body], [T.bye, FLAG_CBOR, { reason: "sign_out" }]);
     assert.deepEqual([c.s.notice, c.ws.closed, c.store.has(TOKEN_KEY)], ["signed out", true, false], state);
   }
 });
@@ -289,7 +289,7 @@ function revoking(t: TestContext) {
 const flush = () => new Promise((r) => setImmediate(r));
 const AUTH = [0, 1, 0, Array(32).fill(7)];
 
-test("revokeToken sends auth on open and bye logout on auth_ok, then closes: true, and no hello", async (t) => {
+test("revokeToken sends auth on open and bye sign_out on auth_ok, then closes: true, and no hello", async (t) => {
   const r = revoking(t);
   assert.equal(r.url(), "wss://desk.example/ws");
   assert.deepEqual(r.sent(), []);
@@ -297,7 +297,7 @@ test("revokeToken sends auth on open and bye logout on auth_ok, then closes: tru
   assert.deepEqual(r.sent(), [AUTH]);
   assert.equal(await r.result(), undefined);
   r.ws.recv(T.auth_ok, { user: "u", role: "owner", expires_in_ms: 1 });
-  assert.deepEqual(r.sent(), [AUTH, [0, T.bye, FLAG_CBOR, { reason: "logout" }]]);
+  assert.deepEqual(r.sent(), [AUTH, [0, T.bye, FLAG_CBOR, { reason: "sign_out" }]]);
   assert.deepEqual([r.ws.closed, await r.result()], [true, true]);
 });
 
@@ -446,13 +446,13 @@ test("?codec= restricts the probe's list and keeps its order", () => {
   assert.deepEqual(ws.last().body.codecs, ["h264"]);
 });
 
-test("login posts JSON to /login and returns the token; a failure throws", async () => {
+test("signIn posts JSON to /sign-in and returns the token; a failure throws", async () => {
   let seen: any;
   const ok = (async (u: string, init: any) => ((seen = [u, init]), { ok: true, json: async () => ({ token: "tok" }) })) as any;
-  assert.equal(await login("u", "p", ok), "tok");
-  assert.equal(seen[0], "/login");
+  assert.equal(await signIn("u", "p", ok), "tok");
+  assert.equal(seen[0], "/sign-in");
   assert.equal(seen[1].method, "POST");
   assert.deepEqual(JSON.parse(seen[1].body), { user: "u", password: "p" });
-  await assert.rejects(login("u", "p", (async () => ({ ok: false, status: 401 })) as any), /sign-in failed/);
-  await assert.rejects(login("u", "p", (async () => ({ ok: false, status: 429 })) as any), /too many/);
+  await assert.rejects(signIn("u", "p", (async () => ({ ok: false, status: 401 })) as any), /sign-in failed/);
+  await assert.rejects(signIn("u", "p", (async () => ({ ok: false, status: 429 })) as any), /too many/);
 });

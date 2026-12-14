@@ -211,7 +211,7 @@ async fn a_supersede_keeps_the_agent() {
     // The superseded attach ends after the newer one came, whatever its connection saw: no leave.
     drop(old);
     assert!(within(&mut a, 2 * GRACE).await.is_empty());
-    // The newer one's `bye logout` is a leave at once.
+    // The newer one's `bye sign_out` is a leave at once.
     new.why = Event::ByeLogout;
     drop(new);
     assert_eq!(within(&mut a, 1).await, [PAUSE, SHUTDOWN]);
@@ -419,7 +419,7 @@ async fn bye_logout_while_no_agent_runs_signs_out() {
     drop(a);
     tokio::time::sleep(Duration::from_secs(1)).await;
     let bye = Bye {
-        reason: "logout".into(),
+        reason: "sign_out".into(),
     };
     c.send(serving::msg(message_type::BYE, FLAG_CBOR, &bye.encode()))
         .await

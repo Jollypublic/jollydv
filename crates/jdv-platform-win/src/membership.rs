@@ -99,7 +99,7 @@ pub enum Lookup {
 pub enum Recheck {
     /// The attach proceeds.
     Ok,
-    /// The token is revoked as for `bye logout` and the attach gets `error auth_failed`.
+    /// The token is revoked as for `bye sign_out` and the attach gets `error auth_failed`.
     Revoke,
     /// Not a local account: no re-check, the attach proceeds.
     Skip,
