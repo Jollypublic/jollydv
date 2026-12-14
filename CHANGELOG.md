@@ -3,7 +3,7 @@
 All notable changes to JollyDV are listed here. To install it, see
 [docs/INSTALL.md](docs/INSTALL.md). To use it, see [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
-## v0.2.1 (unreleased)
+## v0.3.0 (unreleased)
 
 - Names in the Rust crates, the web client and the tests now follow the rules and the glossary of
   [docs/NAMING.md](docs/NAMING.md): one term for each concept, in every layer. The internal renames change no
