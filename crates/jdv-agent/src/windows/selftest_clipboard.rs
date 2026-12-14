@@ -20,7 +20,7 @@ use jdv_platform_win::desktop::Desktop;
 use jdv_platform_win::lock_plan::LockState;
 use jdv_platform_win::selftest::Line;
 use jdv_platform_win::session_state::SessionState;
-use jdv_proto::control::{Bstr, ClipData, ClipOffer, Control};
+use jdv_proto::control::{Bstr, ClipboardData, ClipboardOffer, Control};
 use jdv_proto::local_channel::LocalDirection;
 use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER};
 use jdv_proto::testing::local_type;
@@ -118,7 +118,7 @@ where
     let (to_bridge, from_bridge, pasted) = spawn_with(WinClip::new(board, ask));
     let (id, size) = (1, PASTE.len() as u64);
     let mime = vec![TEXT.into()];
-    let data = ClipData {
+    let data = ClipboardData {
         id,
         offset: 0,
         last: true,
@@ -126,7 +126,7 @@ where
         paste: Some(true),
     };
     let sent = [
-        msg(CLIPBOARD_OFFER, ClipOffer { id, mime, size }.encode()),
+        msg(CLIPBOARD_OFFER, ClipboardOffer { id, mime, size }.encode()),
         msg(CLIPBOARD_DATA, data.encode()),
     ];
     let sent = sent.into_iter().try_for_each(|m| to_bridge.send(m)).is_ok();

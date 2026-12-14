@@ -4,8 +4,8 @@
 //! (`MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`): 0 to 65,535 on each axis, the
 //! top-left pixel at 0 and the bottom-right one at 65,535. Microsoft documents only those
 //! two end points, so the rounding between them is gated on PA-45, which runs the probe's
-//! formula on a real host. The formula is restated here, not imported: this crate does
-//! not depend on jdv-platform-win, and the shared vectors in the tests pin the two equal.
+//! formula on a real host. The probe's `to_absolute` maps each axis with [`absolute_axis`]
+//! too, and the shared vectors in the tests pin the two equal.
 
 use jdv_proto::input::WheelMode;
 
@@ -23,20 +23,20 @@ pub struct VirtualScreen {
 /// Maps a point in physical pixels to `SendInput`'s absolute coordinates over the virtual
 /// desktop: clamped to the screen, offset by its origin and normalised to 0..=65,535.
 ///
-/// Must stay equal to `jdv_platform_win::probe::to_absolute` (and its `to_absolute_axis`),
-/// the formula PA-45 validates; `the_probes_vectors_hold` copies that function's test.
+/// Must stay equal to `jdv_platform_win::probe::to_absolute`, the formula PA-45 validates;
+/// `the_probes_vectors_hold` copies that function's test.
 // gate: PA-45
 pub fn absolute(x: i32, y: i32, screen: VirtualScreen) -> (i32, i32) {
     (
-        axis(x, screen.left, screen.width),
-        axis(y, screen.top, screen.height),
+        absolute_axis(x, screen.left, screen.width),
+        absolute_axis(y, screen.top, screen.height),
     )
 }
 
-/// One axis of [`absolute`]: `at` on the `len` pixels from `start`, as 0 to 65,535; 0
-/// when `len` is below 2. `(offset * 65535 + last / 2) / last`, as the probe has it.
+/// One axis of [`absolute`] and of the probe's `to_absolute`: `at` on the `len` pixels from
+/// `start`, as 0 to 65,535; 0 when `len` is below 2. `(offset * 65535 + last / 2) / last`.
 // gate: PA-45
-fn axis(at: i32, start: i32, len: i32) -> i32 {
+pub fn absolute_axis(at: i32, start: i32, len: i32) -> i32 {
     let last = i64::from(len) - 1;
     if last < 1 {
         return 0;

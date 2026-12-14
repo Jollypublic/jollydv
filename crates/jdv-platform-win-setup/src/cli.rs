@@ -71,7 +71,7 @@ fn read(sys: &mut dyn System, path: &str, pf: &str, pd: &str) -> Result<Manifest
 }
 
 /// A `y` or `yes` in any case; anything else, the end of input or a read error is No.
-fn answer(sys: &mut dyn System) -> bool {
+fn answered_yes(sys: &mut dyn System) -> bool {
     let line = sys.read_line().ok().flatten().unwrap_or_default();
     matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
@@ -98,7 +98,7 @@ fn consent(sys: &mut dyn System, steps: &[Step], yes: bool) -> Result<(), String
         return Err("no console to ask on and no --yes (install.ps1 -Yes): nothing changed".into());
     }
     sys.print("Proceed? [y/N]");
-    match answer(sys) {
+    match answered_yes(sys) {
         true => Ok(()),
         false => Err("not confirmed: nothing changed".into()),
     }
@@ -147,7 +147,7 @@ fn dispatch(command: Command, sys: &mut dyn System) -> Result<i32, String> {
             if asked {
                 QUESTION.iter().for_each(|l| sys.print(l));
             }
-            opts.openh264 = openh264.or(recorded).unwrap_or_else(|| asked && answer(sys));
+            opts.openh264 = openh264.or(recorded).unwrap_or_else(|| asked && answered_yes(sys));
             if !asked && opts.openh264 != recorded.unwrap_or(false) {
                 sys.print(CISCO_NOTICE);
             }
@@ -162,7 +162,7 @@ fn dispatch(command: Command, sys: &mut dyn System) -> Result<i32, String> {
                     Some(None) => {
                         vdd::QUESTION.iter().for_each(|l| sys.print(l));
                         // On a yes the catalog is checked, before the change list.
-                        if answer(sys) { opts.vdd_trust = Some(true); vdd_facts(sys, &mut obs, &opts.source, true); }
+                        if answered_yes(sys) { opts.vdd_trust = Some(true); vdd_facts(sys, &mut obs, &opts.source, true); }
                     }
                 }
             }
@@ -299,16 +299,16 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, UsageEr
                 virtual_display,
                 remote_address: f.value("--remote-address"),
                 jdvd_args: f.value("--jdvd-args"),
-                self_signed_ok: f.switch("--self-signed-ok"),
-                yes: f.switch("--yes"),
+                self_signed_ok: f.has_switch("--self-signed-ok"),
+                yes: f.has_switch("--yes"),
             })
         }
         "uninstall" => {
             let mut f = Flags::parse(it, &["--manifest"], &["--purge", "--yes"])?;
             Ok(Command::Uninstall {
                 manifest: f.required("--manifest")?,
-                purge: f.switch("--purge"),
-                yes: f.switch("--yes"),
+                purge: f.has_switch("--purge"),
+                yes: f.has_switch("--yes"),
             })
         }
         "stage-uninstall" => Flags::parse(it, &[], &[]).map(|_| Command::StageUninstall),
@@ -374,7 +374,7 @@ impl Flags {
             .ok_or_else(|| UsageError(format!("{name} is required")))
     }
 
-    fn switch(&self, name: &str) -> bool {
+    fn has_switch(&self, name: &str) -> bool {
         self.switches.contains(&name)
     }
 }

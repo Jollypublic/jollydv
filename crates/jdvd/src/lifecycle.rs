@@ -137,7 +137,7 @@ async fn attach_one<C: Client>(
                     let _ = n.authed.liveness.answered(message_type::CLOCK_SYNC, &m.body);
                 }
                 Ok(Some(m)) if is_logout(m.header.channel, m.header.message_type, &m.body) => {
-                    left(&mut a.leaving, Event::ByeLogout);
+                    left(&mut a.leaving, Event::ByeSignOut);
                     return log_out(&ws, &n.authed, n.peer);
                 }
                 Ok(Some(_)) => {}
@@ -211,7 +211,7 @@ async fn attach_one<C: Client>(
     let why = match gone {
         _ if lapsed => Event::TokenExpired,
         Some(Ok(Gone::Superseded)) => Event::Superseded,
-        _ if ch.signed_out() => Event::ByeLogout,
+        _ if ch.signed_out() => Event::ByeSignOut,
         _ => Event::Dropped,
     };
     left(&mut a.leaving, why);

@@ -10,7 +10,7 @@
 // If a check contradicts a reason given here, the decision is reopened before anything rests on it.
 // (ADR-004 Amendment 2)
 
-use crate::clipboard_text::offer;
+use crate::clipboard_text::is_offered;
 use crate::lock_plan::LockState;
 use crate::sas_plan::Kind;
 
@@ -70,7 +70,7 @@ impl Gate {
         } else {
             ""
         };
-        if offer(owner_is_self, desktop) && at.crosses() {
+        if is_offered(owner_is_self, desktop) && at.crosses() {
             Update::Offer
         } else {
             Update::Drop

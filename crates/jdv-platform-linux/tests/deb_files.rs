@@ -337,8 +337,8 @@ fn pam_stack_is_the_login_stack() {
     let header = text.lines().next().unwrap();
     assert!(header.starts_with('#'), "{header}");
     assert!(
-        header.contains("/etc/pam.d/jdv") && header.contains("login session"),
-        "the header names the installed path and the login session"
+        header.contains("/etc/pam.d/jdv") && header.contains("logind session"),
+        "the header names the installed path and the logind session"
     );
 }
 

@@ -725,7 +725,8 @@ fn modes(output: &Output) -> String {
 
 /// `dxgi.<a>.<o>.acquire.<n>`: one recorded frame's values, and whether it is the one copied.
 fn acquire(frame: &Frame, copied: bool) -> String {
-    let (accumulated, present, update) = (frame.accumulated, frame.present, yes(frame.update()));
+    let (accumulated, present, update) =
+        (frame.accumulated, frame.present, yes(frame.updates_image()));
     let copied = if copied { " copied" } else { "" };
     format!("accumulated={accumulated} present={present} update={update}{copied}")
 }

@@ -2,7 +2,7 @@
 //!
 //! No OS call. [`to_clipboard`] and [`from_clipboard`] convert between the stream's UTF-8 with LF and
 //! `CF_UNICODETEXT`'s NUL-terminated UTF-16 with CR-LF; [`Retry`] spaces the opens of a clipboard another window
-//! holds; [`offer`] says whether a change may cross.
+//! holds; [`is_offered`] says whether a change may cross.
 
 use std::error::Error;
 use std::fmt;
@@ -124,7 +124,7 @@ impl Retry {
 /// Whether a clipboard change is offered to the client: never the agent's own write, and nothing while
 /// the input desktop is not `Default`.
 // gate: PA-47, PA-50, PA-98
-pub fn offer(owner_is_self: bool, input_desktop: &str) -> bool {
+pub fn is_offered(owner_is_self: bool, input_desktop: &str) -> bool {
     !owner_is_self && input_desktop == DEFAULT
 }
 
@@ -235,15 +235,15 @@ mod tests {
 
     #[test]
     fn the_agents_own_write_is_not_offered() {
-        assert!(!offer(true, "Default"));
-        assert!(offer(false, "Default"));
+        assert!(!is_offered(true, "Default"));
+        assert!(is_offered(false, "Default"));
     }
 
     #[test]
     fn nothing_is_offered_on_winlogon() {
         for desktop in ["Winlogon", "Screen-saver", "default", ""] {
-            assert!(!offer(false, desktop), "{desktop}");
-            assert!(!offer(true, desktop), "{desktop}");
+            assert!(!is_offered(false, desktop), "{desktop}");
+            assert!(!is_offered(true, desktop), "{desktop}");
         }
     }
 }

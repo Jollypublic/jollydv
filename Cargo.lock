@@ -899,6 +899,7 @@ name = "jdv-platform-win"
 version = "0.2.0"
 dependencies = [
  "jdv-clock",
+ "jdv-input",
  "jdv-proto",
  "proptest",
  "windows",

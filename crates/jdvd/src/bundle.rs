@@ -67,7 +67,8 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-fn err(path: &Path, reason: impl Into<String>) -> LoadError {
+/// A refusal of `path`, for `reason`.
+pub(crate) fn err(path: &Path, reason: impl Into<String>) -> LoadError {
     LoadError {
         path: path.to_path_buf(),
         reason: reason.into(),

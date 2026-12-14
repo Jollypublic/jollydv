@@ -681,8 +681,5 @@ impl Control for ClipboardData {
     }
 }
 
-// The Windows clipboard files still use the old names.
-pub use self::{ClipboardData as ClipData, ClipboardOffer as ClipOffer};
-
 #[cfg(test)]
 mod tests;

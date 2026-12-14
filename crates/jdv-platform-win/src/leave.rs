@@ -17,7 +17,7 @@ pub enum Event {
     /// The attached connection ended without a `bye`.
     Dropped,
     /// The attached client sent `bye sign_out`.
-    ByeLogout,
+    ByeSignOut,
     /// The attached connection's token expired.
     TokenExpired,
     /// A newer connection superseded the attached one.
@@ -79,7 +79,7 @@ impl Leave {
                 self.state = State::Grace(now.saturating_add(GRACE))
             }
             // `bye sign_out` or an expiry during a grace (tolerated: nothing is attached) ends it at once.
-            (State::Attached | State::Grace(_), Event::ByeLogout | Event::TokenExpired) => {
+            (State::Attached | State::Grace(_), Event::ByeSignOut | Event::TokenExpired) => {
                 self.state = State::Idle;
                 left = Some(Left);
             }
@@ -124,9 +124,9 @@ mod tests {
     }
 
     #[test]
-    fn bye_logout_leaves_at_once() {
+    fn bye_sign_out_leaves_at_once() {
         let mut leave = attached(0);
-        assert_eq!(leave.on(Event::ByeLogout, S), Some(Left));
+        assert_eq!(leave.on(Event::ByeSignOut, S), Some(Left));
         assert_eq!(leave.deadline(), None);
         assert_eq!(leave.on(Event::Tick, 100 * S), None);
     }

@@ -25,7 +25,6 @@ pub mod media;
 pub mod message_type;
 pub mod rate_window;
 pub mod registry;
-pub mod relay_verdict;
 pub mod sign_in_body;
 pub mod stream;
 pub mod testing;

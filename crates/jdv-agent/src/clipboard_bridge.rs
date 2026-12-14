@@ -154,7 +154,7 @@ impl Clip {
     }
 
     /// Hands messages to `tx` until it is full; false once agent_loop.rs has gone.
-    pub(crate) fn feed(&mut self, tx: &SyncSender<Out>) -> bool {
+    pub(crate) fn feeds_loop(&mut self, tx: &SyncSender<Out>) -> bool {
         while let Some(m) = self.next_out() {
             match tx.try_send(m) {
                 Ok(()) => {}
@@ -232,7 +232,7 @@ fn run(
         if let Some(text) = reader.next(POLL)? {
             clip.copy(text);
         }
-        if !clip.feed(outbox) {
+        if !clip.feeds_loop(outbox) {
             return Ok(());
         }
     }
