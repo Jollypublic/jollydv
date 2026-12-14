@@ -97,6 +97,8 @@ jobs:
       # Reviewed PR stacks: a PR whose body has `Stack: #A #B` (its lower layers, lowest first), from any branch of
       # this repository, passes when each layer's own diff and the top's are at most 400 and each layer merges cleanly
       # onto the base (.github/scripts/stack-size.sh, which reads the PR through the API: `pull-requests: read`).
+      # A promotion, this repository's develop into main (by the API's base and head, not the PR's text), is not
+      # sized: each change on develop was sized in its own PR.
       # `counted` is the rule above over any git diff range; the script's test (`stack-size.sh test`, below) reads it
       # from this step, between `counted() {` and its `}`.
       - name: diff size (at most 400 lines)
