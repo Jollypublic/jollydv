@@ -1,7 +1,7 @@
 //! The no-sign-in mode's relay: spawns `jdv-agent` on one end of a socketpair (its stdin and
 //! stdout, so no `unsafe`) with spec/local-channel.md §1's argv, drives its startup over the
 //! `AgentChannel` (`ready`, `layout_report`, then `start` epoch 1 and `started`), relays
-//! `video_frame` to the client and each client `frame_ack` back as the local `ack` (§3), and
+//! `video_frame` to the client and each client `frame_ack` back as the local `relayed_frame_ack` (§3), and
 //! tells the agent when the client's video slot is full. The one epoch never ends (no `pause`).
 //! No-sign-in mode only.
 
@@ -446,14 +446,14 @@ mod tests {
             (channel::CONTROL, local::BACKPRESSURE, 1)
         );
 
-        // an ack goes back to the agent as the local `ack`, then `Drained` since we were full
+        // an ack goes back to the agent as the local `relayed_frame_ack`, then `Drained` since we were full
         client_tx.send(ack_incoming(1)).unwrap();
         let mut ack = vec![0u8; HEADER_LEN + Ack::LEN];
         agent_far_r.read_exact(&mut ack).await.unwrap();
         let t = validate_message(LocalDirection::JdvdToAgent, &ack).unwrap();
         let a = Ack::decode(&ack[HEADER_LEN..]).unwrap();
         let fields = (t.name, a.frame_seq, a.client_decoded_us, a.jdvd_recv_us);
-        assert_eq!(fields, ("ack", 1, 9, 5));
+        assert_eq!(fields, ("relayed_frame_ack", 1, 9, 5));
         agent_far_r.read_exact(&mut got).await.unwrap();
         assert_eq!(got[HEADER_LEN], 0);
 

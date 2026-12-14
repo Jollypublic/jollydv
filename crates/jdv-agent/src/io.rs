@@ -172,8 +172,8 @@ mod tests {
         ("backpressure", "00 00 7f 00 01 00 00 00 01"),
         ("pause", "00 02 7f 00 00 00 00 00"),
         ("shutdown", "00 03 7f 00 00 00 00 00"),
-        ("keyframe_request", "00 04 7f 00 02 00 00 00 02 00"),
-        ("ack", ACK),
+        ("local_keyframe_request", "00 04 7f 00 02 00 00 00 02 00"),
+        ("relayed_frame_ack", ACK),
         ("tile_dropped", TILE_DROPPED),
         ("start", START),
     ];
@@ -261,7 +261,7 @@ mod tests {
         let mut b = hex(ACK);
         b.extend([1, 2, 3]); // partial header
         let (rx, h) = spawn_reader(Cursor::new(b));
-        assert_eq!(rx.recv().unwrap().ty.name, "ack");
+        assert_eq!(rx.recv().unwrap().ty.name, "relayed_frame_ack");
         assert!(rx.recv().is_err());
         assert!(matches!(h.join().unwrap(), Err(IoError::PartialHeader)));
 

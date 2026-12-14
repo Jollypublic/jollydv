@@ -61,7 +61,7 @@ pub const TYPES: &[TypeInfo] = &[
     t(0x0005, "session_select", 0, C2S, true),
     t(0x0006, "layout", 0, S2C, true),
     t(0x0007, "resize", 0, C2S, true),
-    t(0x0008, "clock", 0, Both, true),
+    t(0x0008, "clock_sync", 0, Both, true),
     t(0x0009, "stats", 0, Both, true),
     t(0x000B, "cursor", 0, S2C, true),
     t(0x000C, "console_state", 0, S2C, true),

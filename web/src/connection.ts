@@ -114,7 +114,7 @@ export class Connection {
   private wire: Transport;
   private o: Options;
   private now: () => number;
-  /** When the last message of any type arrived (µs on `now`'s clock); jdvd sends `clock` once a second. */
+  /** When the last message of any type arrived (µs on `now`'s clock); jdvd sends `clock_sync` once a second. */
   private lastMsg = 0;
 
   constructor(o: Options) {
@@ -237,7 +237,7 @@ export class Connection {
       case "stats":
         this.stats = m;
         break;
-      case "clock":
+      case "clock_sync":
         // Echo seq and t1_us, adding receipt and send times (protocol §4.2).
         this.send(MESSAGE_TYPE.clock_sync, { seq: m.seq, t1_us: m.t1_us, t2_us: t2, t3_us: now() });
         break;

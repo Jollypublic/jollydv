@@ -44,11 +44,11 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// What [`Liveness::answered`] made of an incoming message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
-    /// A `clock` echoing a sent `seq`: the deadline moved.
+    /// A `clock_sync` echoing a sent `seq`: the deadline moved.
     Counted,
-    /// Not a `clock`, or an echo of a `seq` never sent: nothing changed.
+    /// Not a `clock_sync`, or an echo of a `seq` never sent: nothing changed.
     Ignored,
-    /// A `clock` body that fails the strict CBOR profile or schema: send `error` `bad_message`.
+    /// A `clock_sync` body that fails the strict CBOR profile or schema: send `error` `bad_message`.
     Malformed,
 }
 
@@ -84,7 +84,7 @@ impl From<Instant> for Origin {
     }
 }
 
-/// Periodic `clock` probes and the 10 s answer deadline for one connection.
+/// Periodic `clock_sync` probes and the 10 s answer deadline for one connection.
 pub struct Liveness {
     origin: Origin,
     ticker: Interval,
@@ -104,7 +104,7 @@ impl Liveness {
         l
     }
 
-    /// `(rtt_us, offset_us)` from the latest answered `clock`, for `stats`.
+    /// `(rtt_us, offset_us)` from the latest answered `clock_sync`, for `stats`.
     pub fn estimate(&self) -> Option<(u64, i64)> {
         self.estimate
     }
@@ -124,7 +124,7 @@ impl Liveness {
         }
     }
 
-    /// The `seq` of the next `clock` to send, or `None` once 10 s passed without an answer. The
+    /// The `seq` of the next `clock_sync` to send, or `None` once 10 s passed without an answer. The
     /// caller sends [`Self::clock`] of it through `send_stamped`. Cancel-safe.
     pub async fn next(&mut self) -> Option<u64> {
         tokio::select! {
@@ -137,7 +137,7 @@ impl Liveness {
         }
     }
 
-    /// The framed `clock` `seq`, made when the writer takes it: `t1_us` is read from the origin
+    /// The framed `clock_sync` `seq`, made when the writer takes it: `t1_us` is read from the origin
     /// then, when the message is written rather than queued (protocol §4.2).
     pub fn clock(&self, seq: u64) -> Make {
         let origin = self.origin;
@@ -154,7 +154,7 @@ impl Liveness {
         })
     }
 
-    /// Feed a received control message. Only a decodable `clock` echoing an already sent `seq`
+    /// Feed a received control message. Only a decodable `clock_sync` echoing an already sent `seq`
     /// counts as an answer.
     pub fn answered(&mut self, message_type: u16, body: &[u8]) -> Answer {
         if message_type != message_type::CLOCK_SYNC {
@@ -181,7 +181,7 @@ impl Liveness {
 }
 
 /// When a Windows host sends the agent `client_alive` (spec/local-channel.md §1.2): one for each
-/// counted `clock` echo of the attached client, at most one a second, and none while no agent runs.
+/// counted `clock_sync` echo of the attached client, at most one a second, and none while no agent runs.
 #[derive(Debug, Default)]
 pub struct AlivePacer {
     last: Option<Instant>,
@@ -213,7 +213,7 @@ mod tests {
         ClockSync::decode(&frame[HEADER_LEN..]).unwrap()
     }
 
-    /// The next `clock`, made as soon as it is due.
+    /// The next `clock_sync`, made as soon as it is due.
     async fn made_at_once(l: &mut Liveness) -> ClockSync {
         let seq = l.next().await.unwrap();
         parse(&l.clock(seq)())
@@ -241,7 +241,7 @@ mod tests {
         }
     }
 
-    /// A `clock` the writer takes late carries the time it is written, not the time it was due.
+    /// A `clock_sync` the writer takes late carries the time it is written, not the time it was due.
     #[tokio::test(start_paused = true)]
     async fn t1_is_stamped_when_the_clock_is_written() {
         use futures_util::StreamExt;

@@ -578,7 +578,7 @@ pub(crate) mod serving {
         Header::decode(b).unwrap().message_type
     }
 
-    /// Answers a `clock` frame.
+    /// Answers a `clock_sync` frame.
     async fn answer(c: &mut Client, b: &[u8]) {
         let mut ck = ClockSync::decode(&b[HEADER_LEN..]).unwrap();
         (ck.t2_us, ck.t3_us) = (Some(1), Some(2));
@@ -587,7 +587,7 @@ pub(crate) mod serving {
             .await;
     }
 
-    /// Next message but `clock` and an attach's `layout` as (type, body); `None` at the end.
+    /// Next message but `clock_sync` and an attach's `layout` as (type, body); `None` at the end.
     pub(crate) async fn next_answering(c: &mut Client) -> Option<(u16, Vec<u8>)> {
         loop {
             match c.next().await? {
@@ -623,7 +623,7 @@ pub(crate) mod serving {
         start_after(reg, codec, tokens, 0).await
     }
 
-    /// `start_on`, sending `strays` unsolicited `clock`s between `auth_ok` and `hello`.
+    /// `start_on`, sending `strays` unsolicited `clock_sync`s between `auth_ok` and `hello`.
     #[cfg(unix)]
     async fn start_after(
         reg: Reg,
@@ -714,7 +714,7 @@ pub(crate) mod serving {
 
     // One control-rate window (`ControlRate`) for the whole connection.
 
-    /// A decodable `clock` echoing no probe sent: ignored, but a control message.
+    /// A decodable `clock_sync` echoing no probe sent: ignored, but a control message.
     fn stray_clock() -> Message {
         let ck = ClockSync {
             seq: 1 << 40,
@@ -1104,7 +1104,7 @@ pub(crate) mod serving {
         lt::started(&mut agent).await;
     }
 
-    /// A connection left after `welcome`, answering every `clock`,
+    /// A connection left after `welcome`, answering every `clock_sync`,
     /// gets `bye expired` at the token's 12 h limit.
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]

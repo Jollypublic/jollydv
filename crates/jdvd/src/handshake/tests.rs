@@ -466,7 +466,7 @@ async fn welcomed_after(m: Message, n: usize) {
     h.await.unwrap().unwrap();
 }
 
-/// A decodable `clock` echoing no probe sent: ignored, but a control message.
+/// A decodable `clock_sync` echoing no probe sent: ignored, but a control message.
 fn stray_clock() -> Message {
     let ck = ClockSync {
         seq: 1 << 40,

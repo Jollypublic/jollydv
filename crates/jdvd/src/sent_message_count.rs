@@ -106,7 +106,7 @@ impl SentMessageCount {
         }
     }
 
-    /// A message jdvd queues for the agent: its `keyframe_request`s and `backpressure` changes.
+    /// A message jdvd queues for the agent: its `local_keyframe_request`s and `backpressure` changes.
     pub fn to_agent(&self, m: &[u8]) {
         match message_type(m) {
             local_channel::message_type::LOCAL_KEYFRAME_REQUEST => self.event(KEY_REQ),

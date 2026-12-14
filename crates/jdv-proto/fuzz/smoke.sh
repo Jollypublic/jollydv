@@ -74,7 +74,7 @@ while IFS= read -r t; do
       ;;
     binary_bodies) seed "$corpus" "$vectors"/body_*.hex ;;
     local_bodies)
-      # Inline bodies: `started` (epoch 1) from local_channel.rs's golden vectors, and a 24-byte `ack`.
+      # Inline bodies: `started` (epoch 1) from local_channel.rs's golden vectors, and a 24-byte `relayed_frame_ack`.
       n=0
       for h in \
         a16565706f636801 \

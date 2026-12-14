@@ -115,7 +115,7 @@ fn bye() -> Bye {
     }
 }
 
-fn clock() -> ClockSync {
+fn clock_sync() -> ClockSync {
     ClockSync {
         seq: 7,
         t1_us: 1_000_000,
@@ -240,7 +240,7 @@ fn write_vectors() {
     w("session_select", s.encode(), sidecar(&s));
     w("error", error().encode(), sidecar(&error()));
     w("bye", bye().encode(), sidecar(&bye()));
-    w("clock", clock().encode(), sidecar(&clock()));
+    w("clock_sync", clock_sync().encode(), sidecar(&clock_sync()));
     w(
         "clipboard_data_paste",
         clipboard_paste().encode(),
@@ -344,7 +344,7 @@ fn vectors_round_trip() {
     check("session_select", &session_select());
     check("error", &error());
     check("bye", &bye());
-    check("clock", &clock());
+    check("clock_sync", &clock_sync());
 }
 
 fn text(s: &str) -> Value {
@@ -585,7 +585,7 @@ fn unknown_keys_are_ignored() {
     unknown_key_ignored(&session_select());
     unknown_key_ignored(&error());
     unknown_key_ignored(&bye());
-    unknown_key_ignored(&clock());
+    unknown_key_ignored(&clock_sync());
     unknown_key_ignored(&monitor());
     let e = vec![
         (text("version"), Value::Integer(1.into())),
@@ -603,7 +603,7 @@ fn known_keys_reject_wrong_types() {
     wrong_types(&session_select());
     wrong_types(&error());
     wrong_types(&bye());
-    wrong_types(&clock());
+    wrong_types(&clock_sync());
     wrong_types(&monitor());
 }
 
@@ -902,7 +902,7 @@ fn mutated_vector(name: &str, idx: usize, val: u8) {
         "session_select" => mutant_is_stable::<SessionSelect>(&b),
         "error" => mutant_is_stable::<ErrorMessage>(&b),
         "bye" => mutant_is_stable::<Bye>(&b),
-        "clock" => mutant_is_stable::<ClockSync>(&b),
+        "clock_sync" => mutant_is_stable::<ClockSync>(&b),
         "clipboard_data_paste" => mutant_is_stable::<ClipData>(&b),
         "layout" => mutant_is_stable::<Layout>(&b),
         "resize" => mutant_is_stable::<Resize>(&b),
@@ -930,7 +930,7 @@ const VECTORS: [&str; 23] = [
     "session_select",
     "error",
     "bye",
-    "clock",
+    "clock_sync",
     "clipboard_data_paste",
     "layout",
     "resize",

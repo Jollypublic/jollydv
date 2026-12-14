@@ -127,7 +127,7 @@ pub(crate) mod tests {
             self.tx.write_all(&m).await.unwrap();
         }
 
-        /// Skips `clock`: no test here runs long enough to need an answer.
+        /// Skips `clock_sync`: no test here runs long enough to need an answer.
         async fn get(&mut self) -> Option<(u16, Vec<u8>)> {
             loop {
                 let mut h = [0; HEADER_LEN];

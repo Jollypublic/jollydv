@@ -75,8 +75,8 @@ pub const JDVD_TO_AGENT: &[LocalType] = &[
     e(0x7F01, "start", 0, true, START_LIMIT),
     e(0x7F02, "pause", 0, false, LOCAL_LIMIT),
     e(0x7F03, "shutdown", 0, false, LOCAL_LIMIT),
-    e(0x7F04, "keyframe_request", 0, false, LOCAL_LIMIT),
-    e(0x7F05, "ack", 0, false, LOCAL_LIMIT),
+    e(0x7F04, "local_keyframe_request", 0, false, LOCAL_LIMIT),
+    e(0x7F05, "relayed_frame_ack", 0, false, LOCAL_LIMIT),
     e(0x7F06, "tile_dropped", 0, false, LOCAL_LIMIT),
     // Windows host only (§1.2). 0x7F09 stays unassigned.
     e(0x7F0A, "client_alive", 0, false, LOCAL_LIMIT),
@@ -639,7 +639,7 @@ impl LayoutReport {
     }
 }
 
-/// `ack` (jdvd → agent): a client `frame_ack` relayed with jdvd's receipt time. Little endian.
+/// `relayed_frame_ack` (jdvd → agent): a client `frame_ack` relayed with jdvd's receipt time. Little endian.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ack {
     pub frame_seq: u64,

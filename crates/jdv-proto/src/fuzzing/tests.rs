@@ -96,7 +96,7 @@ fn control_bodies_reach_every_fixed_point_path() {
     reaches::<SessionSelect>("control_session_select");
     reaches::<ErrorMessage>("control_error");
     reaches::<Bye>("control_bye");
-    reaches::<ClockSync>("control_clock");
+    reaches::<ClockSync>("control_clock_sync");
     reaches::<Layout>("control_layout");
     reaches::<Resize>("control_resize");
     reaches::<Stats>("control_stats");

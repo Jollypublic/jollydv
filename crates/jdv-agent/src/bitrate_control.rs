@@ -1,4 +1,4 @@
-//! Rate control: AIMD on the relayed `ack`'s delay plus jdvd's backpressure.
+//! Rate control: AIMD on the `relayed_frame_ack`'s delay plus jdvd's backpressure.
 //! Pure: the caller passes host CLOCK_MONOTONIC times in microseconds. The delay is
 //! `jdvd_recv_us` minus the frame's send time, both on this host, so no client clock is mapped.
 //!

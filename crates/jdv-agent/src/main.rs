@@ -231,18 +231,18 @@ impl<E: Encode + ?Sized> Pipeline<E> {
         Ok(())
     }
 
-    /// Feeds send_window.rs from `ack`, `keyframe_request` and `backpressure`; the rest is the
+    /// Feeds send_window.rs from `relayed_frame_ack`, `local_keyframe_request` and `backpressure`; the rest is the
     /// control loop's.
     fn on_message(&mut self, m: &Message) {
         let ok = match m.ty.name {
-            "ack" => Ack::decode(&m.body)
+            "relayed_frame_ack" => Ack::decode(&m.body)
                 .map(|a| {
                     if let Some((sent_us, bytes)) = self.ctl.on_ack(a.frame_seq) {
                         self.rate.on_ack(sent_us, a.jdvd_recv_us, bytes);
                     }
                 })
                 .is_ok(),
-            "keyframe_request" => LocalKeyframeRequest::decode(&m.body)
+            "local_keyframe_request" => LocalKeyframeRequest::decode(&m.body)
                 .map(|_| {
                     self.counts.kreq += 1;
                     self.ctl.on_keyframe_request();

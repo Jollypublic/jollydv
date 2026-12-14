@@ -313,7 +313,7 @@ async fn pump(ch: &mut AgentChannel, server: &mut Ws) -> bool {
         .is_err()
 }
 
-/// A connection's `Liveness` that sends no `clock` and never expires.
+/// A connection's `Liveness` that sends no `clock_sync` and never expires.
 fn quiet() -> Liveness {
     Liveness::quiet()
 }
@@ -1441,7 +1441,7 @@ async fn stats_each_second_from_the_latest_answer_and_the_frames_sent() {
     assert_eq!(stats, [want]); // once in the 1.5 s, a second after the attach
 }
 
-// Frame acks. These relay until the frame or `ack` they wait for arrives, never for a fixed time:
+// Frame acks. These relay until the frame or `relayed_frame_ack` they wait for arrives, never for a fixed time:
 // a timed `pump` of 300 frames, then of the acks, races a slow runner.
 fn fack(frame_seq: u64) -> Vec<u8> {
     let a = FrameAck {
@@ -1542,7 +1542,7 @@ async fn an_attach_dropped_mid_relay_still_logs_at_pause() {
     assert!(l.contains(" layout=1/"), "{l}");
 }
 
-/// Relays until the agent has the `ack` for `last`: the `ack`s up to it, as
+/// Relays until the agent has the `relayed_frame_ack` for `last`: those up to it, as
 /// (`frame_seq`, `client_decoded_us`), and the `jdvd_recv_us`s.
 async fn relay_acks(
     ch: &mut AgentChannel,
@@ -1773,7 +1773,7 @@ async fn accepted_acks_do_not_count() {
     acks.extend(n_of(50, fack(999)));
     let batches = [acks, vec![fack(1)]];
     assert!(ack_batches(&mut ch, &mut server, &mut client, &batches).await);
-    // Each accepted one reached the agent as its `ack`.
+    // Each accepted one reached the agent as its `relayed_frame_ack`.
     let mut got = Vec::new();
     while let Some((t, b)) = to_agent(&mut agent).await {
         if t == local_channel::message_type::RELAYED_FRAME_ACK {

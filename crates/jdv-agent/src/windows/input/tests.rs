@@ -107,7 +107,7 @@ fn a_held_shift_does_not() {
     assert!(repeats(&mut w, 0, 1_000).is_empty());
 }
 
-/// The loop calls `client_alive` for each `client_alive` and each relayed `ack`.
+/// The loop calls `client_alive` for each `client_alive` and each `relayed_frame_ack`.
 #[test]
 fn repeat_stops_3_s_after_the_last_ack_or_client_alive() {
     let mut w = on("Default");

@@ -92,7 +92,7 @@ described in CDDL. Video, tiles and input use fixed binary layouts.
 
 | ID | Channel | Carries |
 |---|---|---|
-| 0 | `control` | sign-in, negotiation, layout, resize, clock, stats, errors, `bye`, acks |
+| 0 | `control` | sign-in, negotiation, layout, resize, `clock_sync`, stats, errors, `bye`, acks |
 | 1 | `video` | encoded frames, server to client |
 | 2 | `tiles` | lossless tiles, server to client |
 | 3 | `input` | keys, pointer, wheel and touch, client to server |
@@ -131,7 +131,7 @@ WebSocket when WebTransport is unavailable.
 
 ## Reconnect
 
-A session outlives its connections, so a dropped link or a closed tab never loses work. The server sends a `clock`
+A session outlives its connections, so a dropped link or a closed tab never loses work. The server sends a `clock_sync`
 message every second. If the page hears nothing for about 3 seconds, it shows a reconnecting overlay and retries
 with backoff (from half a second, doubling, up to 5 seconds), with the token it already holds. It repeats the
 authentication, negotiation and session steps, and the same desktop comes back. Video resumes at the next

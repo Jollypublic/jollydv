@@ -2,7 +2,7 @@
 //! (`start`, the relay, `pause`), `watch`, which ends a detached session, and the ends of an
 //! attached one (`Registry::close`, an agent failure inside `attach`). `bye logout` and the
 //! token's 12 h limit end only the connection, and the session keeps running. The relay runs the
-//! connection's `clock` and sends `stats`.
+//! connection's `clock_sync` and sends `stats`.
 
 use std::net::IpAddr;
 use std::sync::Weak;
@@ -115,7 +115,7 @@ async fn attach_one<C: Client>(
             next.changed().await.ok()?;
         }
     });
-    // The `clock` probes and the 10 s deadline keep running while an older holder lets go.
+    // The `clock_sync` probes and the 10 s deadline keep running while an older holder lets go.
     let mut ch = loop {
         tokio::select! {
             // A dead token first. An ended session's lock may come free with
@@ -130,7 +130,7 @@ async fn attach_one<C: Client>(
                 Some(ch) => break ch,
                 None => return ws.close(CloseReason::Normal),
             },
-            // The wait for an agent may outlast the 10 s, so the `clock` answers are read. `bye logout` signs
+            // The wait for an agent may outlast the 10 s, so the `clock_sync` answers are read. `bye logout` signs
             // out as it does before an attach; nothing else has an agent to go to.
             m = ws.recv(), if waiting.load(Relaxed) => match m {
                 Ok(Some(m)) if (m.header.channel, m.header.message_type) == (channel::CONTROL, message_type::CLOCK_SYNC) => {

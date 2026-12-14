@@ -47,7 +47,7 @@ test("the page's registry holds exactly the generated rows", () => {
   assert.equal(p.typeInfo(0x0103), undefined); // once codec_switch, now an unknown type
   assert.deepEqual(p.typeInfo(0x000b), { id: 0x000b, name: "cursor", channel: 0, dir: "s2c", cbor: true });
   // The rows carry the wire names, which the connection dispatches on.
-  assert.equal(p.typeInfo(0x0008)?.name, "clock");
+  assert.equal(p.typeInfo(0x0008)?.name, "clock_sync");
   assert.equal(p.typeInfo(0x0400)?.name, "clipboard_offer");
 });
 

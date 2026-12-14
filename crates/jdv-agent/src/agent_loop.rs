@@ -699,12 +699,12 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
                 Ok(())
             }
             _ => {
-                if matches!(m.ty.name, "client_alive" | "ack")
+                if matches!(m.ty.name, "client_alive" | "relayed_frame_ack")
                     && let Some(inj) = self.input.as_mut()
                 {
                     inj.client_alive(); // a client message, for the key repeat's bound
                 }
-                // ack, keyframe_request, backpressure: only inside an epoch.
+                // relayed_frame_ack, local_keyframe_request, backpressure: only inside an epoch.
                 if let (true, Some(p)) = (self.running, self.p.as_mut()) {
                     p.on_message(m);
                 }

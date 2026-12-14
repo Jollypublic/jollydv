@@ -50,7 +50,7 @@ mod tests {
         (SESSION_SELECT, 0x0005, "session_select"),
         (LAYOUT, 0x0006, "layout"),
         (RESIZE, 0x0007, "resize"),
-        (CLOCK_SYNC, 0x0008, "clock"),
+        (CLOCK_SYNC, 0x0008, "clock_sync"),
         (STATS, 0x0009, "stats"),
         (CURSOR, 0x000B, "cursor"),
         (CONSOLE_STATE, 0x000C, "console_state"),

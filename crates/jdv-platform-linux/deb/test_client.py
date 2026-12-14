@@ -3,8 +3,8 @@
 """The package tests' protocol client, for spec/protocol.md §3 steps 2 to 4.
 
 Usage: python3 test_client.py <login answer>. With the token from the /login answer it sends `auth`, `hello` and
-`session_select` over /ws on 127.0.0.1:8443, echoing each `clock`, until `layout` says the session is up, and exits 0.
-Otherwise it says on stderr why it gave up. test-lib.sh's `attach` runs it; it is not shipped in the package.
+`session_select` over /ws on 127.0.0.1:8443, echoing each `clock_sync`, until `layout` says the session is up, and
+exits 0. Otherwise it says on stderr why it gave up. test-lib.sh's `attach` runs it; it is not shipped in the package.
 """
 import base64, json, os, socket, ssl, struct, sys, time
 
@@ -54,7 +54,7 @@ end = time.monotonic() + 60
 while time.monotonic() < end:
     msg = recv()
     kind = struct.unpack_from("<xH", msg)[0]
-    if kind == 8:  # clock: echoed, so jdvd keeps the connection while it makes the session
+    if kind == 8:  # clock_sync: echoed, so jdvd keeps the connection while it makes the session
         send(8, msg[8:])
     elif kind in replies:
         send(*replies[kind])

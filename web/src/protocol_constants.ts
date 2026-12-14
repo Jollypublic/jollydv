@@ -62,7 +62,7 @@ export const REGISTRY = [
   { id: 0x0005, name: "session_select", channel: 0, dir: "c2s", cbor: true },
   { id: 0x0006, name: "layout", channel: 0, dir: "s2c", cbor: true },
   { id: 0x0007, name: "resize", channel: 0, dir: "c2s", cbor: true },
-  { id: 0x0008, name: "clock", channel: 0, dir: "both", cbor: true },
+  { id: 0x0008, name: "clock_sync", channel: 0, dir: "both", cbor: true },
   { id: 0x0009, name: "stats", channel: 0, dir: "both", cbor: true },
   { id: 0x000B, name: "cursor", channel: 0, dir: "s2c", cbor: true },
   { id: 0x000C, name: "console_state", channel: 0, dir: "s2c", cbor: true },

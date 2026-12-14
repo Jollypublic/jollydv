@@ -350,7 +350,7 @@ pub struct Bye {
 }
 impl Control for Bye {}
 
-/// `clock` (0x0008, both directions): the server sends `seq` and `t1_us`, the client echoes them.
+/// `clock_sync` (0x0008, both directions): the server sends `seq` and `t1_us`, the client echoes them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClockSync {
     /// Probe sequence number.

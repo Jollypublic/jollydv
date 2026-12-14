@@ -746,7 +746,7 @@ fn refused<C: Client>(ws: &C, e: SelectError) {
 type Select = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 
 /// Serves a negotiated connection (spec/protocol.md §3 step 4): `session_select` is polled as a branch
-/// of the connection's `select!`, so `clock` probes and the 10 s deadline keep running during a create.
+/// of the connection's `select!`, so `clock_sync` probes and the 10 s deadline keep running during a create.
 /// The registry owns the create, so it completes even if this connection goes away. A refusal gets
 /// `error` then a close; a superseded connection gets `bye superseded` then a close.
 pub async fn serve<C: Client, P: Platform>(mut ws: C, mut n: Negotiated, reg: Arc<Registry<P>>) {

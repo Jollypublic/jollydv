@@ -1567,7 +1567,7 @@ impl Injector for Repeats {
     }
 }
 
-/// Each `client_alive` and relayed `ack` reaches the injector, and the loop
+/// Each `client_alive` and `relayed_frame_ack` reaches the injector, and the loop
 /// wakes for a key repeat at its due time, between captures.
 #[test]
 fn the_loop_wakes_for_a_repeat_and_passes_on_client_messages() {

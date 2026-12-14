@@ -352,7 +352,7 @@ async fn started(host: &Host) -> (Agent, Start) {
     }
 }
 
-/// Attached, its `clock`s answered; the first agent sends frame 7 and tile 4, then exits: the second agent and
+/// Attached, its `clock_sync`s answered; the first agent sends frame 7 and tile 4, then exits: the second agent and
 /// its `start`.
 async fn reattached() -> (Reg, Arc<Host>, Agent, Start) {
     let (r, host) = host();

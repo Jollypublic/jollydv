@@ -94,7 +94,7 @@ impl SendControl {
         }
     }
 
-    /// jdvd `keyframe_request`.
+    /// jdvd `local_keyframe_request`.
     pub fn on_keyframe_request(&mut self) {
         self.keyframe_pending = true;
     }

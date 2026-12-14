@@ -1,5 +1,5 @@
 //! `hello`/`welcome` (spec/protocol.md §3 step 3): after `auth_ok` the client has to send
-//! `hello`; jdvd picks a codec and answers `welcome`. The `clock` probes of `liveness` run from
+//! `hello`; jdvd picks a codec and answers `welcome`. The `clock_sync` probes of `liveness` run from
 //! `auth_ok`, so they are polled here beside `recv`.
 
 use std::collections::BTreeMap;
