@@ -2,8 +2,8 @@
 # the Windows preview zip, writes SHA256SUMS over the three, and creates a draft GitHub Release with the four files,
 # which a maintainer publishes by hand. The Release's notes are CHANGELOG.md's `## v<version>` section, its relative
 # links made absolute at the built commit; a release fails without that section. A dispatch (dry_run, the default) or
-# a pull request that changes this file, its tag script or the zip's scripts builds and checksums the same set into
-# the artifact `release-assets` and makes no release.
+# a pull request that changes this file, its tag script, the composite actions it runs or the zip's scripts builds
+# and checksums the same set into the artifact `release-assets` and makes no release.
 # It fails closed: the tag must be v<Cargo.toml's workspace version>, a pre-release's on develop and a final version's
 # on main (.github/scripts/release-tag.sh), and still at the built commit when the draft is made; a release's .deb
 # must carry exactly that version; each of the three assets must be there, once; the packages must be the bytes built.
@@ -19,6 +19,7 @@ on:
       - ".github/workflows/release.yml"
       - ".github/scripts/release-tag.sh"
       - "crates/jdv-platform-win-setup/package/**" # build-zip.sh and make-zip.py, which pack the release zip
+      - ".github/actions/**" # the composite actions it runs
   workflow_dispatch:
     inputs:
       dry_run:
@@ -106,8 +107,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Run dtolnay/rust-toolchain@1.99.1
-        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      - name: pinned toolchain
+        uses: ./.github/actions/pinned-toolchain
         with:
           targets: x86_64-pc-windows-msvc
       - name: cargo build --release (x86_64-pc-windows-msvc)
@@ -183,9 +184,11 @@ jobs:
           path: old-src
           persist-credentials: false
       - name: Build dependencies (as ci.yml) and lintian
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libvpx-dev libclang-dev pkg-config lintian libpulse-dev cmake
-      - name: Run dtolnay/rust-toolchain@1.99.1
-        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+        uses: ./.github/actions/build-dependencies
+        with:
+          extra-packages: lintian
+      - name: pinned toolchain
+        uses: ./.github/actions/pinned-toolchain
       - name: Run actions/setup-node@v5
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:

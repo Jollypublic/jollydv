@@ -18,6 +18,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/windows.yml"
+      - ".github/actions/**" # the composite actions it runs
   pull_request:
     paths:
       - "crates/jdv-platform-win/**"
@@ -33,6 +34,7 @@ on:
       # The vendored openh264 is compiled into the msvc build (vpx-encode isn't: VP9 is cfg(not(windows))).
       - "third_party/openh264/**"
       - ".github/workflows/windows.yml"
+      - ".github/actions/**" # the composite actions it runs
   workflow_dispatch:
     inputs:
       job:
@@ -75,8 +77,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The toolchain ci.yml pins; bump it with ci.yml's pin and with the cache key's 1.99.1 below.
-      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      # The pinned toolchain (.github/actions/pinned-toolchain), as ci.yml's; its name keys the cache below.
+      - id: toolchain
+        uses: ./.github/actions/pinned-toolchain
         with:
           targets: x86_64-pc-windows-msvc
       # The cargo cache: the cargo registry and target directory, keyed on Cargo.lock and the
@@ -96,8 +99,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: msvc-rust-1.99.1-${{ steps.week.outputs.week }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: msvc-rust-1.99.1-${{ steps.week.outputs.week }}-
+          key: msvc-rust-${{ steps.toolchain.outputs.name }}-${{ steps.week.outputs.week }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: msvc-rust-${{ steps.toolchain.outputs.name }}-${{ steps.week.outputs.week }}-
       # Nothing assumes the session or a resolution; print what the runner is.
       - name: venue
         shell: powershell
@@ -239,7 +242,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      - uses: ./.github/actions/pinned-toolchain
         with:
           targets: x86_64-pc-windows-msvc, x86_64-pc-windows-gnu
       - name: build jdv-win-probe (msvc, gnu)
@@ -318,7 +321,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      - id: toolchain
+        uses: ./.github/actions/pinned-toolchain
         with:
           targets: x86_64-pc-windows-msvc
       - name: cache week (ISO)
@@ -333,8 +337,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: msvc-rust-1.99.1-${{ steps.week.outputs.week }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: msvc-rust-1.99.1-${{ steps.week.outputs.week }}-
+          key: msvc-rust-${{ steps.toolchain.outputs.name }}-${{ steps.week.outputs.week }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: msvc-rust-${{ steps.toolchain.outputs.name }}-${{ steps.week.outputs.week }}-
       # release.yml's build of the three shipped binaries.
       - name: cargo build --release (x86_64-pc-windows-msvc)
         shell: bash
@@ -358,7 +362,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch (notices.py's cargo metadata)
+      - uses: ./.github/actions/pinned-toolchain # notices.py's cargo metadata
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
@@ -394,7 +398,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      - id: toolchain
+        uses: ./.github/actions/pinned-toolchain
         with:
           targets: x86_64-pc-windows-msvc
       - name: cache week (ISO)
@@ -408,8 +413,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: msvc-rust-1.99.1-${{ steps.week.outputs.week }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: msvc-rust-1.99.1-${{ steps.week.outputs.week }}-
+          key: msvc-rust-${{ steps.toolchain.outputs.name }}-${{ steps.week.outputs.week }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: msvc-rust-${{ steps.toolchain.outputs.name }}-${{ steps.week.outputs.week }}-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: roundtrip-zip

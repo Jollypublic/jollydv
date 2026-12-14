@@ -225,11 +225,12 @@ jobs:
       # Spelling, by the words and exclusions of _typos.toml.
       - name: Run crate-ci/typos@v1.53.0
         uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
-      # Every action a workflow uses is pinned by a full commit SHA, its version in a comment.
+      # Every action a workflow or one of this repository's composite actions (.github/actions/) uses is pinned by a
+      # full commit SHA, its version in a comment, or is one of those composite actions, by its path.
       - name: actions pinned by SHA
         run: |
-          bad=$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/*.yml \
-            | grep -vE 'uses:[[:space:]]*[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)' || true)
+          bad=$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows/*.yml .github/actions/*/action.yml \
+            | grep -vE 'uses:[[:space:]]*([^@[:space:]]+@[0-9a-f]{40}|\./\.github/actions/[a-z0-9-]+)([[:space:]]|$)' || true)
           if [ -n "$bad" ]; then
             echo "::error::actions not pinned by a full commit SHA:"
             echo "$bad"
@@ -266,10 +267,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # A pinned toolchain: a new stable's lints must not turn every PR red for a reason no contributor can reproduce.
-      # Bump it by a PR of its own.
-      - name: "[rust] Run dtolnay/rust-toolchain@1.99.1"
-        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      # The pinned toolchain (.github/actions/pinned-toolchain), which CI builds the workspace with.
+      - name: "[rust] pinned toolchain"
+        uses: ./.github/actions/pinned-toolchain
         with:
           components: clippy, rustfmt
       # The Rust build cache (registry, git and the dependencies in target/; rust-cache drops the workspace's own
@@ -284,21 +284,13 @@ jobs:
         with:
           prefix-key: v0-rust-${{ steps.week.outputs.week }}
           save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      # jdv-codec links the system libvpx (vpx-encode, ffi-generate runs bindgen); ubuntu-24.04 has neither header nor lib.
-      # xauth: the jdv-agent real-binary test starts Xvfb with a cookie.
-      - name: "[rust] system libvpx"
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libvpx-dev libclang-dev pkg-config xauth libpulse-dev cmake
-      # The OpenH264 tests (jdv-agent's codec probe, jdv-codec's h264 tests) skip without
-      # JDV_OPENH264_LIB. Cisco's prebuilt library, from Cisco's own host (its patent licence requires that), checked
-      # against the SHA-256 pinned in jdvd's capability.rs and the .deb's jdv-openh264.sh. None of the cases needs Xvfb.
-      - name: "[rust] OpenH264 (Cisco's binary, pinned SHA-256)"
-        run: |
-          d="$RUNNER_TEMP/openh264"
-          mkdir -p "$d"
-          curl -fsSL --retry 3 -o "$d/lib.so.bz2" https://ciscobinary.openh264.org/libopenh264-2.6.0-linux64.8.so.bz2
-          bzip2 -d "$d/lib.so.bz2"
-          echo "2f0cde7c6a6abcf5cae76942894ea42897fa677bce4ed6c91a24dd1b041d5f04  $d/lib.so" | sha256sum -c -
-          echo "JDV_OPENH264_LIB=$d/lib.so" >> "$GITHUB_ENV"
+      # The build dependencies and Cisco's OpenH264 library (.github/actions/build-dependencies). xauth: the jdv-agent
+      # real-binary test starts Xvfb with a cookie. None of the OpenH264 cases needs Xvfb.
+      - name: "[rust] build dependencies and OpenH264"
+        uses: ./.github/actions/build-dependencies
+        with:
+          extra-packages: xauth
+          openh264: "true"
       - name: "[rust] cargo fmt"
         run: cargo fmt --all --check
       - name: "[rust] cargo clippy"

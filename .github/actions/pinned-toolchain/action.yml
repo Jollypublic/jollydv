@@ -1,0 +1,29 @@
+name: pinned toolchain
+description: >-
+  The Rust toolchain CI pins, the one place its version is written. A new stable's lints must not turn every PR red
+  for a reason no contributor can reproduce: bump it by a PR of its own, with CONTRIBUTING.md's version.
+# A local action: a workflow runs it after its checkout, as `uses: ./.github/actions/pinned-toolchain`. The version is
+# the branch of the pinned commit below. Every action it uses is pinned by commit SHA, as in the workflows (ci.yml's
+# `actions pinned by SHA` step reads this file too).
+inputs:
+  components:
+    description: "rustup components, comma-separated (clippy, rustfmt)"
+    required: false
+    default: ""
+  targets:
+    description: "target triples, comma-separated, beside the host's"
+    required: false
+    default: ""
+outputs:
+  name:
+    description: "the toolchain's name, its version, for a cache key"
+    value: ${{ steps.toolchain.outputs.name }}
+runs:
+  using: composite
+  steps:
+    - name: Run dtolnay/rust-toolchain@1.99.1
+      id: toolchain
+      uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1 branch
+      with:
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}

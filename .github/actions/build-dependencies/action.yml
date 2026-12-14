@@ -1,0 +1,42 @@
+name: build dependencies
+description: >-
+  The system packages the Rust workspace builds against, with a job's own extra packages in the same install, and on
+  request Cisco's OpenH264 library for the tests that load it. Ubuntu runners only.
+# A local action: a workflow runs it after its checkout, as `uses: ./.github/actions/build-dependencies`. Every action
+# it uses is pinned by commit SHA, as in the workflows (ci.yml's `actions pinned by SHA` step reads this file too).
+inputs:
+  extra-packages:
+    description: "apt packages installed with the build dependencies, space-separated (ci.yml's xauth, the packages' lintian)"
+    required: false
+    default: ""
+  openh264:
+    description: "true: fetch Cisco's OpenH264 library and set JDV_OPENH264_LIB"
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    # jdv-codec links the system libvpx (vpx-encode, ffi-generate runs bindgen, which needs libclang); ubuntu-24.04
+    # has neither header nor lib.
+    - name: system packages
+      shell: bash
+      env: # through the environment, never interpolated into the script
+        EXTRA: ${{ inputs.extra-packages }}
+      run: |
+        sudo apt-get update -qq
+        # EXTRA is a list of package names: split on purpose
+        # shellcheck disable=SC2086
+        sudo apt-get install -y -qq libvpx-dev libclang-dev pkg-config libpulse-dev cmake $EXTRA
+    # The OpenH264 tests (jdv-agent's codec probe, jdv-codec's h264 tests) skip without JDV_OPENH264_LIB. Cisco's
+    # prebuilt library, from Cisco's own host (its patent licence requires that), checked against the SHA-256 pinned in
+    # jdvd's capability.rs and the .deb's jdv-openh264.sh.
+    - name: OpenH264 (Cisco's binary, pinned SHA-256)
+      if: inputs.openh264 == 'true'
+      shell: bash
+      run: |
+        d="$RUNNER_TEMP/openh264"
+        mkdir -p "$d"
+        curl -fsSL --retry 3 -o "$d/lib.so.bz2" https://ciscobinary.openh264.org/libopenh264-2.6.0-linux64.8.so.bz2
+        bzip2 -d "$d/lib.so.bz2"
+        echo "2f0cde7c6a6abcf5cae76942894ea42897fa677bce4ed6c91a24dd1b041d5f04  $d/lib.so" | sha256sum -c -
+        echo "JDV_OPENH264_LIB=$d/lib.so" >> "$GITHUB_ENV"
