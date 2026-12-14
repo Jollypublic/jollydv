@@ -265,7 +265,7 @@ command with `sudo`.
 sudo jdv status
 sudo jdv session list
 sudo jdv session close <id>
-sudo jdv unlock <name>
+sudo jdv sign-in reset <name>
 ```
 
 `sudo jdv status` prints the version, how long `jdvd` has been up and how many sessions are live, then the
@@ -287,8 +287,8 @@ certificate sha256 <64 hexadecimal digits>
 
 `sudo jdv session close <id>` ends that session and its desktop. The user loses any unsaved work in it.
 
-`sudo jdv unlock <name>` clears that name's failed sign-ins (see [Failed sign-ins](#failed-sign-ins)) and prints
-`unlocked`, whether or not the name had any.
+`sudo jdv sign-in reset <name>` clears that name's failed sign-ins (see [Failed sign-ins](#failed-sign-ins)) and
+prints `sign-in reset`, whether or not the name had any.
 
 ### The jdvd flags
 
@@ -404,10 +404,10 @@ On Linux each name has a budget of failed sign-ins from addresses outside the tr
 - The budget clears once an hour passes with no failure for that name. A success doesn't clear it. An attempt
   answered 429 doesn't count, but an account that [Who can sign in](#who-can-sign-in) refuses counts like a wrong
   password: a user not yet in `jdv-users` who keeps trying from outside spends the name's budget, so add the user
-  first, or run `sudo jdv unlock <name>` after.
+  first, or run `sudo jdv sign-in reset <name>` after.
 - The trusted sources are neither counted nor refused, so a user there can still sign in.
 - The count belongs to the typed name, whether or not an account has it; a few other names may share a count.
-- `sudo jdv unlock <name>` clears it at once.
+- `sudo jdv sign-in reset <name>` clears it at once.
 - `jdvd` logs a refusal at most once an hour for each count, with how many attempts it refused and no name.
 
 The budget stops attempts on a name from outside the trusted sources for up to an hour; it doesn't lock the account,

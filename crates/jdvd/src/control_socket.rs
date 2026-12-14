@@ -1,5 +1,5 @@
 //! The local control socket: `jdv status`, `jdv session list`, `jdv session close <id>` and
-//! `jdv unlock <name>` from the CLI. Framing is the CLI's: a 4-byte big-endian length, then that
+//! `jdv sign-in reset <name>` from the CLI. Framing is the CLI's: a 4-byte big-endian length, then that
 //! many bytes of `jdv_proto::control_socket` CBOR; one request and one response per connection.
 
 use std::io;
@@ -55,7 +55,7 @@ fn error(message: &str) -> Response {
 }
 
 /// Answers one request; `cert` is the serving certificate's fingerprint, for `status`, and `budget`
-/// the sign-in's failure budget, for `unlock`.
+/// the sign-in's failure budget, for `sign_in_reset`.
 pub(crate) fn handle(
     req: Request,
     reg: &dyn Sessions,
@@ -74,10 +74,10 @@ pub(crate) fn handle(
         Request::SessionClose { id } if reg.close(&id) => Response::Closed,
         Request::SessionClose { .. } => error("unknown session"),
         // The same answer whether the name has failures, none, or no account; the line names no one.
-        Request::Unlock { name } => {
+        Request::SignInReset { name } => {
             budget.clear(&name);
-            log::info!(target: crate::sign_in::AUDIT, "unlock: one name's sign-in failures cleared");
-            Response::Unlocked
+            log::info!(target: crate::sign_in::AUDIT, "sign-in reset: one name's sign-in failures cleared");
+            Response::SignInReset
         }
     }
 }
@@ -240,10 +240,10 @@ mod tests {
         assert!(b.check(name, now).is_err());
     }
 
-    /// `unlock` gives a spent name its room back and leaves another's spent, logged with no name; the
-    /// answer is `unlocked` for a spent name, one with no failures and one that doesn't exist.
+    /// `sign_in_reset` gives a spent name its room back and leaves another's spent, logged with no name; the
+    /// answer is `sign_in_reset` for a spent name, one with no failures and one that doesn't exist.
     #[test]
-    fn unlock_clears_one_names_budget() {
+    fn sign_in_reset_clears_one_names_budget() {
         let (reg, t, b) = (
             fake(),
             Instant::now(),
@@ -259,12 +259,18 @@ mod tests {
         spend(&b, &other);
         for name in names {
             crate::log::capture::start();
-            let got = handle(Request::Unlock { name: name.into() }, &*reg, t, CERT, &b);
-            assert_eq!(got, Response::Unlocked, "{name}");
+            let got = handle(
+                Request::SignInReset { name: name.into() },
+                &*reg,
+                t,
+                CERT,
+                &b,
+            );
+            assert_eq!(got, Response::SignInReset, "{name}");
             let lines = crate::log::capture::take();
             assert_eq!(
                 lines,
-                ["INFO jdv::auth: unlock: one name's sign-in failures cleared"]
+                ["INFO jdv::auth: sign-in reset: one name's sign-in failures cleared"]
             );
         }
         let now = std::time::Instant::now();

@@ -21,7 +21,7 @@ const DEFAULT_SOCKET: &str = "/run/jdv/control.sock";
 const MAX_MESSAGE: usize = 1 << 20;
 
 const USAGE: &str =
-    "usage: jdv status | jdv session list | jdv session close <id> | jdv unlock <name>";
+    "usage: jdv status | jdv session list | jdv session close <id> | jdv sign-in reset <name>";
 
 fn version_line() -> String {
     format!("jdv {}", env!("CARGO_PKG_VERSION"))
@@ -36,7 +36,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
         ["session", "close", id] => Ok(Request::SessionClose {
             id: (*id).to_owned(),
         }),
-        ["unlock", name] => Ok(Request::Unlock {
+        ["sign-in", "reset", name] => Ok(Request::SignInReset {
             name: (*name).to_owned(),
         }),
         _ => Err(USAGE.to_owned()),
@@ -87,7 +87,7 @@ fn render(resp: Response) -> Result<String, String> {
             Ok(out)
         }
         Response::Closed => Ok("closed".to_owned()),
-        Response::Unlocked => Ok("unlocked".to_owned()),
+        Response::SignInReset => Ok("sign-in reset".to_owned()),
         Response::Error { message } => Err(message),
     }
 }
@@ -229,22 +229,29 @@ mod tests {
     }
 
     #[test]
-    fn unlock() {
-        let alice = Request::Unlock {
+    fn sign_in_reset() {
+        let alice = Request::SignInReset {
             name: "alice".into(),
         };
-        assert_eq!(parse(&args(&["unlock", "alice"])), Ok(alice.clone()));
-        for bad in [&["unlock"][..], &["unlock", "alice", "bob"]] {
+        let reset = ["sign-in", "reset", "alice"];
+        assert_eq!(parse(&args(&reset)), Ok(alice.clone()));
+        // The old command, `unlock <name>`, is refused with the usage: no alias.
+        for bad in [
+            &["sign-in"][..],
+            &["sign-in", "reset"],
+            &["sign-in", "reset", "alice", "bob"],
+            &["unlock", "alice"],
+        ] {
             assert_eq!(parse(&args(bad)), Err(USAGE.to_owned()), "{bad:?}");
         }
-        assert!(USAGE.contains(" | jdv unlock <name>"), "{USAGE}");
-        let (out, seen) = call("unlock", &["unlock", "alice"], Response::Unlocked);
-        assert_eq!((out.unwrap(), seen), ("unlocked".to_owned(), alice));
+        assert!(USAGE.contains(" | jdv sign-in reset <name>"), "{USAGE}");
+        let (out, seen) = call("reset", &reset, Response::SignInReset);
+        assert_eq!((out.unwrap(), seen), ("sign-in reset".to_owned(), alice));
         // An older jdvd's answer is shown as it is.
         let old = Response::Error {
             message: "malformed request".into(),
         };
-        let (out, _) = call("unlockold", &["unlock", "alice"], old);
+        let (out, _) = call("resetold", &reset, old);
         assert_eq!(out.unwrap_err(), "malformed request");
     }
 
