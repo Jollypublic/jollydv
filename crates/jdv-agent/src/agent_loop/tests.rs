@@ -715,7 +715,7 @@ fn until(a: &mut TestAgent, done: impl Fn(&(u16, Vec<u8>)) -> bool) -> Vec<(u16,
 fn clipboard_both_ways_through_x() {
     use crate::clipboard_bridge::{TEXT, spawn, tests::*};
     use crate::linux::clipboard::{Reader, tests::*};
-    use jdv_proto::control::{ClipData, ClipOffer, ClipRequest, Control};
+    use jdv_proto::control::{ClipboardData, ClipboardOffer, ClipboardRequest, Control};
     use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER, CLIPBOARD_REQUEST};
     let Some((_xvfb, name)) = start_xvfb() else {
         return;
@@ -727,13 +727,15 @@ fn clipboard_both_ways_through_x() {
     let text = "copied ✓".repeat(10_000);
     let _x_app = own(&name, text.clone().into_bytes(), false, false);
     let got = until(&mut a, |g| g.0 == CLIPBOARD_OFFER);
-    let o = ClipOffer::decode(&got.last().unwrap().1).unwrap();
+    let o = ClipboardOffer::decode(&got.last().unwrap().1).unwrap();
     assert_eq!((o.id % 2, o.size), (0, 100_000));
     assert_eq!(o.mime, [TEXT]);
     a.handle(&request(o.id), 0).unwrap();
     let mut copied = Vec::new();
-    for (ty, b) in until(&mut a, |g| ClipData::decode(&g.1).is_ok_and(|d| d.last)) {
-        let d = ClipData::decode(&b).unwrap();
+    for (ty, b) in until(&mut a, |g| {
+        ClipboardData::decode(&g.1).is_ok_and(|d| d.last)
+    }) {
+        let d = ClipboardData::decode(&b).unwrap();
         assert_eq!(
             (ty, d.id, d.offset),
             (CLIPBOARD_DATA, o.id, copied.len() as u64)
@@ -751,7 +753,7 @@ fn clipboard_both_ways_through_x() {
         a.handle(&data(1, (i * 32768) as u64, last, c), 0).unwrap();
     }
     let got = until(&mut a, |g| g.0 == CLIPBOARD_REQUEST);
-    let r = ClipRequest::decode(&got[0].1).unwrap();
+    let r = ClipboardRequest::decode(&got[0].1).unwrap();
     assert_eq!((r.id, r.mime.as_str()), (1, TEXT));
     assert_eq!(x_app.next(Duration::from_secs(5)).unwrap(), Some(pasted));
     std::thread::sleep(Duration::from_millis(300));

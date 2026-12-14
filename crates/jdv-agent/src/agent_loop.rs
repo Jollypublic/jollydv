@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TrySendError};
 use std::time::Duration;
 
 use jdv_capture::{CapturedFrame, DamageRect};
-use jdv_proto::control::{ClipData, Control, Resize};
+use jdv_proto::control::{ClipboardData, Control, Resize};
 use jdv_proto::input::Key;
 use jdv_proto::local_channel::message_type::{
     CAPTURE_STATE, INPUT_DESKTOP, LAYOUT_REPORT, LOCK_RESULT, READY, STARTED,
@@ -84,7 +84,7 @@ fn marked_paste(m: &Message) -> Option<u64> {
     if m.ty.name != "clipboard_data" {
         return None;
     }
-    let d = ClipData::decode(&m.body).ok()?;
+    let d = ClipboardData::decode(&m.body).ok()?;
     (d.last && d.paste == Some(true)).then_some(d.id)
 }
 

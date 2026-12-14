@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::time::Duration;
 
-use jdv_proto::control::{Bstr, ClipData, ClipOffer, ClipRequest, Control};
+use jdv_proto::control::{Bstr, ClipboardData, ClipboardOffer, ClipboardRequest, Control};
 use jdv_proto::message_type::{CLIPBOARD_DATA, CLIPBOARD_OFFER, CLIPBOARD_REQUEST};
 
 use crate::io::Message;
@@ -63,7 +63,7 @@ impl Clip {
         let (id, size) = (self.last_id, text.len() as u64);
         let mime = vec![TEXT.into()];
         self.out
-            .push_back((CLIPBOARD_OFFER, ClipOffer { id, mime, size }.encode()));
+            .push_back((CLIPBOARD_OFFER, ClipboardOffer { id, mime, size }.encode()));
         (self.local, self.serving) = (Some((id, text.into_bytes())), None);
     }
 
@@ -72,16 +72,19 @@ impl Clip {
         self.marked = None;
         match m.ty.id {
             CLIPBOARD_OFFER => {
-                let o = ClipOffer::decode(&m.body).ok().filter(|o| o.id % 2 == 1)?;
+                let o = ClipboardOffer::decode(&m.body)
+                    .ok()
+                    .filter(|o| o.id % 2 == 1)?;
                 self.remote = None; // a new offer replaces the previous one, text or not
                 if o.mime.iter().any(|t| t == TEXT) && o.size <= MAX_TEXT as u64 {
                     let (id, mime) = (o.id, TEXT.into());
                     self.remote = Some((id, o.size, Vec::new()));
-                    (self.out).push_back((CLIPBOARD_REQUEST, ClipRequest { id, mime }.encode()));
+                    (self.out)
+                        .push_back((CLIPBOARD_REQUEST, ClipboardRequest { id, mime }.encode()));
                 }
             }
             CLIPBOARD_REQUEST => {
-                let r = ClipRequest::decode(&m.body).ok()?;
+                let r = ClipboardRequest::decode(&m.body).ok()?;
                 // One transfer in flight: a request while its data is being sent is ignored.
                 let live = self.local.as_ref().is_some_and(|l| l.0 == r.id);
                 if live && r.mime == TEXT && self.serving.is_none() {
@@ -89,7 +92,7 @@ impl Clip {
                 }
             }
             CLIPBOARD_DATA => {
-                let d = ClipData::decode(&m.body).ok()?;
+                let d = ClipboardData::decode(&m.body).ok()?;
                 self.marked = (d.paste == Some(true)).then_some(d.id);
                 // Data for another offer is dropped; the live transfer goes on.
                 let (_, size, buf) = self.remote.as_mut().filter(|r| r.0 == d.id)?;
@@ -125,7 +128,7 @@ impl Clip {
     pub(crate) fn refuse(&mut self, m: Option<&Message>) -> Option<Pasted> {
         (self.remote, self.serving) = (None, None);
         let m = m.filter(|m| m.ty.id == CLIPBOARD_DATA)?;
-        let d = ClipData::decode(&m.body).ok()?;
+        let d = ClipboardData::decode(&m.body).ok()?;
         (d.paste == Some(true)).then_some(Pasted {
             id: d.id,
             owned: false,
@@ -169,7 +172,7 @@ impl Clip {
 /// A `clipboard_data` body.
 fn chunk(id: u64, offset: u64, last: bool, data: &[u8]) -> Vec<u8> {
     let data = Bstr(data.to_vec());
-    ClipData {
+    ClipboardData {
         id,
         offset,
         last,
@@ -241,11 +244,11 @@ pub(crate) mod tests {
     use crate::io::msg;
     pub(crate) fn offer(id: u64, size: u64) -> Message {
         let mime = vec!["text/html".into(), TEXT.into()];
-        msg(CLIPBOARD_OFFER, ClipOffer { id, mime, size }.encode())
+        msg(CLIPBOARD_OFFER, ClipboardOffer { id, mime, size }.encode())
     }
     pub(crate) fn request(id: u64) -> Message {
         let mime = TEXT.into();
-        msg(CLIPBOARD_REQUEST, ClipRequest { id, mime }.encode())
+        msg(CLIPBOARD_REQUEST, ClipboardRequest { id, mime }.encode())
     }
     pub(crate) fn data(id: u64, offset: u64, last: bool, d: &[u8]) -> Message {
         msg(CLIPBOARD_DATA, chunk(id, offset, last, d))
@@ -253,7 +256,7 @@ pub(crate) mod tests {
     /// A `clipboard_data` marked `paste` (ADR-004 Amendment 1).
     pub(crate) fn marked(id: u64, offset: u64, last: bool, d: &[u8]) -> Message {
         let (data, paste) = (Bstr(d.to_vec()), Some(true));
-        let d = ClipData {
+        let d = ClipboardData {
             id,
             offset,
             last,
@@ -273,7 +276,7 @@ pub(crate) mod tests {
         let text = "copied ✓".repeat(10_000);
         c.copy(text.clone());
         let got = drain(&mut c);
-        let o = ClipOffer::decode(&got[0].1).unwrap();
+        let o = ClipboardOffer::decode(&got[0].1).unwrap();
         assert_eq!((got.len(), o.id % 2, o.size), (1, 0, 100_000));
         assert_eq!(o.mime, [TEXT]);
         c.on_jdvd(&request(o.id));
@@ -282,7 +285,7 @@ pub(crate) mod tests {
         chunks.extend(drain(&mut c));
         let mut got = Vec::new();
         for (i, (ty, b)) in chunks.iter().enumerate() {
-            let d = ClipData::decode(b).unwrap();
+            let d = ClipboardData::decode(b).unwrap();
             let want = (
                 CLIPBOARD_DATA,
                 o.id,

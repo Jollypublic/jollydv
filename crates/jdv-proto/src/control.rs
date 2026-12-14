@@ -648,24 +648,24 @@ pub const MAX_CLIPBOARD_BYTES: u64 = 16 << 20;
 
 /// `clipboard-offer` (0x0400, both directions): ids are odd from the client, even from the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClipOffer {
+pub struct ClipboardOffer {
     pub id: u64,
     pub mime: Vec<String>,
     pub size: u64,
 }
-impl Control for ClipOffer {}
+impl Control for ClipboardOffer {}
 
 /// `clipboard-request` (0x0401, both directions): one MIME type of the offer `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClipRequest {
+pub struct ClipboardRequest {
     pub id: u64,
     pub mime: String,
 }
-impl Control for ClipRequest {}
+impl Control for ClipboardRequest {}
 
 /// `clipboard-data` (0x0402, both directions): `offset` is the bytes sent so far, `data` ≤ 32768 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClipData {
+pub struct ClipboardData {
     pub id: u64,
     pub offset: u64,
     pub last: bool,
@@ -675,11 +675,14 @@ pub struct ClipData {
     #[serde(deserialize_with = "some")]
     pub paste: Option<bool>,
 }
-impl Control for ClipData {
+impl Control for ClipboardData {
     fn valid(&self) -> bool {
         self.data.0.len() <= 32768
     }
 }
+
+// The Windows clipboard files still use the old names.
+pub use self::{ClipboardData as ClipData, ClipboardOffer as ClipOffer};
 
 #[cfg(test)]
 mod tests;

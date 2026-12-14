@@ -211,7 +211,7 @@ async fn attach_one<C: Client>(
     let why = match gone {
         _ if lapsed => Event::TokenExpired,
         Some(Ok(Gone::Superseded)) => Event::Superseded,
-        _ if ch.logged_out() => Event::ByeLogout,
+        _ if ch.signed_out() => Event::ByeLogout,
         _ => Event::Dropped,
     };
     left(&mut a.leaving, why);
@@ -219,7 +219,7 @@ async fn attach_one<C: Client>(
         let_go(&ws, &n.authed, n.peer, g);
     } else if lapsed {
         expired(&ws);
-    } else if ch.logged_out() {
+    } else if ch.signed_out() {
         // The session keeps running; only this login ends.
         revoke(&n.authed, n.peer, "sign_out");
         ws.close(CloseReason::Normal);

@@ -176,7 +176,7 @@ async fn startup_times_out_after_10s() {
 #[tokio::test]
 async fn startup_refuses_another_proto() {
     let (mut ch, _agent) = scripted(&[ready(2), report()]).await;
-    let e = ChannelError::ProtoMismatch { agent: 2, jdvd: 1 };
+    let e = ChannelError::ProtocolVersionMismatch { agent: 2, jdvd: 1 };
     assert_eq!(ch.startup().await, Err(e));
 }
 
@@ -491,7 +491,7 @@ async fn to_agent(agent: &mut DuplexStream) -> Option<(u16, Vec<u8>)> {
 }
 
 fn offer_id((ty, b): (u16, Vec<u8>)) -> (u16, Option<u64>) {
-    (ty, ClipOffer::decode(&b).ok().map(|o| o.id))
+    (ty, ClipboardOffer::decode(&b).ok().map(|o| o.id))
 }
 
 async fn put(agent: &mut DuplexStream, ty: u16, body: &[u8]) {
@@ -508,7 +508,7 @@ async fn clipboard_relays_both_ways_in_both_orders_re_encoded() {
         put(
             &mut agent,
             CLIPBOARD_OFFER,
-            &ClipOffer {
+            &ClipboardOffer {
                 id: 2,
                 mime,
                 size: 2,
@@ -519,7 +519,7 @@ async fn clipboard_relays_both_ways_in_both_orders_re_encoded() {
         let (ty, b) = to_client(&mut client).await.unwrap();
         let utf8 = vec!["text/plain;charset=utf-8".to_string()];
         assert_eq!(
-            (ty, ClipOffer::decode(&b).unwrap().mime),
+            (ty, ClipboardOffer::decode(&b).unwrap().mime),
             (CLIPBOARD_OFFER, utf8)
         );
         // The paste path, then a request for the agent's offer.
@@ -672,7 +672,7 @@ async fn a_full_bulk_queue_stops_the_agents_transfer_until_its_next_offer() {
             while let Some((ty, b)) = to_client(&mut client).await {
                 got.push((
                     ty,
-                    (ty == CLIPBOARD_DATA).then(|| ClipData::decode(&b).unwrap().offset),
+                    (ty == CLIPBOARD_DATA).then(|| ClipboardData::decode(&b).unwrap().offset),
                 ));
             }
         })
@@ -696,7 +696,10 @@ async fn a_full_bulk_queue_stops_the_agents_transfer_until_its_next_offer() {
             (CLIPBOARD_OFFER, Some(4))
         );
         let (ty, b) = to_client(&mut client).await.unwrap();
-        assert_eq!((ty, ClipData::decode(&b).unwrap().id), (CLIPBOARD_DATA, 4));
+        assert_eq!(
+            (ty, ClipboardData::decode(&b).unwrap().id),
+            (CLIPBOARD_DATA, 4)
+        );
     })
     .await;
 }
