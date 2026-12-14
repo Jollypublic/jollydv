@@ -121,7 +121,7 @@ impl Storage {
 
     /// Unlink the stale entries of `.partial` through its fd: a name
     /// not `<pid>-<16 hex>-<id>`, one whose pid is gone, or one older than
-    /// `STALE_SECS` by mtime, so a second agent leaves a live one alone.
+    /// `STALE_S` by mtime, so a second agent leaves a live one alone.
     /// Never follows a link and never recursive: a subdirectory is
     /// left in place and logged.
     fn clear_partial(&self) -> io::Result<()> {
@@ -158,7 +158,7 @@ impl Storage {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        now.saturating_sub(st.st_mtime) > STALE_SECS
+        now.saturating_sub(st.st_mtime) > STALE_S
     }
 
     /// A new `<pid>-<16 hex>-<id>` file in `.partial`, 0600, never following
@@ -362,7 +362,7 @@ pub enum ReadError {
 /// A partial older than this, by mtime, is stale whatever its pid (jdvd
 /// cancels a stalled upload after 60 s, so a reused pid can't keep one).
 #[cfg(unix)]
-const STALE_SECS: i64 = 3600;
+const STALE_S: i64 = 3600;
 
 /// The pid of a `<pid>-<16 hex>-<id>` partial name, or `None` if the name
 /// is not of that form.

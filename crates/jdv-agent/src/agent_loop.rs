@@ -40,7 +40,7 @@ use crate::tile_router::{FrameRef, Route, Router, TileOut};
 use crate::{Encode, FPS, MakeEncoder, Pipeline};
 
 /// Clipboard messages to jdvd in any second, counted when written (spec/local-channel.md §3).
-const CLIP_PER_SEC: usize = 50;
+const CLIPBOARD_MESSAGES_PER_S: usize = 50;
 /// How long after injected input the next capture waits at least, so it shows the input.
 const INPUT_SETTLE_US: u64 = 4_000;
 /// Once a capture may follow, how often the loop looks for damage between messages.
@@ -398,7 +398,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
                 }
             }
         }
-        if a.gate.want_source(now_us) {
+        if a.gate.is_source_try_due(now_us) {
             a.tell(audio_bridge::Cmd::Open);
         }
         let sending = a.gate.sending();
@@ -406,7 +406,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             a.told = sending;
             a.tell(audio_bridge::Cmd::Sending(sending));
         }
-        if a.gate.take_first() {
+        if a.gate.is_first_due() {
             a.tell(audio_bridge::Cmd::First);
         }
         a.flush();
@@ -1054,7 +1054,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
         }
     }
 
-    /// Writes the bridge's messages, at most `CLIP_PER_SEC` in any second of write times.
+    /// Writes the bridge's messages, at most `CLIPBOARD_MESSAGES_PER_S` in any second of write times.
     pub fn drain_clip(&mut self, now_us: u64) -> Result<(), String> {
         let Some((_, rx, _)) = &self.clip else {
             return Ok(());
@@ -1064,7 +1064,7 @@ impl<S: CaptureSource, W: Write, E: Encode + ?Sized> Agent<S, W, E> {
             while sent.front().is_some_and(|&t| t + 1_000_000 < now_us) {
                 sent.pop_front();
             }
-            if sent.len() >= CLIP_PER_SEC {
+            if sent.len() >= CLIPBOARD_MESSAGES_PER_S {
                 return Ok(());
             }
             let Ok((id, body)) = rx.try_recv() else {

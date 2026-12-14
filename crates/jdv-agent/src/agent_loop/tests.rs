@@ -691,7 +691,10 @@ fn clipboard_writes_never_pass_50_in_any_second() {
     assert_eq!(at.len(), 200, "all are written in the end");
     for (i, &t0) in at.iter().enumerate() {
         let n = at[i..].iter().take_while(|&&t| t <= t0 + 1_000_000).count();
-        assert!(n <= CLIP_PER_SEC, "{n} written in the second from {t0}");
+        assert!(
+            n <= CLIPBOARD_MESSAGES_PER_S,
+            "{n} written in the second from {t0}"
+        );
     }
 }
 

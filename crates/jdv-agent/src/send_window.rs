@@ -73,7 +73,7 @@ impl SendControl {
 
     /// Write off the window if its oldest frame has stalled for `STALL_US`,
     /// and ask for one keyframe. Returns true if it did.
-    pub fn check_stall(&mut self, now_us: u64) -> bool {
+    pub fn writes_off_stall(&mut self, now_us: u64) -> bool {
         match self.in_flight.front() {
             Some(&(_, t, _)) if now_us.saturating_sub(t) >= STALL_US => {
                 self.in_flight.clear();
@@ -99,13 +99,13 @@ impl SendControl {
         self.keyframe_pending = true;
     }
 
-    /// Is a keyframe owed? Unlike `take_keyframe`, leaves the flag.
+    /// Is a keyframe owed? Unlike `is_keyframe_due`, leaves the flag.
     pub fn keyframe_pending(&self) -> bool {
         self.keyframe_pending
     }
 
     /// The loop calls this before encoding: true once per need, clearing the flag.
-    pub fn take_keyframe(&mut self) -> bool {
+    pub fn is_keyframe_due(&mut self) -> bool {
         std::mem::take(&mut self.keyframe_pending)
     }
 
@@ -161,13 +161,13 @@ mod tests {
         let mut c = SendControl::new();
         c.on_sent(100, 0);
         c.on_sent(200, 0);
-        assert!(!c.check_stall(100 + STALL_US - 1));
-        assert!(!c.take_keyframe());
-        assert!(c.check_stall(100 + STALL_US));
+        assert!(!c.writes_off_stall(100 + STALL_US - 1));
+        assert!(!c.is_keyframe_due());
+        assert!(c.writes_off_stall(100 + STALL_US));
         assert_eq!(c.in_flight(), 0);
-        assert!(c.take_keyframe());
-        assert!(!c.take_keyframe());
-        assert!(!c.check_stall(10 * STALL_US)); // empty window never stalls
+        assert!(c.is_keyframe_due());
+        assert!(!c.is_keyframe_due());
+        assert!(!c.writes_off_stall(10 * STALL_US)); // empty window never stalls
         c.on_ack(1); // late ack of written-off frames changes nothing
         assert_eq!(c.in_flight(), 0);
     }
@@ -177,19 +177,19 @@ mod tests {
         let mut c = SendControl::new();
         c.on_backpressure(true);
         assert!(!c.can_send());
-        assert!(!c.take_keyframe());
+        assert!(!c.is_keyframe_due());
         c.on_backpressure(true);
         c.on_backpressure(false);
         assert!(c.can_send());
-        assert!(c.take_keyframe());
-        assert!(!c.take_keyframe());
+        assert!(c.is_keyframe_due());
+        assert!(!c.is_keyframe_due());
     }
 
     #[test]
     fn drained_without_pause_asks_nothing() {
         let mut c = SendControl::new();
         c.on_backpressure(false);
-        assert!(!c.take_keyframe());
+        assert!(!c.is_keyframe_due());
     }
 
     #[test]
@@ -198,7 +198,7 @@ mod tests {
         fill(&mut c, 3);
         c.on_backpressure(true);
         c.resize();
-        let state = |c: &mut SendControl| (c.in_flight(), c.can_send(), c.take_keyframe());
+        let state = |c: &mut SendControl| (c.in_flight(), c.can_send(), c.is_keyframe_due());
         assert_eq!(state(&mut c), (3, false, true));
         c.restart();
         assert_eq!(state(&mut c), (0, true, false));
@@ -235,9 +235,9 @@ mod tests {
         let mut c = SendControl::new();
         c.on_keyframe_request();
         c.on_keyframe_request();
-        assert!(c.take_keyframe());
-        assert!(!c.take_keyframe());
+        assert!(c.is_keyframe_due());
+        assert!(!c.is_keyframe_due());
         c.on_keyframe_request();
-        assert!(c.take_keyframe());
+        assert!(c.is_keyframe_due());
     }
 }
