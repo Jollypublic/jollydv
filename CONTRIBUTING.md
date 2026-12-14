@@ -92,7 +92,8 @@ CI also checks the Windows build (`cargo check`, and `cargo clippy` on the crate
 `x86_64-pc-windows-gnu` target), fails on a high or critical advisory in the web client's development dependencies
 unless `web/audit-high.mjs` lists it with a reason, and counts a pull request's changed lines: at most 400, not
 counting documentation and lock files, or lines that git marks as moved (moving code to another file, or
-re-indenting it, counts only what the move changes). The H.264 tests run when `JDV_OPENH264_LIB` names an OpenH264 library, as in
+re-indenting it, counts only what the move changes); a promotion from `develop` to `main` is not counted, since each
+of its changes was counted in its own pull request. The H.264 tests run when `JDV_OPENH264_LIB` names an OpenH264 library, as in
 CI; without it they skip.
 
 ## Building the package
